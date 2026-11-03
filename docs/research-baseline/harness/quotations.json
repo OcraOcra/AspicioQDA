@@ -1,0 +1,1495 @@
+{
+ "meta": {
+  "seed": 20261101,
+  "oracle_unicode_version": "16.0.0",
+  "python": "3.14.7"
+ },
+ "fixtures": {
+  "Interview_D_unicode": {
+   "raw_file": "fixtures/Interview_D_unicode.raw",
+   "canonical_file": "fixtures/Interview_D_unicode.canonical.txt",
+   "raw_sha256": "0119f3fa54979d50654607d4205936e505e95758c971c7f9d50db40190ce23ae",
+   "canonical_sha256": "0119f3fa54979d50654607d4205936e505e95758c971c7f9d50db40190ce23ae",
+   "cp_length": 179,
+   "utf16_length": 180,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": true,
+   "source": "research synthetic_data/exp02/input/Interview_D_unicode.txt"
+  },
+  "Interview_C_crlf": {
+   "raw_file": "fixtures/Interview_C_crlf.raw",
+   "canonical_file": "fixtures/Interview_C_crlf.canonical.txt",
+   "raw_sha256": "e778936d54daec0c2ae1158f477b8d69dec6d91746d99ec3fda11b2f9b90cdd3",
+   "canonical_sha256": "385baaef1c4f5dcef02e271491be121744c73fc956676950f10470a8f9bfeefd",
+   "cp_length": 201,
+   "utf16_length": 201,
+   "had_bom": false,
+   "eol_style": "CRLF",
+   "nfc_stable": true,
+   "source": "research synthetic_data/exp02/input/Interview_C_crlf.txt"
+  },
+  "F12_Interview_Q_graphemes": {
+   "raw_file": "fixtures/F12_Interview_Q_graphemes.raw",
+   "canonical_file": "fixtures/F12_Interview_Q_graphemes.canonical.txt",
+   "raw_sha256": "2c84634d0701d16e2040a8ef8d870cb5f6d35bc87abbdee0541fb20f372121bd",
+   "canonical_sha256": "2c84634d0701d16e2040a8ef8d870cb5f6d35bc87abbdee0541fb20f372121bd",
+   "cp_length": 119,
+   "utf16_length": 122,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp05/input/EXP005_F12_grapheme_split.qdpx :: Interview_Q_graphemes"
+  },
+  "X06b_EXP006b_V1": {
+   "raw_file": "fixtures/X06b_EXP006b_V1.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V1.canonical.txt",
+   "raw_sha256": "bf1f3fdc233c4cded5463a92c586c503cde7eafa61cd5cf08f4d6528b3cca894",
+   "canonical_sha256": "bf1f3fdc233c4cded5463a92c586c503cde7eafa61cd5cf08f4d6528b3cca894",
+   "cp_length": 122,
+   "utf16_length": 122,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": true,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V1"
+  },
+  "X06b_EXP006b_V2": {
+   "raw_file": "fixtures/X06b_EXP006b_V2.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V2.canonical.txt",
+   "raw_sha256": "7dff720ddb85a1e95b30d8adfb623667d6a632622f6721515b5a60a028f9de06",
+   "canonical_sha256": "7dff720ddb85a1e95b30d8adfb623667d6a632622f6721515b5a60a028f9de06",
+   "cp_length": 155,
+   "utf16_length": 155,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V2"
+  },
+  "X06b_EXP006b_V3": {
+   "raw_file": "fixtures/X06b_EXP006b_V3.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V3.canonical.txt",
+   "raw_sha256": "969fd19b6afc6dd03299f0fae4b68e535330c5705a8c81a7575b2342ed829601",
+   "canonical_sha256": "969fd19b6afc6dd03299f0fae4b68e535330c5705a8c81a7575b2342ed829601",
+   "cp_length": 123,
+   "utf16_length": 123,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V3"
+  },
+  "X06b_EXP006b_V4": {
+   "raw_file": "fixtures/X06b_EXP006b_V4.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V4.canonical.txt",
+   "raw_sha256": "3692b248fd33533a36acc97c03f8f57e3d6ecf513053e28d72e09af8d74c52e2",
+   "canonical_sha256": "3692b248fd33533a36acc97c03f8f57e3d6ecf513053e28d72e09af8d74c52e2",
+   "cp_length": 126,
+   "utf16_length": 126,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V4"
+  },
+  "X06b_EXP006b_V5": {
+   "raw_file": "fixtures/X06b_EXP006b_V5.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V5.canonical.txt",
+   "raw_sha256": "26e44fbb12eb54b4a14992bd1b5e6c070d6b17d3b15d5c57f5498d5c99567796",
+   "canonical_sha256": "26e44fbb12eb54b4a14992bd1b5e6c070d6b17d3b15d5c57f5498d5c99567796",
+   "cp_length": 122,
+   "utf16_length": 122,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V5"
+  },
+  "X06b_EXP006b_V6": {
+   "raw_file": "fixtures/X06b_EXP006b_V6.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V6.canonical.txt",
+   "raw_sha256": "2b886a7132353cdf982b4782a0de1831bd98d740dd681692bbfddd77f96450bd",
+   "canonical_sha256": "2b886a7132353cdf982b4782a0de1831bd98d740dd681692bbfddd77f96450bd",
+   "cp_length": 124,
+   "utf16_length": 124,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V6"
+  },
+  "X06b_EXP006b_V7": {
+   "raw_file": "fixtures/X06b_EXP006b_V7.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V7.canonical.txt",
+   "raw_sha256": "02678d1d2241c2460fd77f9324833eb0c127b67f7741456e874a5b5dfa515a44",
+   "canonical_sha256": "02678d1d2241c2460fd77f9324833eb0c127b67f7741456e874a5b5dfa515a44",
+   "cp_length": 122,
+   "utf16_length": 122,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": true,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V7"
+  },
+  "X06b_EXP006b_V8": {
+   "raw_file": "fixtures/X06b_EXP006b_V8.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V8.canonical.txt",
+   "raw_sha256": "b4a160a6ae9678e84961c6fc7943acd5a3e38a478bf6133f0ca5d5a719ab209d",
+   "canonical_sha256": "b4a160a6ae9678e84961c6fc7943acd5a3e38a478bf6133f0ca5d5a719ab209d",
+   "cp_length": 124,
+   "utf16_length": 124,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V8"
+  },
+  "X06b_EXP006b_V9": {
+   "raw_file": "fixtures/X06b_EXP006b_V9.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V9.canonical.txt",
+   "raw_sha256": "3abe004849c117ef4de57c70473a734d98ca9716515235f702549cf8c866903e",
+   "canonical_sha256": "3abe004849c117ef4de57c70473a734d98ca9716515235f702549cf8c866903e",
+   "cp_length": 124,
+   "utf16_length": 124,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V9"
+  },
+  "X06b_EXP006b_V10": {
+   "raw_file": "fixtures/X06b_EXP006b_V10.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V10.canonical.txt",
+   "raw_sha256": "7590d26afb59c87f65b26d3529167f676807d1136cbf332045a31b425a4d63e0",
+   "canonical_sha256": "7590d26afb59c87f65b26d3529167f676807d1136cbf332045a31b425a4d63e0",
+   "cp_length": 125,
+   "utf16_length": 125,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V10"
+  },
+  "X06b_EXP006b_V11": {
+   "raw_file": "fixtures/X06b_EXP006b_V11.raw",
+   "canonical_file": "fixtures/X06b_EXP006b_V11.canonical.txt",
+   "raw_sha256": "435b4ecbfeef86152590e0d59fc7225dda17d0ca7832486041d3b943210837ec",
+   "canonical_sha256": "435b4ecbfeef86152590e0d59fc7225dda17d0ca7832486041d3b943210837ec",
+   "cp_length": 124,
+   "utf16_length": 124,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "research synthetic_data/exp06b/input/EXP006b_mapping.qdpx :: EXP006b_V11"
+  },
+  "GEN_edge_cases": {
+   "raw_file": "fixtures/GEN_edge_cases.raw",
+   "canonical_file": "fixtures/GEN_edge_cases.canonical.txt",
+   "raw_sha256": "0561657335604d53ca26cd885b06c20372aa06e069378affd7e05bdc8b3cf37d",
+   "canonical_sha256": "969fca0014c5e074c3777092ca53b073cf0f871ce5fde901bb41509cd429cff0",
+   "cp_length": 268,
+   "utf16_length": 283,
+   "had_bom": true,
+   "eol_style": "mixed",
+   "nfc_stable": false,
+   "source": "generated (build_harness.py)"
+  },
+  "GEN_oracle_unsupported": {
+   "raw_file": "fixtures/GEN_oracle_unsupported.raw",
+   "canonical_file": "fixtures/GEN_oracle_unsupported.canonical.txt",
+   "raw_sha256": "1c7bc9435b9e20b0230043bf502577185bd36e581273d0a4790a4c537640c86f",
+   "canonical_sha256": "1c7bc9435b9e20b0230043bf502577185bd36e581273d0a4790a4c537640c86f",
+   "cp_length": 50,
+   "utf16_length": 50,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "generated (build_harness.py)"
+  },
+  "GEN_large_transcript": {
+   "raw_file": "fixtures/GEN_large_transcript.raw",
+   "canonical_file": "fixtures/GEN_large_transcript.canonical.txt",
+   "raw_sha256": "ff9011d6d13d9f6aff0acd9bace4641d779490717dbca6643f28f6d07e551ee6",
+   "canonical_sha256": "ff9011d6d13d9f6aff0acd9bace4641d779490717dbca6643f28f6d07e551ee6",
+   "cp_length": 1912342,
+   "utf16_length": 1915549,
+   "had_bom": false,
+   "eol_style": "LF",
+   "nfc_stable": false,
+   "source": "generated (build_harness.py, seed 20261101)"
+  }
+ },
+ "quotations": [
+  {
+   "id": "D1",
+   "fixture": "Interview_D_unicode",
+   "start_cp": 81,
+   "end_cp": 115,
+   "text": "I ride my \ud83d\udeb2 to the caf\u00e9 every day.",
+   "source": "exp02/expected-B.json",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "D2",
+   "fixture": "Interview_D_unicode",
+   "start_cp": 116,
+   "end_cp": 156,
+   "text": "Mein Lieblingsort ist der Bahnhofsplatz.",
+   "source": "exp02/expected-B.json",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "C1",
+   "fixture": "Interview_C_crlf",
+   "start_cp": 81,
+   "end_cp": 131,
+   "text": "The second line starts after a Windows line break.",
+   "source": "exp02/expected-B.json (CRLF-counting, mapped)",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "C2",
+   "fixture": "Interview_C_crlf",
+   "start_cp": 132,
+   "end_cp": 189,
+   "text": "First paragraph ends here.\n\nSecond paragraph starts here.",
+   "source": "exp02/expected-B.json (CRLF-counting, mapped)",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "F12_Interview_Q_graphemes:S1 ends between e and combining accent",
+   "fixture": "F12_Interview_Q_graphemes",
+   "start_cp": 65,
+   "end_cp": 69,
+   "text": "Cafe",
+   "source": "exp05/input/EXP005_F12_grapheme_split.qdpx",
+   "split_cluster": true,
+   "oracle_status": "NOT_REPRESENTABLE",
+   "oracle_reasons": [
+    "END_INSIDE_CLUSTER"
+   ]
+  },
+  {
+   "id": "F12_Interview_Q_graphemes:S2 first code point of ZWJ sequence",
+   "fixture": "F12_Interview_Q_graphemes",
+   "start_cp": 93,
+   "end_cp": 94,
+   "text": "\ud83d\udc68",
+   "source": "exp05/input/EXP005_F12_grapheme_split.qdpx",
+   "split_cluster": true,
+   "oracle_status": "NOT_REPRESENTABLE",
+   "oracle_reasons": [
+    "END_INSIDE_CLUSTER"
+   ]
+  },
+  {
+   "id": "F12_Interview_Q_graphemes:S3 control",
+   "fixture": "F12_Interview_Q_graphemes",
+   "start_cp": 99,
+   "end_cp": 118,
+   "text": "took the tram home.",
+   "source": "exp05/input/EXP005_F12_grapheme_split.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 CB before",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 IN probe",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 70,
+   "end_cp": 71,
+   "text": "\u00e9",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 SP spanning",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 63,
+   "end_cp": 77,
+   "text": "Before \u00e9 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 w01",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 79,
+   "end_cp": 82,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 w02",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 83,
+   "end_cp": 86,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 w03",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 87,
+   "end_cp": 90,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 w04",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 92,
+   "end_cp": 95,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 w05",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 96,
+   "end_cp": 99,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V1:V1 w06",
+   "fixture": "X06b_EXP006b_V1",
+   "start_cp": 100,
+   "end_cp": 103,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 CB before",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 IN probe",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 145,
+   "end_cp": 147,
+   "text": "e\u0301",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 SP spanning",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 138,
+   "end_cp": 153,
+   "text": "before e\u0301 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 w01",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 81,
+   "end_cp": 84,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 w02",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 85,
+   "end_cp": 88,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 w03",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 89,
+   "end_cp": 92,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 w04",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 94,
+   "end_cp": 97,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 w05",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 98,
+   "end_cp": 101,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V2:V2 w06",
+   "fixture": "X06b_EXP006b_V2",
+   "start_cp": 102,
+   "end_cp": 105,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 CB before",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 IN probe",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 70,
+   "end_cp": 72,
+   "text": "e\u0301",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 SP spanning",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 63,
+   "end_cp": 78,
+   "text": "Before e\u0301 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 w01",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 80,
+   "end_cp": 83,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 w02",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 84,
+   "end_cp": 87,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 w03",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 88,
+   "end_cp": 91,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 w04",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 93,
+   "end_cp": 96,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 w05",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 97,
+   "end_cp": 100,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V3:V3 w06",
+   "fixture": "X06b_EXP006b_V3",
+   "start_cp": 101,
+   "end_cp": 104,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 CB before",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 IN probe",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 70,
+   "end_cp": 75,
+   "text": "e\u0301 e\u0301",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 SP spanning",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 63,
+   "end_cp": 81,
+   "text": "Before e\u0301 e\u0301 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 w01",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 83,
+   "end_cp": 86,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 w02",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 87,
+   "end_cp": 90,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 w03",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 91,
+   "end_cp": 94,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 w04",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 96,
+   "end_cp": 99,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 w05",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 100,
+   "end_cp": 103,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V4:V4 w06",
+   "fixture": "X06b_EXP006b_V4",
+   "start_cp": 104,
+   "end_cp": 107,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 CB before",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 IN probe",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 70,
+   "end_cp": 71,
+   "text": "\u212b",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 SP spanning",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 63,
+   "end_cp": 77,
+   "text": "Before \u212b after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 w01",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 79,
+   "end_cp": 82,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 w02",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 83,
+   "end_cp": 86,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 w03",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 87,
+   "end_cp": 90,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 w04",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 92,
+   "end_cp": 95,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 w05",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 96,
+   "end_cp": 99,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V5:V5 w06",
+   "fixture": "X06b_EXP006b_V5",
+   "start_cp": 100,
+   "end_cp": 103,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 CB before",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 IN probe",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 70,
+   "end_cp": 73,
+   "text": "q\u0301\u0323",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 SP spanning",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 63,
+   "end_cp": 79,
+   "text": "Before q\u0301\u0323 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 w01",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 81,
+   "end_cp": 84,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 w02",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 85,
+   "end_cp": 88,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 w03",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 89,
+   "end_cp": 92,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 w04",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 94,
+   "end_cp": 97,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 w05",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 98,
+   "end_cp": 101,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V6:V6 w06",
+   "fixture": "X06b_EXP006b_V6",
+   "start_cp": 102,
+   "end_cp": 105,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 CB before",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 IN probe",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 70,
+   "end_cp": 71,
+   "text": "\ufb01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 SP spanning",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 63,
+   "end_cp": 77,
+   "text": "Before \ufb01 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 w01",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 79,
+   "end_cp": 82,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 w02",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 83,
+   "end_cp": 86,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 w03",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 87,
+   "end_cp": 90,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 w04",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 92,
+   "end_cp": 95,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 w05",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 96,
+   "end_cp": 99,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V7:V7 w06",
+   "fixture": "X06b_EXP006b_V7",
+   "start_cp": 100,
+   "end_cp": 103,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 CB before",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 IN probe",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 70,
+   "end_cp": 73,
+   "text": "e\u0301\u0323",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 SP spanning",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 63,
+   "end_cp": 79,
+   "text": "Before e\u0301\u0323 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 w01",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 81,
+   "end_cp": 84,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 w02",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 85,
+   "end_cp": 88,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 w03",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 89,
+   "end_cp": 92,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 w04",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 94,
+   "end_cp": 97,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 w05",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 98,
+   "end_cp": 101,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V8:V8 w06",
+   "fixture": "X06b_EXP006b_V8",
+   "start_cp": 102,
+   "end_cp": 105,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 CB before",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 48,
+   "end_cp": 62,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 IN probe",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 70,
+   "end_cp": 73,
+   "text": "\u1112\u1161\u11ab",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 SP spanning",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 63,
+   "end_cp": 79,
+   "text": "Before \u1112\u1161\u11ab after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 w01",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 81,
+   "end_cp": 84,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 w02",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 85,
+   "end_cp": 88,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 w03",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 89,
+   "end_cp": 92,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 w04",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 94,
+   "end_cp": 97,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 w05",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 98,
+   "end_cp": 101,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V9:V9 w06",
+   "fixture": "X06b_EXP006b_V9",
+   "start_cp": 102,
+   "end_cp": 105,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 CB before",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 49,
+   "end_cp": 63,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 IN probe",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 71,
+   "end_cp": 74,
+   "text": "a\u0323\u0302",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 SP spanning",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 64,
+   "end_cp": 80,
+   "text": "Before a\u0323\u0302 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 w01",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 82,
+   "end_cp": 85,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 w02",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 86,
+   "end_cp": 89,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 w03",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 90,
+   "end_cp": 93,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 w04",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 95,
+   "end_cp": 98,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 w05",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 99,
+   "end_cp": 102,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V10:V10 w06",
+   "fixture": "X06b_EXP006b_V10",
+   "start_cp": 103,
+   "end_cp": 106,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 CB before",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 49,
+   "end_cp": 63,
+   "text": "Alpha control.",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 IN probe",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 71,
+   "end_cp": 73,
+   "text": "\u1112\u1161",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 SP spanning",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 64,
+   "end_cp": 79,
+   "text": "Before \u1112\u1161 after",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 w01",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 81,
+   "end_cp": 84,
+   "text": "w01",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 w02",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 85,
+   "end_cp": 88,
+   "text": "w02",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 w03",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 89,
+   "end_cp": 92,
+   "text": "w03",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 w04",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 94,
+   "end_cp": 97,
+   "text": "w04",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 w05",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 98,
+   "end_cp": 101,
+   "text": "w05",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "X06b_EXP006b_V11:V11 w06",
+   "fixture": "X06b_EXP006b_V11",
+   "start_cp": 102,
+   "end_cp": 105,
+   "text": "w06",
+   "source": "exp06b/input/EXP006b_mapping.qdpx",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  },
+  {
+   "id": "GEN:zwj_whole",
+   "fixture": "GEN_edge_cases",
+   "start_cp": 13,
+   "end_cp": 20,
+   "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66",
+   "source": "generated",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "GEN:zwj_prefix",
+   "fixture": "GEN_edge_cases",
+   "start_cp": 13,
+   "end_cp": 16,
+   "text": "\ud83d\udc68\u200d\ud83d\udc69",
+   "source": "generated",
+   "split_cluster": true,
+   "oracle_status": "NOT_REPRESENTABLE",
+   "oracle_reasons": [
+    "END_INSIDE_CLUSTER"
+   ]
+  },
+  {
+   "id": "GEN:flag_half",
+   "fixture": "GEN_edge_cases",
+   "start_cp": 36,
+   "end_cp": 37,
+   "text": "\ud83c\udde8",
+   "source": "generated",
+   "split_cluster": true,
+   "oracle_status": "NOT_REPRESENTABLE",
+   "oracle_reasons": [
+    "END_INSIDE_CLUSTER"
+   ]
+  },
+  {
+   "id": "GEN:nfd_base_only",
+   "fixture": "GEN_edge_cases",
+   "start_cp": 172,
+   "end_cp": 173,
+   "text": "e",
+   "source": "generated",
+   "split_cluster": true,
+   "oracle_status": "NOT_REPRESENTABLE",
+   "oracle_reasons": [
+    "END_INSIDE_CLUSTER"
+   ]
+  },
+  {
+   "id": "GEN:astral_pair",
+   "fixture": "GEN_edge_cases",
+   "start_cp": 225,
+   "end_cp": 227,
+   "text": "\ud835\udc00\ud835\udc01",
+   "source": "generated",
+   "split_cluster": false,
+   "oracle_status": "OK",
+   "oracle_reasons": []
+  },
+  {
+   "id": "GEN:jamo_whole",
+   "fixture": "GEN_oracle_unsupported",
+   "start_cp": 13,
+   "end_cp": 16,
+   "text": "\u1100\u1161\u11a8",
+   "source": "generated",
+   "split_cluster": null,
+   "oracle_status": "UNSUPPORTED_TEXT",
+   "oracle_reasons": [
+    "UNSUPPORTED_TEXT"
+   ]
+  }
+ ]
+}

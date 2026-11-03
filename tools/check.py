@@ -3,10 +3,11 @@
     .venv\\Scripts\\python.exe -I tools\\check.py
 
 Standard library only. Refuses to run outside the repository's Python 3.14 venv or without isolated mode,
-then runs, in order: a source scan for forbidden calls, ruff format --check, ruff check, mypy (strict),
-import-linter and pytest. Exit status 0 only if every step passes.
+then runs, in order: a source scan for forbidden calls, the research-baseline manifest check, ruff format --check,
+ruff check, mypy (strict), import-linter and pytest. Exit status 0 only if every step passes.
 """
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
+BASELINE = REPO / "docs" / "research-baseline"
 
 # Patterns that must never appear in production code (DATA_MODEL/ADR-004 transactions, PRIVACY_SECURITY P1/P4).
 FORBIDDEN_IN_SRC = {
@@ -51,6 +53,28 @@ def _scan_sources() -> list[str]:
     return hits
 
 
+def _baseline_problems() -> list[str]:
+    """Every file under docs/research-baseline is listed in its MANIFEST.sha256 with the right hash, and vice versa."""
+    manifest = BASELINE / "MANIFEST.sha256"
+    if not manifest.is_file():
+        return [f"missing {manifest.relative_to(REPO)}"]
+    listed: dict[str, str] = {}
+    problems = []
+    for number, line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), start=1):
+        digest, _, name = line.partition("  ")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not name or name in listed:
+            problems.append(f"MANIFEST.sha256:{number}: malformed or duplicate entry")
+            continue
+        listed[name] = digest
+    present = {p.relative_to(BASELINE).as_posix() for p in BASELINE.rglob("*") if p.is_file()} - {"MANIFEST.sha256"}
+    problems += [f"not in manifest: {name}" for name in sorted(present - listed.keys())]
+    problems += [f"listed but missing: {name}" for name in sorted(listed.keys() - present)]
+    for name in sorted(present & listed.keys()):
+        if hashlib.sha256((BASELINE / name).read_bytes()).hexdigest() != listed[name]:
+            problems.append(f"hash mismatch: {name}")
+    return problems
+
+
 def main() -> int:
     problems = _environment_problems()
     if problems:
@@ -71,6 +95,10 @@ def main() -> int:
     print("== source scan")
     print("\n".join(hits) if hits else "no forbidden patterns")
     results.append(("source scan", not hits))
+    baseline = _baseline_problems()
+    print("== research baseline")
+    print("\n".join(baseline) if baseline else "manifest complete; every hash matches")
+    results.append(("research baseline", not baseline))
     for name, command in steps:
         print(f"== {name}", flush=True)
         results.append((name, subprocess.run(command, cwd=REPO, check=False).returncode == 0))
