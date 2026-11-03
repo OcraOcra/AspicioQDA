@@ -7,8 +7,8 @@ name = "aspicioqda"
 version = "0.0.0"
 description = "Independent, local-first desktop application for qualitative analysis of text corpora (provisional name)."
 requires-python = ">=3.14,<3.15"
-# No runtime dependencies in M1 Stage 1. Every addition needs the user's approval (CLAUDE.md).
-dependencies = []
+# Every runtime dependency needs the user's approval (CLAUDE.md); exact pins and hashes in requirements/runtime.txt.
+dependencies = ["regex==2026.9.29"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -65,6 +65,12 @@ name = "Domain, text, storage and app are Qt-free"
 type = "forbidden"
 source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.storage", "aspicioqda.app"]
 forbidden_modules = ["PySide6", "shiboken6"]
+
+[[tool.importlinter.contracts]]
+name = "Only the text module uses regex (grapheme segmentation, ADR-001)"
+type = "forbidden"
+source_modules = ["aspicioqda.domain", "aspicioqda.storage", "aspicioqda.app", "aspicioqda.ui"]
+forbidden_modules = ["regex"]
 
 [[tool.importlinter.contracts]]
 name = "No network modules anywhere (PRIVACY_SECURITY P1)"

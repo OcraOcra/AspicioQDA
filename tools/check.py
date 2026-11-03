@@ -16,6 +16,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
 BASELINE = REPO / "docs" / "research-baseline"
+GRAPHEMES_MODULE = SRC / "aspicioqda" / "text" / "graphemes.py"
 
 # Patterns that must never appear in production code (DATA_MODEL/ADR-004 transactions, PRIVACY_SECURITY P1/P4).
 FORBIDDEN_IN_SRC = {
@@ -50,6 +51,13 @@ def _scan_sources() -> list[str]:
             for pattern, reason in FORBIDDEN_IN_SRC.items():
                 if re.search(pattern, line):
                     hits.append(f"{path.relative_to(REPO)}:{number}: {reason}")
+    # The grapheme segmenter is encapsulated in one module (ADR-001, Stage 2B).
+    for path in sorted(SRC.rglob("*.py")):
+        if path == GRAPHEMES_MODULE:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if re.match(r"\s*(import\s+regex\b|from\s+regex\b)", line):
+                hits.append(f"{path.relative_to(REPO)}:{number}: only text/graphemes.py may import regex")
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

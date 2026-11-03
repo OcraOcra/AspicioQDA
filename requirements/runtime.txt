@@ -1,0 +1,7 @@
+# Runtime dependencies (shipped with the application). Exact pins for CPython 3.14 / Windows x64.
+# regex: grapheme segmentation in aspicioqda.text.graphemes only (ADR-001). Licence Apache-2.0 AND CNRI-Python; no
+# dependencies; no network I/O. SHA-256 matched against PyPI and the M0 record on 2026-11-03 (Stage 2B-B1). Install offline:
+#   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links .wheelhouse -r requirements\runtime.txt
+
+regex==2026.9.29 \
+    --hash=sha256:1c2a0026062abcc321a53db4a185ceba0b59a66b5d37b0808917a88b55a5257f

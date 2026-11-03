@@ -41,6 +41,15 @@ class CanonicalText:
     eol_style: EolStyle
     nfc_stable: bool
 
+    @property
+    def leading_feff_risk(self) -> bool:
+        """The canonical text itself begins with U+FEFF (the input began with two BOMs; only one was removed).
+
+        Written out as UTF-8, such text is indistinguishable from a BOM, so a consumer may drop that character and
+        shift every position by one. For import reports and export warnings only; the text is never changed.
+        """
+        return self.text.startswith(BOM)
+
 
 def eol_style(text: str) -> EolStyle:
     """Classify the line endings of decoded, BOM-less text before conversion."""

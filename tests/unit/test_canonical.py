@@ -69,6 +69,15 @@ def test_bom_after_leading_whitespace_is_text() -> None:
     assert canon(b" " + BOM_BYTES).text == " \ufeff"
 
 
+def test_leading_feff_risk_flags_a_remaining_initial_feff_without_changing_anything() -> None:
+    double = canon(BOM_BYTES * 2 + b"a")
+    assert double.leading_feff_risk
+    assert (double.text, double.cp_length, double.had_bom) == ("\ufeffa", 2, True)
+    assert double.text_sha256 == hashlib.sha256("\ufeffa".encode()).hexdigest()
+    for raw in (BOM_BYTES + b"a", "a\ufeff".encode(), b"", BOM_BYTES):
+        assert not canon(raw).leading_feff_risk
+
+
 def test_utf16_bom_is_not_utf8() -> None:
     with pytest.raises(InvalidUtf8Error) as info:
         canon(b"\xff\xfea\x00")

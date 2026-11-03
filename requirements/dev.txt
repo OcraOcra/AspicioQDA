@@ -1,6 +1,6 @@
-# M1 Stage 1 development tools (never shipped). Exact closure for CPython 3.14 / Windows x64.
-# Generated from the wheels downloaded from https://pypi.org/simple on 2026-11-03 (P3a); each SHA-256 was
-# computed locally and matched against PyPI's published digest. Install only after P3b approval, offline:
+# Development tools (never shipped). Exact closure for CPython 3.14 / Windows x64.
+# Generated from the wheels downloaded from https://pypi.org/simple on 2026-11-03 (Stage 1 P3a: 22 wheels;
+# Stage 2B: types-regex); each SHA-256 was computed locally and matched against PyPI's published digest. Install offline:
 #   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links .wheelhouse -r requirements\dev.txt
 
 # via mypy
@@ -66,6 +66,9 @@ setuptools==84.2.1 \
 # via hypothesis
 sortedcontainers==2.4.0 \
     --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0
+# type stubs for regex, development only (Stage 2B); never in runtime.txt or an application bundle
+types-regex==2026.9.29.20261030 \
+    --hash=sha256:19b1010bd1dad05babd4f4c4d31198f107c7092a2881a12f12c2319e406d9c86
 # via import-linter, mypy
 typing_extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
