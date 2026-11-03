@@ -1,0 +1,3 @@
+# Store every file byte-exact: no end-of-line conversion (the global core.autocrlf=true would otherwise rewrite
+# line endings). Evidence and fixture files must keep their exact bytes and hashes.
+* -text
