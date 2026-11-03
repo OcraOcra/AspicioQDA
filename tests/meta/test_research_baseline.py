@@ -45,7 +45,7 @@ def test_fixture_files_match_recorded_metadata(name: str) -> None:
     text = canonical.decode("utf-8")
     assert len(text) == meta["cp_length"]
     assert len(text.encode("utf-16-le")) // 2 == meta["utf16_length"]
-    assert "\r" not in text and not text.startswith("﻿")
+    assert "\r" not in text and not text.startswith("\ufeff")
 
 
 def test_every_quotation_refers_to_an_imported_fixture_and_matches_its_text() -> None:

@@ -50,6 +50,12 @@ def _scan_sources() -> list[str]:
             for pattern, reason in FORBIDDEN_IN_SRC.items():
                 if re.search(pattern, line):
                     hits.append(f"{path.relative_to(REPO)}:{number}: {reason}")
+    # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
+    # Python source so reviewers can see them. The section sign used in document references is the only exception.
+    for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
+            for char in sorted({c for c in line if ord(c) > 0x7E and c != "§"}):
+                hits.append(f"{path.relative_to(REPO)}:{number}: literal U+{ord(char):04X}; write it as an escape")
     return hits
 
 

@@ -1,1 +1,5 @@
-"""Unicode decisions: canonicalization, hashing, position maps, grapheme queries (UNICODE_CONTRACT). Stage 2."""
+"""Unicode decisions in one testable place (UNICODE_CONTRACT): canonicalization, hashing, position maps.
+
+Pure functions and immutable values only; no I/O, Qt, SQLite or network. Grapheme segmentation is not here yet
+(Stage 2B).
+"""
