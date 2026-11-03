@@ -1,0 +1,79 @@
+[build-system]
+requires = ["setuptools>=70.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aspicioqda"
+version = "0.0.0"
+description = "Independent, local-first desktop application for qualitative analysis of text corpora (provisional name)."
+requires-python = ">=3.14,<3.15"
+# No runtime dependencies in M1 Stage 1. Every addition needs the user's approval (CLAUDE.md).
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# --- Formatting and linting ---------------------------------------------------------------
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "TID"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"tempfile".msg = "No system temp files: research content must not leave the project folder (PRIVACY_SECURITY P4)."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["TID251"]
+# The probe package exists only to violate the layer contracts on purpose.
+"tests/meta/probe/**" = ["F401", "I001"]
+
+# --- Static typing ----------------------------------------------------------------------
+[tool.mypy]
+strict = true
+warn_unreachable = true
+files = ["src", "tests", "tools"]
+mypy_path = "src"
+explicit_package_bases = true
+# Deliberately ill-typed or Qt-importing files, checked separately by tests/meta.
+exclude = ['^tests/typing_negative/', '^tests/meta/probe/']
+
+# --- Tests ------------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
+xfail_strict = true
+
+# --- Module boundaries (ARCHITECTURE §2, ADR-001) -----------------------------------------
+[tool.importlinter]
+root_packages = ["aspicioqda"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: ui -> app -> (text | storage) -> domain"
+type = "layers"
+layers = [
+    "aspicioqda.ui",
+    "aspicioqda.app",
+    "aspicioqda.text | aspicioqda.storage",
+    "aspicioqda.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain, text, storage and app are Qt-free"
+type = "forbidden"
+source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.storage", "aspicioqda.app"]
+forbidden_modules = ["PySide6", "shiboken6"]
+
+[[tool.importlinter.contracts]]
+name = "No network modules anywhere (PRIVACY_SECURITY P1)"
+type = "forbidden"
+source_modules = ["aspicioqda"]
+forbidden_modules = ["socket", "ssl", "urllib", "http", "ftplib", "smtplib", "xmlrpc", "requests", "httpx", "urllib3", "aiohttp"]
+
+[[tool.importlinter.contracts]]
+name = "No LLM or AI framework anywhere (ADR-001)"
+type = "forbidden"
+source_modules = ["aspicioqda"]
+forbidden_modules = ["openai", "anthropic", "langchain", "llama_index", "transformers", "torch", "mcp"]
