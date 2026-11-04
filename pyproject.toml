@@ -79,9 +79,9 @@ source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.app", "asp
 forbidden_modules = ["sqlite3", "_sqlite3"]
 
 [[tool.importlinter.contracts]]
-# The app and UI reach SQLite only through storage.project_file (later also the repository modules), so they cannot
+# The app and UI reach SQLite only through storage.project_file and storage.repo, so they cannot
 # open a connection with another policy, skip the schema checks or raise the supported schema version.
-name = "App and UI use only the public storage API (storage.project_file)"
+name = "App and UI use only the public storage API (storage.project_file, storage.repo)"
 type = "forbidden"
 source_modules = ["aspicioqda.app", "aspicioqda.ui"]
 forbidden_modules = [

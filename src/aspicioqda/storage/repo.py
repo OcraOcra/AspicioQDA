@@ -1,0 +1,515 @@
+"""Repository functions for the M1 entities (DATA_MODEL §2.1, §3; ADR-002, ADR-005). Public storage API.
+
+Every function works inside a transaction the caller already holds; nothing here opens a connection, begins,
+commits or rolls back:
+
+- writes take a ``WriteTransaction`` (``ProjectStore.transaction()``); a read handle is refused at run time too;
+- reads take a ``ReadTransaction`` (``ProjectStore.read()``, read-only enforced by SQLite) or the current
+  ``WriteTransaction`` (validation queries and read-after-write inside one command).
+
+All SQL is parameterized; table and column names are fixed text in this module.
+
+The repository does not trust its callers. Before writing, it re-runs each record's own validation (digests are
+recomputed from the bytes and text, lengths are counted) and checks every reference with queries inside the same
+transaction, so problems surface as specific, content-free ``ValidationError`` codes; the schema's constraints stay
+the last line of defence. Errors carry entity ids and reason tokens, never names, text or paths.
+
+Revisions are immutable: there is no function that updates or deletes a revision, a document or a quotation. A new
+quotation must use its document's current revision (``MAX(seq)``, DATA_MODEL §3). A quotation already stored against
+an older revision is never changed or removed by this module and is still returned by the readers; flagging it is
+the integrity checker's job (DATA_MODEL §6, Step 3.5). In M1 a document has exactly one revision (ADR-005).
+"""
+
+from collections.abc import Callable
+from contextlib import suppress
+from typing import Any, Final
+
+from aspicioqda.domain.errors import (
+    AppError,
+    ErrorCode,
+    IntegrityError,
+    InternalError,
+    ValidationError,
+)
+from aspicioqda.domain.ids import (
+    AuthorId,
+    CodeId,
+    CodingId,
+    DocumentId,
+    QuotationId,
+    RevisionId,
+    parse_id,
+)
+from aspicioqda.domain.offsets import CodePoint, CpRange
+from aspicioqda.domain.records import (
+    Author,
+    Code,
+    Coding,
+    Document,
+    ProjectInfo,
+    Quotation,
+    SourceRevision,
+    Timestamp,
+)
+from aspicioqda.storage.transaction import ReadTransaction as ReadTransaction
+from aspicioqda.storage.transaction import Row
+from aspicioqda.storage.transaction import WriteTransaction as WriteTransaction
+
+type Reader = ReadTransaction | WriteTransaction
+
+# --- fixed SQL ------------------------------------------------------------------------------------------------------
+
+_EXISTS: Final = {
+    "author": "SELECT 1 FROM author WHERE id = ?",
+    "document": "SELECT 1 FROM document WHERE id = ?",
+    "source_revision": "SELECT 1 FROM source_revision WHERE id = ?",
+    "quotation": "SELECT 1 FROM quotation WHERE id = ?",
+    "code": "SELECT 1 FROM code WHERE id = ?",
+    "coding": "SELECT 1 FROM coding WHERE id = ?",
+}
+
+_AUTHOR_COLUMNS: Final = "id, display_name"
+_PROJECT_COLUMNS: Final = "id, name, description, created_at, created_by, modified_at, modified_by"
+_DOCUMENT_COLUMNS: Final = "id, name, description, created_at, created_by, modified_at, modified_by"
+_REVISION_COLUMNS: Final = (
+    "id, document_id, seq, original_bytes, original_sha256, original_filename, source_format, extractor_version,"
+    " encoding, had_bom, eol_style, text, text_sha256, cp_length, nfc_stable, created_at"
+)
+_QUOTATION_COLUMNS: Final = (
+    "id, document_id, revision_id, revision_text_sha256, start_cp, end_cp, text_snapshot, comment,"
+    " created_at, created_by, modified_at, modified_by"
+)
+_CODE_COLUMNS: Final = (
+    "id, parent_id, name, color, description, is_codable, created_at, created_by, modified_at, modified_by"
+)
+_CODING_COLUMNS: Final = "id, quotation_id, code_id, created_at, created_by"
+
+
+# --- guards -------------------------------------------------------------------------------------------------------
+
+
+def _writer(tx: WriteTransaction) -> WriteTransaction:
+    """Writes need the caller's open write transaction; a read handle or a finished one is refused."""
+    if type(tx) is not WriteTransaction:
+        raise InternalError(ErrorCode.WRITE_IN_READ_TRANSACTION)
+    if not tx.active:
+        raise InternalError(ErrorCode.TRANSACTION_CLOSED)
+    return tx
+
+
+def _reader(q: Reader) -> Reader:
+    if type(q) is not ReadTransaction and type(q) is not WriteTransaction:
+        raise InternalError(ErrorCode.STATEMENT_NOT_ALLOWED)
+    return q
+
+
+def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding)](record: R, kind: type[R]) -> R:
+    """Exactly the expected record type, re-validated (a frozen record can still be altered with setattr)."""
+    if type(record) is not kind:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "unexpected_record_type"})
+    record.validate()
+    return record
+
+
+def _ids(*values: object) -> tuple[str, ...]:
+    """Entity ids for an error: only canonical ids (a damaged file may hold anything)."""
+    result: list[str] = []
+    for value in values:
+        if type(value) is str:
+            with suppress(ValueError):
+                if parse_id(value) == value:
+                    result.append(value)
+    return tuple(result)
+
+
+def _exists(q: Reader, table: str, entity_id: str) -> bool:
+    return bool(q.query(_EXISTS[table], (entity_id,)))
+
+
+def _require(q: Reader, table: str, entity_id: str, *, entity: str | None = None) -> None:
+    if not _exists(q, table, entity_id):
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(entity_id), detail={"entity": entity or table}
+        )
+
+
+def _require_absent(q: Reader, table: str, entity_id: str) -> None:
+    if _exists(q, table, entity_id):
+        raise ValidationError(ErrorCode.DUPLICATE_ENTITY, entity_ids=_ids(entity_id), detail={"entity": table})
+
+
+def _require_authors(q: Reader, *author_ids: str) -> None:
+    for author_id in dict.fromkeys(author_ids):
+        _require(q, "author", author_id)
+
+
+def _load[T](kind: str, row: Row, build: Callable[[Row], T]) -> T:
+    """Turn a stored row into a record; a row that fails validation is a damaged project, not a user error."""
+    try:
+        return build(row)
+    except ValidationError as exc:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(row[0]),
+            detail={"entity": kind, **{k: v for k, v in exc.detail.items() if k in {"field", "reason"}}},
+        ) from None
+    except TypeError, ValueError:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD, entity_ids=_ids(row[0]), detail={"entity": kind, "reason": "malformed"}
+        ) from None
+
+
+def _one[T](rows: list[Row], kind: str, build: Callable[[Row], T]) -> T | None:
+    return _load(kind, rows[0], build) if rows else None
+
+
+# --- row builders -------------------------------------------------------------------------------------------------
+
+
+def _author(row: Row) -> Author:
+    return Author(AuthorId(row[0]), row[1])
+
+
+def _project(row: Row) -> ProjectInfo:
+    return ProjectInfo(row[0], row[1], row[2], Timestamp(row[3]), row[4], Timestamp(row[5]), row[6])
+
+
+def _document(row: Row) -> Document:
+    return Document(DocumentId(row[0]), row[1], row[2], Timestamp(row[3]), row[4], Timestamp(row[5]), row[6])
+
+
+def _flag(value: Any) -> bool:
+    if type(value) is not int or value not in (0, 1):
+        raise ValueError("stored flag is not 0 or 1")
+    return value == 1
+
+
+def _revision(row: Row) -> SourceRevision:
+    return SourceRevision(
+        id=RevisionId(row[0]),
+        document_id=DocumentId(row[1]),
+        seq=row[2],
+        original_bytes=row[3],
+        original_sha256=row[4],
+        original_filename=row[5],
+        source_format=row[6],
+        extractor_version=row[7],
+        encoding=row[8],
+        had_bom=_flag(row[9]),
+        eol_style=row[10],
+        text=row[11],
+        text_sha256=row[12],
+        cp_length=row[13],
+        nfc_stable=_flag(row[14]),
+        created_at=Timestamp(row[15]),
+    )
+
+
+def _quotation(row: Row) -> Quotation:
+    return Quotation(
+        id=QuotationId(row[0]),
+        document_id=DocumentId(row[1]),
+        anchor=CpRange(RevisionId(row[2]), row[3], CodePoint(row[4]), CodePoint(row[5])),
+        text_snapshot=row[6],
+        comment=row[7],
+        created_at=Timestamp(row[8]),
+        created_by=AuthorId(row[9]),
+        modified_at=Timestamp(row[10]),
+        modified_by=AuthorId(row[11]),
+    )
+
+
+def _code(row: Row) -> Code:
+    return Code(
+        id=CodeId(row[0]),
+        parent_id=None if row[1] is None else CodeId(row[1]),
+        name=row[2],
+        color=row[3],
+        description=row[4],
+        is_codable=_flag(row[5]),
+        created_at=Timestamp(row[6]),
+        created_by=AuthorId(row[7]),
+        modified_at=Timestamp(row[8]),
+        modified_by=AuthorId(row[9]),
+    )
+
+
+def _coding(row: Row) -> Coding:
+    return Coding(CodingId(row[0]), QuotationId(row[1]), CodeId(row[2]), Timestamp(row[3]), AuthorId(row[4]))
+
+
+# --- authors and the project --------------------------------------------------------------------------------------
+
+
+def insert_author(tx: WriteTransaction, author: Author) -> None:
+    """Add an author. Refused if the id is already used."""
+    tx = _writer(tx)
+    author = _checked(author, Author)
+    _require_absent(tx, "author", author.id)
+    tx.execute(f"INSERT INTO author ({_AUTHOR_COLUMNS}) VALUES (?, ?)", (author.id, author.display_name))
+
+
+def get_author(q: Reader, author_id: AuthorId) -> Author | None:
+    rows = _reader(q).query(f"SELECT {_AUTHOR_COLUMNS} FROM author WHERE id = ?", (author_id,))
+    return _one(rows, "author", _author)
+
+
+def get_project_info(q: Reader) -> ProjectInfo:
+    """The one project row. Any other number of rows is a damaged project."""
+    rows = _reader(q).query(f"SELECT {_PROJECT_COLUMNS} FROM project_info")
+    if len(rows) != 1:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD, detail={"entity": "project_info", "reason": "row_count", "rows": len(rows)}
+        )
+    return _load("project_info", rows[0], _project)
+
+
+# --- documents and revisions --------------------------------------------------------------------------------------
+
+
+def insert_document(tx: WriteTransaction, document: Document, revision: SourceRevision) -> None:
+    """Add a document together with its first revision (``seq`` 1), in the caller's transaction.
+
+    Both rows are written, or neither: every check runs before the first write, and if the revision cannot be
+    written after the document was, the document row is removed again before the error propagates (so even a caller
+    that catches the error cannot commit a document without a revision). The caller's transaction rolls back on the
+    error as usual.
+    """
+    tx = _writer(tx)
+    document = _checked(document, Document)
+    revision = _checked(revision, SourceRevision)
+    if revision.document_id != document.id:
+        raise ValidationError(
+            ErrorCode.REVISION_MISMATCH, entity_ids=_ids(revision.id, document.id), detail={"reason": "document_id"}
+        )
+    if revision.seq != 1:
+        raise ValidationError(
+            ErrorCode.CONSTRAINT_VIOLATION, entity_ids=_ids(revision.id), detail={"field": "seq", "reason": "not_first"}
+        )
+    _require_authors(tx, document.created_by, document.modified_by)
+    _require_absent(tx, "document", document.id)
+    _require_absent(tx, "source_revision", revision.id)
+    tx.execute(
+        f"INSERT INTO document ({_DOCUMENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            document.id,
+            document.name,
+            document.description,
+            document.created_at,
+            document.created_by,
+            document.modified_at,
+            document.modified_by,
+        ),
+    )
+    try:
+        tx.execute(
+            f"INSERT INTO source_revision ({_REVISION_COLUMNS}) VALUES ({', '.join('?' * 16)})",
+            (
+                revision.id,
+                revision.document_id,
+                revision.seq,
+                revision.original_bytes,
+                revision.original_sha256,
+                revision.original_filename,
+                revision.source_format,
+                revision.extractor_version,
+                revision.encoding,
+                int(revision.had_bom),
+                revision.eol_style,
+                revision.text,
+                revision.text_sha256,
+                revision.cp_length,
+                int(revision.nfc_stable),
+                revision.created_at,
+            ),
+        )
+    except BaseException:
+        # Undo this function's own first write; the original error is what the caller sees.
+        with suppress(AppError):
+            tx.execute("DELETE FROM document WHERE id = ?", (document.id,))
+        raise
+
+
+def get_document(q: Reader, document_id: DocumentId) -> Document | None:
+    rows = _reader(q).query(f"SELECT {_DOCUMENT_COLUMNS} FROM document WHERE id = ?", (document_id,))
+    return _one(rows, "document", _document)
+
+
+def list_documents(q: Reader) -> list[Document]:
+    """All documents in creation order (the UI sorts with locale collation; DATA_MODEL §2.1)."""
+    rows = _reader(q).query(f"SELECT {_DOCUMENT_COLUMNS} FROM document ORDER BY created_at, id")
+    return [_load("document", row, _document) for row in rows]
+
+
+def get_revision(q: Reader, revision_id: RevisionId) -> SourceRevision | None:
+    """One revision by id, current or not. Its digests and length are re-verified while loading."""
+    rows = _reader(q).query(f"SELECT {_REVISION_COLUMNS} FROM source_revision WHERE id = ?", (revision_id,))
+    return _one(rows, "source_revision", _revision)
+
+
+def get_current_revision(q: Reader, document_id: DocumentId) -> SourceRevision | None:
+    """The document's current revision: the one with the highest ``seq`` (view ``current_revision``, ADR-005)."""
+    rows = _reader(q).query(f"SELECT {_REVISION_COLUMNS} FROM current_revision WHERE document_id = ?", (document_id,))
+    if len(rows) > 1:  # pragma: no cover - UNIQUE (document_id, seq) makes this impossible
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD, entity_ids=_ids(document_id), detail={"entity": "document"}
+        )
+    return _one(rows, "source_revision", _revision)
+
+
+# --- quotations -----------------------------------------------------------------------------------------------------
+
+
+def insert_quotation(tx: WriteTransaction, quotation: Quotation) -> None:
+    """Add a quotation against its document's current revision, after checking it against the stored text.
+
+    Checked inside the transaction, in this order: the revision exists; it belongs to ``document_id``; its text digest
+    equals the anchor's; it is the document's current revision; ``end <= cp_length``; the snapshot equals the stored
+    slice ``[start, end)`` in code points (SQLite ``substr`` counts code points from 1). Offsets are used exactly as
+    given: no UTF-16 conversion and no snapping to grapheme boundaries, so a range that splits a cluster is stored.
+    """
+    tx = _writer(tx)
+    quotation = _checked(quotation, Quotation)
+    anchor = quotation.anchor
+    ids = _ids(quotation.id, anchor.revision_id)
+    rows = tx.query(
+        "SELECT r.document_id, r.text_sha256, r.cp_length, r.seq,"
+        " (SELECT MAX(s.seq) FROM source_revision s WHERE s.document_id = r.document_id),"
+        " substr(r.text, ?, ?) FROM source_revision r WHERE r.id = ?",
+        (anchor.start + 1, anchor.end - anchor.start, anchor.revision_id),
+    )
+    if not rows:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=ids, detail={"entity": "source_revision"})
+    document_id, text_sha256, cp_length, seq, current_seq, stored_slice = rows[0]
+    if document_id != quotation.document_id:
+        raise ValidationError(ErrorCode.REVISION_MISMATCH, entity_ids=ids, detail={"reason": "document_id"})
+    if text_sha256 != anchor.text_sha256:
+        raise ValidationError(ErrorCode.REVISION_MISMATCH, entity_ids=ids, detail={"reason": "text_sha256"})
+    if seq != current_seq:
+        raise ValidationError(
+            ErrorCode.REVISION_NOT_CURRENT, entity_ids=ids, detail={"seq": seq, "current": current_seq}
+        )
+    if anchor.end > cp_length:
+        raise ValidationError(
+            ErrorCode.RANGE_OUT_OF_BOUNDS, entity_ids=ids, detail={"end": anchor.end, "cp_length": cp_length}
+        )
+    if stored_slice != quotation.text_snapshot:
+        raise ValidationError(ErrorCode.SNAPSHOT_MISMATCH, entity_ids=ids)
+    _require_authors(tx, quotation.created_by, quotation.modified_by)
+    _require_absent(tx, "quotation", quotation.id)
+    tx.execute(
+        f"INSERT INTO quotation ({_QUOTATION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            quotation.id,
+            quotation.document_id,
+            anchor.revision_id,
+            anchor.text_sha256,
+            anchor.start,
+            anchor.end,
+            quotation.text_snapshot,
+            quotation.comment,
+            quotation.created_at,
+            quotation.created_by,
+            quotation.modified_at,
+            quotation.modified_by,
+        ),
+    )
+
+
+def get_quotation(q: Reader, quotation_id: QuotationId) -> Quotation | None:
+    rows = _reader(q).query(f"SELECT {_QUOTATION_COLUMNS} FROM quotation WHERE id = ?", (quotation_id,))
+    return _one(rows, "quotation", _quotation)
+
+
+def list_quotations(q: Reader, document_id: DocumentId) -> list[Quotation]:
+    """The document's quotations by position, including any bound to an older revision (never filtered out)."""
+    rows = _reader(q).query(
+        f"SELECT {_QUOTATION_COLUMNS} FROM quotation WHERE document_id = ? ORDER BY start_cp, end_cp, id",
+        (document_id,),
+    )
+    return [_load("quotation", row, _quotation) for row in rows]
+
+
+# --- codes and codings ----------------------------------------------------------------------------------------------
+
+
+def insert_code(tx: WriteTransaction, code: Code) -> None:
+    """Add a code. The parent must exist; sibling names are unique by exact code-point comparison (NFC and NFD
+    spellings are different names; DATA_MODEL §2.1). A new code cannot close a cycle, having no children yet."""
+    tx = _writer(tx)
+    code = _checked(code, Code)
+    _require_absent(tx, "code", code.id)
+    if code.parent_id is not None:
+        _require(tx, "code", code.parent_id, entity="parent_code")
+    if tx.query("SELECT 1 FROM code WHERE parent_id IS ? AND name = ?", (code.parent_id, code.name)):
+        raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(code.id), detail={"entity": "code"})
+    _require_authors(tx, code.created_by, code.modified_by)
+    tx.execute(
+        f"INSERT INTO code ({_CODE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            code.id,
+            code.parent_id,
+            code.name,
+            code.color,
+            code.description,
+            int(code.is_codable),
+            code.created_at,
+            code.created_by,
+            code.modified_at,
+            code.modified_by,
+        ),
+    )
+
+
+def get_code(q: Reader, code_id: CodeId) -> Code | None:
+    rows = _reader(q).query(f"SELECT {_CODE_COLUMNS} FROM code WHERE id = ?", (code_id,))
+    return _one(rows, "code", _code)
+
+
+def list_codes(q: Reader) -> list[Code]:
+    """All codes in creation order (the UI builds the tree and sorts with locale collation)."""
+    rows = _reader(q).query(f"SELECT {_CODE_COLUMNS} FROM code ORDER BY created_at, id")
+    return [_load("code", row, _code) for row in rows]
+
+
+def insert_coding(tx: WriteTransaction, coding: Coding) -> None:
+    """Apply a codable code to a quotation once."""
+    tx = _writer(tx)
+    coding = _checked(coding, Coding)
+    _require_absent(tx, "coding", coding.id)
+    _require(tx, "quotation", coding.quotation_id)
+    codable = tx.query("SELECT is_codable FROM code WHERE id = ?", (coding.code_id,))
+    if not codable:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(coding.code_id), detail={"entity": "code"})
+    if codable[0][0] != 1:
+        raise ValidationError(ErrorCode.CODE_NOT_CODABLE, entity_ids=_ids(coding.code_id))
+    if tx.query("SELECT 1 FROM coding WHERE quotation_id = ? AND code_id = ?", (coding.quotation_id, coding.code_id)):
+        raise ValidationError(ErrorCode.DUPLICATE_CODING, entity_ids=_ids(coding.quotation_id, coding.code_id))
+    _require_authors(tx, coding.created_by)
+    tx.execute(
+        f"INSERT INTO coding ({_CODING_COLUMNS}) VALUES (?, ?, ?, ?, ?)",
+        (coding.id, coding.quotation_id, coding.code_id, coding.created_at, coding.created_by),
+    )
+
+
+def get_coding(q: Reader, coding_id: CodingId) -> Coding | None:
+    rows = _reader(q).query(f"SELECT {_CODING_COLUMNS} FROM coding WHERE id = ?", (coding_id,))
+    return _one(rows, "coding", _coding)
+
+
+def list_codings(q: Reader, quotation_id: QuotationId) -> list[Coding]:
+    """The codings of one quotation."""
+    rows = _reader(q).query(
+        f"SELECT {_CODING_COLUMNS} FROM coding WHERE quotation_id = ? ORDER BY created_at, id", (quotation_id,)
+    )
+    return [_load("coding", row, _coding) for row in rows]
+
+
+def list_codings_for_document(q: Reader, document_id: DocumentId) -> list[Coding]:
+    """The codings of every quotation of one document."""
+    rows = _reader(q).query(
+        "SELECT c.id, c.quotation_id, c.code_id, c.created_at, c.created_by FROM coding c"
+        " JOIN quotation q ON q.id = c.quotation_id WHERE q.document_id = ? ORDER BY c.created_at, c.id",
+        (document_id,),
+    )
+    return [_load("coding", row, _coding) for row in rows]

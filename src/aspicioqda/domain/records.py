@@ -1,22 +1,40 @@
-"""The minimal records needed to create a project (Step 3.3): timestamps, the author and the project metadata.
+"""Domain records of the M1 entities (DATA_MODEL §1 and §2.1): frozen, typed, validated, never normalized.
 
-Records validate their values and never change them: names and descriptions are stored exactly as given, with no
-Unicode normalization, trimming or case change. Text values must not contain U+0000 or lone surrogates (they cannot
-be stored faithfully; see DATA_MODEL §2.1). Errors carry the field name and a reason token, never the value.
+Records validate their values and never change them: names, descriptions, comments and research text are kept
+exactly as given, with no Unicode normalization, trimming, case change or line-ending conversion. Every text value
+must be free of U+0000 and lone surrogates, which cannot be stored faithfully (DATA_MODEL §2.1). NFD sequences,
+astral characters, ZWJ sequences, noncharacters, private-use characters and an interior U+FEFF are ordinary text.
+
+A source revision proves its own consistency: its digests are recomputed from its bytes and text, and its length is
+counted, so a record with a misleading digest or length cannot be built. ``validate()`` repeats every check; the
+repository calls it again before writing, so a record changed with ``object.__setattr__`` is still caught.
+
+Errors carry a field name and a reason token, never the value. No I/O, no SQLite, no Qt.
 """
 
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Final, NewType
+from typing import Final, Literal, NewType, Protocol, get_args
 
+from aspicioqda.domain.digests import sha256_bytes, sha256_text
 from aspicioqda.domain.errors import ErrorCode, ValidationError
-from aspicioqda.domain.ids import AuthorId, ProjectId, parse_id
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, ProjectId, QuotationId, RevisionId, parse_id
+from aspicioqda.domain.offsets import CpRange
 
 #: UTC timestamp text with millisecond precision, e.g. ``2026-11-04T09:15:00.250Z`` (DATA_MODEL §2.1).
 Timestamp = NewType("Timestamp", str)
 
+SourceFormat = Literal["txt", "md", "docx"]
+EolStyle = Literal["LF", "CRLF", "CR", "mixed", "none"]
+
 _TIMESTAMP: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+_SHA256: Final = re.compile(r"[0-9a-f]{64}")
+_COLOR: Final = re.compile(r"#[0-9a-f]{6}")
+_ENCODING: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_EXTRACTOR: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+-]{0,63}")
+_SOURCE_FORMATS: Final = frozenset(get_args(SourceFormat))
+_EOL_STYLES: Final = frozenset(get_args(EolStyle))
 
 
 def format_timestamp(moment: datetime) -> Timestamp:
@@ -50,25 +68,74 @@ def parse_timestamp(text: str, *, field: str = "timestamp") -> Timestamp:
     return Timestamp(text)
 
 
+# --- field checks ---------------------------------------------------------------------------------------------------
+
+
+def _invalid(field: str, reason: str, code: ErrorCode = ErrorCode.CONSTRAINT_VIOLATION) -> ValidationError:
+    return ValidationError(code, detail={"field": field, "reason": reason})
+
+
 def _check_text(value: str, *, field: str, allow_empty: bool) -> None:
     if type(value) is not str:
-        raise ValidationError(ErrorCode.INVALID_TEXT_VALUE, detail={"field": field, "reason": "not_text"})
+        raise _invalid(field, "not_text", ErrorCode.INVALID_TEXT_VALUE)
     if not value and not allow_empty:
-        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": field, "reason": "empty"})
+        raise _invalid(field, "empty")
     if "\x00" in value:
-        raise ValidationError(ErrorCode.INVALID_TEXT_VALUE, detail={"field": field, "reason": "nul_character"})
-    if any("\ud800" <= char <= "\udfff" for char in value):
-        raise ValidationError(ErrorCode.INVALID_TEXT_VALUE, detail={"field": field, "reason": "lone_surrogate"})
+        raise _invalid(field, "nul_character", ErrorCode.INVALID_TEXT_VALUE)
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise _invalid(field, "lone_surrogate", ErrorCode.INVALID_TEXT_VALUE)
 
 
-def _check_id(value: str, *, field: str) -> None:
+def _check_id(value: str | None, *, field: str, optional: bool = False) -> None:
     """Ids inside records are already canonical (``new_id`` or ``parse_id``); other text is refused, not repaired."""
+    if value is None and optional:
+        return
     try:
         canonical = parse_id(value) if type(value) is str else None
     except ValueError:
         canonical = None
     if canonical is None or canonical != value:
-        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": field, "reason": "id_format"})
+        raise _invalid(field, "id_format")
+
+
+def _check_int(value: int, *, field: str, minimum: int) -> None:
+    if type(value) is not int:  # bool is an int subclass and is refused
+        raise _invalid(field, "not_integer")
+    if value < minimum:
+        raise _invalid(field, "out_of_range")
+
+
+def _check_bool(value: bool, *, field: str) -> None:
+    if type(value) is not bool:
+        raise _invalid(field, "not_boolean")
+
+
+def _check_token(value: str, pattern: re.Pattern[str], *, field: str) -> None:
+    if type(value) is not str or pattern.fullmatch(value) is None:
+        raise _invalid(field, "format")
+
+
+class _Audited(Protocol):
+    """The four audit fields shared by editable entities."""
+
+    @property
+    def created_at(self) -> str: ...
+    @property
+    def created_by(self) -> str: ...
+    @property
+    def modified_at(self) -> str: ...
+    @property
+    def modified_by(self) -> str: ...
+
+
+def _check_audit(record: _Audited) -> None:
+    parse_timestamp(record.created_at, field="created_at")
+    _check_id(record.created_by, field="created_by")
+    parse_timestamp(record.modified_at, field="modified_at")
+    _check_id(record.modified_by, field="modified_by")
+
+
+# --- records --------------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +146,9 @@ class Author:
     display_name: str
 
     def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
         _check_id(self.id, field="id")
         _check_text(self.display_name, field="display_name", allow_empty=False)
 
@@ -96,6 +166,9 @@ class ProjectInfo:
     modified_by: AuthorId
 
     def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
         _check_id(self.id, field="id")
         _check_text(self.name, field="name", allow_empty=False)
         _check_text(self.description, field="description", allow_empty=True)
@@ -103,3 +176,185 @@ class ProjectInfo:
         parse_timestamp(self.modified_at, field="modified_at")
         _check_id(self.created_by, field="created_by")
         _check_id(self.modified_by, field="modified_by")
+
+
+@dataclass(frozen=True, slots=True)
+class Document:
+    """A source in the corpus. Its text lives in its revisions (ADR-005)."""
+
+    id: DocumentId
+    name: str
+    description: str
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_text(self.name, field="name", allow_empty=False)
+        _check_text(self.description, field="description", allow_empty=True)
+        _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRevision:
+    """Immutable content of a document: original bytes and canonical text with their records (ADR-003/005/007).
+
+    ``text`` is canonical text (ADR-003) and is stored exactly; this record never canonicalizes. It checks only facts
+    that can be proven from its own fields: both digests, the code-point length, the absence of U+0000, lone
+    surrogates and CR (canonical text uses LF only), and the format records.
+    """
+
+    id: RevisionId
+    document_id: DocumentId
+    seq: int
+    original_bytes: bytes
+    original_sha256: str
+    original_filename: str
+    source_format: SourceFormat
+    extractor_version: str | None
+    encoding: str
+    had_bom: bool
+    eol_style: EolStyle
+    text: str
+    text_sha256: str
+    cp_length: int
+    nfc_stable: bool
+    created_at: Timestamp
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_id(self.document_id, field="document_id")
+        _check_int(self.seq, field="seq", minimum=1)
+        if type(self.original_bytes) is not bytes:
+            raise _invalid("original_bytes", "not_bytes")
+        _check_token(self.original_sha256, _SHA256, field="original_sha256")
+        if sha256_bytes(self.original_bytes) != self.original_sha256:
+            raise _invalid("original_sha256", "does_not_match", ErrorCode.DIGEST_MISMATCH)
+        _check_text(self.original_filename, field="original_filename", allow_empty=False)
+        if self.original_filename in {".", ".."} or "/" in self.original_filename or "\\" in self.original_filename:
+            raise _invalid("original_filename", "not_a_bare_name")
+        if self.source_format not in _SOURCE_FORMATS:
+            raise _invalid("source_format", "unknown")
+        if self.extractor_version is None:
+            if self.source_format == "docx":
+                raise _invalid("extractor_version", "required_for_docx")
+        else:
+            _check_token(self.extractor_version, _EXTRACTOR, field="extractor_version")
+            if self.source_format != "docx":
+                raise _invalid("extractor_version", "only_for_docx")
+        _check_token(self.encoding, _ENCODING, field="encoding")
+        _check_bool(self.had_bom, field="had_bom")
+        if self.eol_style not in _EOL_STYLES:
+            raise _invalid("eol_style", "unknown")
+        _check_text(self.text, field="text", allow_empty=True)
+        if "\r" in self.text:
+            raise _invalid("text", "carriage_return_in_canonical_text")
+        _check_token(self.text_sha256, _SHA256, field="text_sha256")
+        if sha256_text(self.text) != self.text_sha256:
+            raise _invalid("text_sha256", "does_not_match", ErrorCode.DIGEST_MISMATCH)
+        _check_int(self.cp_length, field="cp_length", minimum=0)
+        if self.cp_length != len(self.text):
+            raise _invalid("cp_length", "does_not_match")
+        _check_bool(self.nfc_stable, field="nfc_stable")
+        parse_timestamp(self.created_at, field="created_at")
+
+
+@dataclass(frozen=True, slots=True)
+class Quotation:
+    """An exact passage of one revision: ``anchor`` is ``[start, end)`` in code points, bound to the revision's id
+    and text digest (ADR-002). ``text_snapshot`` is a verification copy of that slice.
+
+    The record checks what it can by itself (ids, the snapshot length equals the range length, text values); that
+    the range lies within the revision and the snapshot equals the stored slice is checked against the stored revision
+    by the repository. Ranges that split a grapheme cluster are valid.
+    """
+
+    id: QuotationId
+    document_id: DocumentId
+    anchor: CpRange
+    text_snapshot: str
+    comment: str
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_id(self.document_id, field="document_id")
+        if type(self.anchor) is not CpRange:
+            raise _invalid("anchor", "not_a_code_point_range")
+        _check_id(self.anchor.revision_id, field="revision_id")
+        # Re-run the range's own checks, in case the frozen value was altered after construction.
+        try:
+            CpRange(self.anchor.revision_id, self.anchor.text_sha256, self.anchor.start, self.anchor.end)
+        except ValueError:
+            raise _invalid("anchor", "invalid_range") from None
+        _check_text(self.text_snapshot, field="text_snapshot", allow_empty=False)
+        if len(self.text_snapshot) != self.anchor.length:
+            raise _invalid("text_snapshot", "length_does_not_match_range")
+        _check_text(self.comment, field="comment", allow_empty=True)
+        _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class Code:
+    """A codebook concept in an adjacency-list hierarchy (DATA_MODEL §1)."""
+
+    id: CodeId
+    parent_id: CodeId | None
+    name: str
+    color: str | None
+    description: str
+    is_codable: bool
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_id(self.parent_id, field="parent_id", optional=True)
+        if self.parent_id == self.id:
+            raise _invalid("parent_id", "self_parent")
+        _check_text(self.name, field="name", allow_empty=False)
+        if self.color is not None:
+            _check_token(self.color, _COLOR, field="color")
+        _check_text(self.description, field="description", allow_empty=True)
+        _check_bool(self.is_codable, field="is_codable")
+        _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class Coding:
+    """The assignment of one code to one quotation; it has its own id (DATA_MODEL §1)."""
+
+    id: CodingId
+    quotation_id: QuotationId
+    code_id: CodeId
+    created_at: Timestamp
+    created_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_id(self.quotation_id, field="quotation_id")
+        _check_id(self.code_id, field="code_id")
+        parse_timestamp(self.created_at, field="created_at")
+        _check_id(self.created_by, field="created_by")

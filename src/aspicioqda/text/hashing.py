@@ -1,13 +1,10 @@
-"""SHA-256 digests as lowercase hexadecimal text (ADR-002, ADR-007, DATA_MODEL §2)."""
+"""SHA-256 digests as lowercase hexadecimal text (ADR-002, ADR-007, DATA_MODEL §2).
 
-import hashlib
+The implementation lives in ``aspicioqda.domain.digests`` so the storage layer can use the same functions without
+depending on the text layer (decision D6). This module keeps the Stage 2 import path working unchanged.
+"""
 
+from aspicioqda.domain.digests import sha256_bytes as sha256_bytes
+from aspicioqda.domain.digests import sha256_text as sha256_text
 
-def sha256_bytes(data: bytes) -> str:
-    """Digest of the exact bytes, e.g. a source file's original bytes."""
-    return hashlib.sha256(data).hexdigest()
-
-
-def sha256_text(text: str) -> str:
-    """Digest of the text's strict UTF-8 encoding. Text containing lone surrogates is rejected (UnicodeEncodeError)."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+__all__ = ["sha256_bytes", "sha256_text"]
