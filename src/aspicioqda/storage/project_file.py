@@ -47,6 +47,7 @@ from aspicioqda.storage.connection import (
     open_existing,
     validate_local_path,
 )
+from aspicioqda.storage.fsops import remove_own_files, rename_no_replace
 from aspicioqda.storage.header import APPLICATION_ID, companion_path, find_sidecars
 from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
@@ -190,20 +191,8 @@ def _check_storage(read: ReadTransaction) -> None:
         )
 
 
-def _rename_no_replace(source: Path, target: Path) -> None:
-    """Move the finished file onto the target, failing if anything exists there (never replaces)."""
-    try:
-        if os.name == "nt":
-            os.rename(source, target)  # Windows refuses to rename onto an existing file
-        else:  # pragma: no cover - POSIX rename replaces; link + unlink refuses an existing target
-            os.link(source, target)
-            os.remove(source)
-    except FileExistsError:
-        raise StorageError(ErrorCode.ALREADY_EXISTS) from None
-    except PermissionError:
-        raise StorageError(ErrorCode.ACCESS_DENIED) from None
-    except OSError:
-        raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "rename_failed"}) from None
+#: Module-level name kept so creation (and its tests) can replace it; the implementation lives in ``storage.fsops``.
+_rename_no_replace = rename_no_replace
 
 
 def _remove_own_files(temporary: Path) -> None:
@@ -211,6 +200,4 @@ def _remove_own_files(temporary: Path) -> None:
 
     Cleanup never hides the original error; a file that cannot be removed stays behind as a ``.creating-`` file.
     """
-    for path in (temporary, companion_path(temporary, "-journal")):
-        with suppress(OSError):
-            os.remove(path)
+    remove_own_files((temporary, companion_path(temporary, "-journal")))
