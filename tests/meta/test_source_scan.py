@@ -70,3 +70,21 @@ def test_migration_authorization_internals_are_confined() -> None:
     for line in ("result = migrate_project(path, evidence)", "PRODUCTION_MIGRATIONS.latest"):
         assert not check.MIGRATION_INTERNALS.search(line), line
     assert {p.parts[-2:] for p in check.MIGRATION_INTERNALS_ALLOWED} == {("storage", "migrations.py")}
+
+
+def test_online_backup_helpers_are_confined() -> None:
+    check = _load_check()
+    for line in (
+        "target, owned = create_backup_target(partial)",
+        "connection.run_online_backup(store, target, timeout_seconds=1)",
+        "reader = open_backup_for_verification(path, max_user_version=1)",
+    ):
+        assert check.BACKUP_INTERNALS.search(line), line
+    for line in ("record = create_verified_backup(store, lock=lock, purpose=p)", "inspect_backups(path, lock=lock)"):
+        assert not check.BACKUP_INTERNALS.search(line), line
+    assert {p.parts[-2:] for p in check.BACKUP_INTERNALS_ALLOWED} == {
+        ("storage", "connection.py"),
+        ("storage", "backup.py"),
+    }
+    # Step 4.2a never issues migration evidence: the issuer stays confined to the migration module.
+    assert check.SRC / "aspicioqda" / "storage" / "backup.py" not in check.MIGRATION_INTERNALS_ALLOWED

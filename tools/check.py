@@ -36,6 +36,11 @@ SQLITE_CONNECT_ALLOWED = SRC / "aspicioqda" / "storage" / "connection.py"
 # the internal migration entry points. Stage 4 adds its backup module here, and nothing else.
 MIGRATION_INTERNALS = re.compile(r"\b(_issue_verified_backup|_EVIDENCE_KEY|_migrate|_open_for_migration)\b")
 MIGRATION_INTERNALS_ALLOWED = frozenset({SRC / "aspicioqda" / "storage" / "migrations.py"})
+# Online-backup helpers (Step 4.2a) open private connections without a project lock: only storage/backup.py uses them.
+BACKUP_INTERNALS = re.compile(r"\b(create_backup_target|run_online_backup|open_backup_for_verification)\b")
+BACKUP_INTERNALS_ALLOWED = frozenset(
+    {SRC / "aspicioqda" / "storage" / "connection.py", SRC / "aspicioqda" / "storage" / "backup.py"}
+)
 
 _IMPORT_LINTER = (
     "import sys; from importlinter.cli import lint_imports; "
@@ -84,6 +89,12 @@ def _scan_sources() -> list[str]:
                 hits.append(
                     f"{path.relative_to(REPO)}:{number}: migration authorization stays in storage/migrations.py"
                 )
+    for path in sorted(SRC.rglob("*.py")):
+        if path in BACKUP_INTERNALS_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if BACKUP_INTERNALS.search(line):
+                hits.append(f"{path.relative_to(REPO)}:{number}: online-backup helpers stay in storage/backup.py")
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

@@ -22,12 +22,22 @@ rollback journal open. The opened store is attached to the lock and keeps it:
 
 Temporary creation stores (``create_new``) and the in-memory reference store have no lock and no project path; they are
 never returned by the public project operations.
+
+**Online backups (Step 4.2a).** Three helpers serve ``storage.backup`` only (``tools/check.py`` refuses them anywhere
+else); none of them opens a project session:
+
+- ``create_backup_target``: a private destination file, created exclusively, connected with the A5b policy;
+- ``run_online_backup``: ``sqlite3.Connection.backup`` from the project store's own connection into that destination
+  (two distinct connections, neither in a transaction), bounded by a deadline;
+- ``open_backup_for_verification``: a read-only (``mode=ro``) connection to a finished backup file, after the same
+  header checks as a project.
 """
 
 import os
 import sqlite3
 import stat
 import threading
+import time
 import uuid
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
@@ -317,6 +327,119 @@ def open_reference_store(policy: ConnectionPolicy = PROJECT_POLICY) -> ProjectSt
     return ProjectStore(conn, policy, None, _key=_STORE_KEY)
 
 
+# --- online backups (storage.backup only) --------------------------------------------------------------------------
+
+
+class _BackupDeadline(Exception):
+    """Raised from the backup progress callback to abort a backup that cannot get its locks in time."""
+
+
+def create_backup_target(path: Path, *, policy: ConnectionPolicy = PROJECT_POLICY) -> tuple[ProjectStore, FileIdentity]:
+    """Create ``path`` exclusively and return a private, configured connection to it plus the file's identity.
+
+    The file is created with ``O_CREAT | O_EXCL``, so nothing that already exists is ever opened or overwritten, and
+    the identity proves later that a file at this path is the one this call created. A pre-existing companion file
+    of that name is refused before anything is created. If connecting fails, the empty file this call created is
+    removed (only if it is still that file and still empty).
+    """
+    local = validate_local_path(path)
+    if find_sidecars(local).any:
+        raise StorageError(ErrorCode.ALREADY_EXISTS, detail={"reason": "companion_files"})
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+    try:
+        fd = os.open(local, flags, 0o600)
+    except FileExistsError:
+        raise StorageError(ErrorCode.ALREADY_EXISTS) from None
+    except FileNotFoundError:
+        raise StorageError(ErrorCode.NOT_FOUND, detail={"reason": "parent_folder"}) from None
+    except PermissionError:
+        raise StorageError(ErrorCode.ACCESS_DENIED) from None
+    except OSError:
+        raise StorageError(ErrorCode.IO_FAILURE) from None
+    try:
+        identity = identity_of(os.fstat(fd))
+    finally:
+        os.close(fd)
+    try:
+        conn = _configured(_connect(project_uri(local, create=False), policy), policy, new_file=True)
+    except BaseException:
+        with suppress(OSError):  # only the empty file this call created a moment ago
+            info = os.lstat(local)
+            if identity_of(info) == identity and info.st_size == 0 and not is_reparse_point(info):
+                os.remove(local)
+        raise
+    return ProjectStore(conn, policy, None, path=local, _key=_STORE_KEY), identity
+
+
+def run_online_backup(source: ProjectStore, target: ProjectStore, *, timeout_seconds: float) -> None:
+    """Copy the source database into the target with SQLite's online backup API, in one step.
+
+    Both stores must be distinct, usable, used from their owner thread and outside any transaction. The copy runs
+    with ``pages=-1`` (one step, one consistent snapshot of the source). If SQLite keeps reporting the source busy
+    (another program holds a lock), the backup is abandoned after ``timeout_seconds`` with
+    ``StorageError(PROJECT_BUSY, reason=backup_timeout)``. Nothing here changes the source.
+    """
+    if source is target:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "backup_into_itself"})
+    source._check_thread()
+    target._check_thread()
+    if source.in_transaction or target.in_transaction:
+        raise InternalError(ErrorCode.TRANSACTION_ALREADY_OPEN)
+    src = source._manager._usable_connection()
+    dst = target._manager._usable_connection()
+    if not isinstance(src, sqlite3.Connection) or not isinstance(dst, sqlite3.Connection):
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_a_sqlite_connection"})
+    if src.in_transaction or dst.in_transaction:
+        raise InternalError(ErrorCode.TRANSACTION_ALREADY_OPEN)
+    deadline = time.monotonic() + timeout_seconds
+
+    def progress(status: int, remaining: int, total: int) -> None:
+        if time.monotonic() > deadline:
+            raise _BackupDeadline
+
+    try:
+        src.backup(dst, pages=-1, progress=progress, sleep=0.05)
+    except _BackupDeadline:
+        raise StorageError(ErrorCode.PROJECT_BUSY, detail={"reason": "backup_timeout"}) from None
+    except sqlite3.Error as exc:
+        raise map_sqlite_error(exc) from None
+
+
+def open_backup_for_verification(
+    path: Path, *, max_user_version: int, policy: ConnectionPolicy = PROJECT_POLICY
+) -> ProjectStore:
+    """A read-only connection (``mode=ro``) to a finished backup file, never a project session.
+
+    The file must be one plain file without companion files, with an AspicioQDA header and a committed
+    ``user_version`` between 1 and ``max_user_version``; the A5b policy is applied and read back, and SQLite must
+    agree with the header. The store has no lock and nothing can be written through it.
+    """
+    local = validate_local_path(path)
+    try:
+        info = os.lstat(local)
+    except FileNotFoundError:
+        raise StorageError(ErrorCode.NOT_FOUND) from None
+    except OSError:
+        raise StorageError(ErrorCode.ACCESS_DENIED) from None
+    if is_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+        raise StorageError(ErrorCode.NOT_A_FILE)
+    header = read_header(local)
+    check_stable_fields(header)
+    if find_sidecars(local).any:
+        raise StorageError(ErrorCode.RECOVERY_REQUIRED, detail={"reason": "companion_files"})
+    check_committed_version(header, max_user_version=max_user_version)
+    conn = _configured(_connect(f"{local.as_uri()}?mode=ro", policy), policy, new_file=False)
+    try:
+        _verify_against_header(conn, header)
+    except sqlite3.Error as exc:
+        conn.close()
+        raise map_sqlite_error(exc) from None
+    except BaseException:
+        conn.close()
+        raise
+    return ProjectStore(conn, policy, header, path=local, _key=_STORE_KEY)
+
+
 # --- the project store ------------------------------------------------------------------------------------------
 
 _STORE_KEY: Final = object()
@@ -433,6 +556,22 @@ class ProjectStore:
         self._check_thread()
         self._check_lock(write=False)
         return self._manager.read_transaction()
+
+    def verify_binding(self) -> None:
+        """The checks a write transaction makes, without starting one: owner thread, a lock held by this thread for
+        this project and still bound, and the same project file. Used before an online backup.
+
+        ``InternalError(LOCK_REQUIRED, reason=missing)`` for a store without a project lock.
+        """
+        self._check_thread()
+        if self._lock is None or self._path is None:
+            raise InternalError(ErrorCode.LOCK_REQUIRED, detail={"reason": "missing"})
+        if not self._manager.is_usable:
+            raise StorageError(ErrorCode.CONNECTION_UNUSABLE)
+        if self._manager.in_transaction:
+            raise InternalError(ErrorCode.TRANSACTION_ALREADY_OPEN)
+        self._lock.check_binding(self._path)
+        self._check_lock(write=True)
 
     def close(self) -> None:
         """Close the connection and detach it from its lock. Idempotent; refused while a transaction is open."""
