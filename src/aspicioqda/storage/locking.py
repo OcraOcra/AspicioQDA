@@ -55,7 +55,11 @@ re-checks the binding for later callers.
 **Same process.** A registry of held lock files (by file identity) refuses a second acquisition in this process with
 ``PROJECT_LOCKED`` (``reason=this_process``); Windows would refuse the second handle's lock as well.
 
-**Location.** ``classify_location`` reports heuristic indicators of unsupported storage (network, removable, optical,
+**Location and path (Step 4.1b).** The project path is first made canonical and its location checked
+(``storage.location``): the lock file is ``<canonical project path>.lock``, so every spelling of the same folder
+(letter case, junctions, ``subst`` drives, short names) yields the same lock file, and an unsupported or
+indeterminate location is refused before any file is created. ``storage.location.classify_location`` reports the
+heuristic indicators of unsupported storage (network, removable, optical,
 RAM or unknown drives, cloud-file placeholders, OneDrive folders). It never declares a location safe, and it is not
 enforced here (Step 4.1b).
 
@@ -71,19 +75,20 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Final, Literal, Self
+from typing import Final, Protocol, Self
 
 from aspicioqda import __version__
 from aspicioqda.domain.digests import sha256_bytes, sha256_text
 from aspicioqda.domain.errors import DetailValue, ErrorCode, InternalError, StorageError, ValidationError
 from aspicioqda.domain.records import parse_timestamp, utc_now
-from aspicioqda.storage.connection import validate_local_path
 from aspicioqda.storage.fsops import FileIdentity, identity_of, is_reparse_point, remove_own_files, rename_no_replace
 from aspicioqda.storage.header import companion_path
+from aspicioqda.storage.location import canonical_project_path, require_supported_location, same_project_path
 
 if sys.platform == "win32":
     import ctypes
@@ -295,8 +300,8 @@ def held_in_this_process() -> int:
 
 
 def lock_path_for(project_path: Path) -> Path:
-    """``<project>.lock`` for a local, absolute project path (the project file need not exist yet)."""
-    return companion_path(validate_local_path(project_path), LOCK_SUFFIX)
+    """``<canonical project path>.lock`` (the project file need not exist yet; its folder must)."""
+    return companion_path(canonical_project_path(project_path), LOCK_SUFFIX)
 
 
 def _unavailable(reason: str) -> StorageError:
@@ -440,6 +445,15 @@ def _holder_detail(fd: int, host: str) -> dict[str, DetailValue]:
 _LOCK_KEY: Final = object()
 
 
+class AttachedStore(Protocol):
+    """What a lock needs from a store bound to it (``storage.connection.ProjectStore``)."""
+
+    @property
+    def is_usable(self) -> bool: ...
+
+    def close(self) -> None: ...
+
+
 class ProjectLock:
     """An acquired project lock. Hold it for the whole project session; release it after closing the project.
 
@@ -447,13 +461,24 @@ class ProjectLock:
     leaves the lock file and its record in place.
     """
 
-    __slots__ = ("_fd", "_held", "_identity", "_lock_path", "_metadata", "_previous", "_thread")
+    __slots__ = (
+        "_fd",
+        "_held",
+        "_identity",
+        "_lock_path",
+        "_metadata",
+        "_previous",
+        "_project_path",
+        "_stores",
+        "_thread",
+    )
 
     def __init__(
         self,
         fd: int,
         identity: FileIdentity,
         lock_path: Path,
+        project_path: Path,
         metadata: LockMetadata,
         previous: LockMetadata | None,
         *,
@@ -464,6 +489,8 @@ class ProjectLock:
         self._fd = fd
         self._identity = identity
         self._lock_path = lock_path
+        self._project_path = project_path
+        self._stores: weakref.WeakSet[AttachedStore] = weakref.WeakSet()
         self._metadata = metadata
         self._previous = previous
         self._held = True
@@ -484,6 +511,11 @@ class ProjectLock:
         return self._previous
 
     @property
+    def project_path(self) -> Path:
+        """The canonical project path this lock protects. Never put it in errors or logs (PRIVACY_SECURITY §3)."""
+        return self._project_path
+
+    @property
     def lock_path(self) -> Path:
         """The lock file's path. Never put it in errors or logs (PRIVACY_SECURITY §3)."""
         return self._lock_path
@@ -501,12 +533,50 @@ class ProjectLock:
             return False
         return identity_of(current) == identity_of(opened) == self._identity
 
+    def check_binding(self, project_path: Path) -> None:
+        """Require this lock to be usable for the canonical ``project_path`` right now.
+
+        ``InternalError``: ``WRONG_THREAD`` (another thread), ``LOCK_REQUIRED`` with ``released`` or
+        ``wrong_project`` (a programming error of the caller). ``StorageError(LOCK_LOST)``: the lock path no longer
+        names the file object this lock holds.
+        """
+        if threading.get_ident() != self._thread:
+            raise InternalError(ErrorCode.WRONG_THREAD)
+        if not self._held:
+            raise InternalError(ErrorCode.LOCK_REQUIRED, detail={"reason": "released"})
+        if not same_project_path(project_path, self._project_path):
+            raise InternalError(ErrorCode.LOCK_REQUIRED, detail={"reason": "wrong_project"})
+        if not self.still_bound():
+            raise StorageError(ErrorCode.LOCK_LOST, detail={"reason": "lock_file_changed"})
+
+    def attach(self, store: AttachedStore) -> None:
+        """Bind an opened store to this lock (``storage.connection`` only). Release is refused while it is open."""
+        if threading.get_ident() != self._thread:
+            raise InternalError(ErrorCode.WRONG_THREAD)
+        if not self._held:
+            raise InternalError(ErrorCode.LOCK_REQUIRED, detail={"reason": "released"})
+        self._stores.add(store)
+
+    def detach(self, store: AttachedStore) -> None:
+        """Unbind a closed store (``storage.connection`` only). Idempotent."""
+        self._stores.discard(store)
+
+    @property
+    def open_stores(self) -> int:
+        """How many stores bound to this lock still have an open connection."""
+        return sum(1 for store in list(self._stores) if store.is_usable)
+
     def release(self) -> None:
-        """Release the operating-system lock and close the file. Idempotent. The lock file is never deleted."""
+        """Release the operating-system lock and close the file. Idempotent. The lock file is never deleted.
+
+        Refused with ``InternalError(LOCK_IN_USE)`` while a store bound to this lock is open: close the store first.
+        """
         if threading.get_ident() != self._thread:
             raise InternalError(ErrorCode.WRONG_THREAD)
         if not self._held:
             return
+        if self.open_stores:
+            raise InternalError(ErrorCode.LOCK_IN_USE)
         self._held = False
         try:
             with suppress(OSError):
@@ -524,7 +594,34 @@ class ProjectLock:
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
     ) -> None:
-        self.release()
+        """End the session: close every store still bound to this lock, then release the lock.
+
+        If the block is already failing, a store that cannot be closed (a transaction still open) does not replace
+        that error: the lock then stays held, with the store, until the store is closed and the lock released.
+        """
+        for store in list(self._stores):
+            if store.is_usable:
+                try:
+                    store.close()
+                except Exception:
+                    if exc is None:
+                        raise
+        if exc is None:
+            self.release()
+        else:
+            with suppress(InternalError):
+                self.release()
+
+
+def require_lock(lock: object, project_path: Path) -> ProjectLock:
+    """``lock`` must be a held ``ProjectLock`` of this thread for the canonical ``project_path`` (``check_binding``).
+
+    ``InternalError(LOCK_REQUIRED, reason=missing)`` if it is not a ``ProjectLock`` at all.
+    """
+    if type(lock) is not ProjectLock:
+        raise InternalError(ErrorCode.LOCK_REQUIRED, detail={"reason": "missing"})
+    lock.check_binding(project_path)
+    return lock
 
 
 def acquire_project_lock(project_path: Path, *, retry_seconds: float = DEFAULT_RETRY_SECONDS) -> ProjectLock:
@@ -537,7 +634,9 @@ def acquire_project_lock(project_path: Path, *, retry_seconds: float = DEFAULT_R
     _require_windows()
     if type(retry_seconds) not in (int, float) or not 0 <= retry_seconds <= _MAX_RETRY_SECONDS:
         raise ValueError("retry_seconds must be between 0 and 30")
-    lock_path = lock_path_for(project_path)
+    project = canonical_project_path(project_path)
+    require_supported_location(project)
+    lock_path = companion_path(project, LOCK_SUFFIX)
     host = host_id_for(_computer_name())
     metadata = LockMetadata(_FORMAT, os.getpid(), _process_start(), host, __version__, utc_now())
     record = metadata.encode()
@@ -563,7 +662,7 @@ def acquire_project_lock(project_path: Path, *, retry_seconds: float = DEFAULT_R
         ):
             raise _unavailable("identity_changed")
         previous = _take_over(fd, host, record, published=published)
-        return ProjectLock(fd, identity, lock_path, metadata, previous, _key=_LOCK_KEY)
+        return ProjectLock(fd, identity, lock_path, project, metadata, previous, _key=_LOCK_KEY)
     except BaseException:
         try:
             if locked:
@@ -599,102 +698,3 @@ def _take_over(fd: int, host: str, record: bytes, *, published: bool) -> LockMet
     except OSError:
         raise _unavailable("io") from None
     return existing
-
-
-# --- location assessment (reporting only) ---------------------------------------------------------------------------
-
-_DRIVE_TYPES: Final = {
-    0: "unknown",
-    1: "no_root_dir",
-    2: "removable",
-    3: "fixed",
-    4: "remote",
-    5: "cdrom",
-    6: "ramdisk",
-}
-_DRIVE_REASONS: Final = {
-    "unknown": "drive_type_unknown",
-    "no_root_dir": "drive_type_unknown",
-    "removable": "removable_drive",
-    "remote": "network_drive",
-    "cdrom": "optical_drive",
-    "ramdisk": "ram_disk",
-}
-# Cloud Files placeholders and pinning (Windows file attributes), and the cloud reparse-tag family.
-_CLOUD_ATTRIBUTES: Final = 0x0004_0000 | 0x0008_0000 | 0x0010_0000 | 0x0040_0000
-_CLOUD_TAG: Final = 0x9000_001A
-_CLOUD_TAG_MASK: Final = 0xFFFF_0FFF
-_SYNC_ROOT_VARIABLES: Final = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
-
-
-@dataclass(frozen=True, slots=True)
-class LocationAssessment:
-    """Heuristic indicators that a location is outside the supported configurations (ADR-004 A5b).
-
-    ``no_indicator_found`` only means that none of these heuristics matched: it is **not** a statement that the
-    location is safe or supported.
-    """
-
-    drive_type: str
-    unsupported_reasons: tuple[str, ...]
-    assessment: Literal["unsupported", "no_indicator_found"]
-    method: Literal["heuristic"] = "heuristic"
-
-
-def _drive_type(root: str) -> str:
-    if sys.platform == "win32":
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.GetDriveTypeW.argtypes = (wintypes.LPCWSTR,)
-        kernel32.GetDriveTypeW.restype = wintypes.UINT
-        return _DRIVE_TYPES.get(int(kernel32.GetDriveTypeW(root)), "unknown")
-    raise AssertionError("unreachable")  # pragma: no cover
-
-
-def _has_cloud_marker(path: Path) -> bool:
-    """Whether ``path`` or any existing ancestor is a Cloud Files placeholder or pinned/unpinned item."""
-    for candidate in (path, *path.parents):
-        try:
-            info = os.lstat(candidate)
-        except OSError:
-            continue
-        if getattr(info, "st_file_attributes", 0) & _CLOUD_ATTRIBUTES:
-            return True
-        if getattr(info, "st_reparse_tag", 0) & _CLOUD_TAG_MASK == _CLOUD_TAG:
-            return True
-    return False
-
-
-def _under_sync_root(path: Path) -> bool:
-    target = os.path.normcase(os.path.normpath(path))
-    for variable in _SYNC_ROOT_VARIABLES:
-        root = os.environ.get(variable, "")
-        if not root or not os.path.isabs(root):
-            continue
-        base = os.path.normcase(os.path.normpath(root))
-        if target == base or target.startswith(base.rstrip("\\/") + os.sep):
-            return True
-    return False
-
-
-def classify_location(path: Path) -> LocationAssessment:
-    """Report heuristic indicators that ``path`` is on unsupported storage. Reporting only: nothing is refused here.
-
-    Indicators: the drive type of the path's drive (network, removable, optical, RAM or unknown), a Cloud Files
-    placeholder or pin attribute on the path or an existing ancestor, and a location under a OneDrive folder named in
-    the environment. UNC and relative paths are already refused by ``validate_local_path``.
-    """
-    _require_windows()
-    local = validate_local_path(path)
-    drive_type = _drive_type(local.drive + "\\")
-    reasons: list[str] = []
-    if drive_type in _DRIVE_REASONS:
-        reasons.append(_DRIVE_REASONS[drive_type])
-    if _has_cloud_marker(local):
-        reasons.append("cloud_files")
-    if _under_sync_root(local):
-        reasons.append("sync_folder")
-    return LocationAssessment(
-        drive_type=drive_type,
-        unsupported_reasons=tuple(reasons),
-        assessment="unsupported" if reasons else "no_indicator_found",
-    )

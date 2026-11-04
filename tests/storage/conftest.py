@@ -16,6 +16,8 @@ from aspicioqda.domain.ids import AuthorId, ProjectId
 from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
 from aspicioqda.storage.connection import ProjectStore
 from aspicioqda.storage.header import APPLICATION_ID
+from aspicioqda.storage.location import canonical_project_path, same_project_path
+from aspicioqda.storage.locking import ProjectLock, acquire_project_lock
 from aspicioqda.storage.project_file import create_project, open_project
 
 TEST_SCHEMA = (
@@ -126,14 +128,42 @@ def make_info(name: str = SECRET_PROJECT_NAME, description: str = "") -> Project
     return ProjectInfo(PROJECT_ID, name, description, CREATED_AT, AUTHOR_ID, CREATED_AT, AUTHOR_ID)
 
 
+type LockFor = Callable[[Path], ProjectLock]
+
+
 @pytest.fixture
-def created_project(tmp_path: Path) -> Callable[..., Path]:
-    """Factory: create a schema-v1 project with ``create_project``, close it, and return its path."""
+def lock_for() -> Iterator[LockFor]:
+    """Factory: the held project lock of a path, acquired once per project and test (Stage 4, Step 4.1b).
+
+    After the test, every store still bound to a lock is closed and the lock is released (``ProjectLock.__exit__``).
+    """
+    locks: list[ProjectLock] = []
+
+    def get(path: Path) -> ProjectLock:
+        canonical = canonical_project_path(path)
+        for lock in locks:
+            if lock.held and same_project_path(lock.project_path, canonical):
+                return lock
+        lock = acquire_project_lock(path, retry_seconds=0)
+        locks.append(lock)
+        return lock
+
+    yield get
+    for lock in reversed(locks):
+        lock.__exit__(None, None, None)
+
+
+@pytest.fixture
+def created_project(tmp_path: Path, lock_for: LockFor) -> Callable[..., Path]:
+    """Factory: create a schema-v1 project with ``create_project``, close it, and return its path.
+
+    The project's lock stays held by ``lock_for`` for the rest of the test.
+    """
 
     def factory(name: str = "proyecto.aspicio", **kwargs: str) -> Path:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        store = create_project(path, make_info(**kwargs), make_author())
+        store = create_project(path, make_info(**kwargs), make_author(), lock=lock_for(path))
         store.close()
         return path
 
@@ -141,9 +171,10 @@ def created_project(tmp_path: Path) -> Callable[..., Path]:
 
 
 @pytest.fixture
-def v1_store(created_project: Callable[..., Path]) -> Iterator[ProjectStore]:
+def v1_store(created_project: Callable[..., Path], lock_for: LockFor) -> Iterator[ProjectStore]:
     """An open schema-v1 project (closed after the test)."""
-    store = open_project(created_project())
+    path = created_project()
+    store = open_project(path, lock=lock_for(path))
     yield store
     store.close()
 

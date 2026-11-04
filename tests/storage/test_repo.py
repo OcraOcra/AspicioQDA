@@ -23,6 +23,7 @@ from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import Author, Code, Coding, Document, Quotation, SourceRevision, Timestamp
 from aspicioqda.storage import repo
 from aspicioqda.storage.connection import ProjectStore
+from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.project_file import open_project
 from aspicioqda.storage.transaction import WriteTransaction
 from aspicioqda.text.canonical import canonicalize
@@ -42,6 +43,7 @@ UNICODE_TEXT = (
 )
 
 type ProjectFactory = Callable[..., Path]
+type LockFor = Callable[[Path], ProjectLock]
 
 
 # --- builders -----------------------------------------------------------------------------------------------------
@@ -500,9 +502,9 @@ def test_project_metadata_and_authors(store: ProjectStore, secret_strings: tuple
     assert info.created_by == A
 
 
-def test_everything_is_recovered_exactly_after_reopening(created_project: ProjectFactory) -> None:
+def test_everything_is_recovered_exactly_after_reopening(created_project: ProjectFactory, lock_for: LockFor) -> None:
     path = created_project()
-    store = open_project(path)
+    store = open_project(path, lock=lock_for(path))
     try:
         rev = add_document(store)
         quo = quotation(rev, 0, 5, comment="Comentario e\N{COMBINING ACUTE ACCENT} \U0001f6b2")
@@ -515,7 +517,7 @@ def test_everything_is_recovered_exactly_after_reopening(created_project: Projec
             doc = repo.get_document(tx, rev.document_id)
     finally:
         store.close()
-    reopened = open_project(path)
+    reopened = open_project(path, lock=lock_for(path))
     try:
         with reopened.read() as read:
             assert repo.list_documents(read) == [doc]
@@ -527,9 +529,9 @@ def test_everything_is_recovered_exactly_after_reopening(created_project: Projec
         reopened.close()
 
 
-def test_a_damaged_stored_revision_is_reported_on_read(created_project: ProjectFactory) -> None:
+def test_a_damaged_stored_revision_is_reported_on_read(created_project: ProjectFactory, lock_for: LockFor) -> None:
     path = created_project()
-    store = open_project(path)
+    store = open_project(path, lock=lock_for(path))
     rev = add_document(store, "texto original")
     store.close()
     conn = sqlite3.connect(path, autocommit=True)
@@ -537,7 +539,7 @@ def test_a_damaged_stored_revision_is_reported_on_read(created_project: ProjectF
         conn.execute("UPDATE source_revision SET text = 'texto alterado' WHERE id = ?", (rev.id,))
     finally:
         conn.close()
-    store = open_project(path)
+    store = open_project(path, lock=lock_for(path))
     try:
         with store.read() as read, pytest.raises(IntegrityError) as caught:
             repo.get_revision(read, rev.id)
@@ -586,9 +588,11 @@ def test_generated_text_round_trips_with_digest_length_and_slices(
 # --- errors are content-free ----------------------------------------------------------------------------------------
 
 
-def test_errors_never_contain_text_bytes_or_paths(created_project: ProjectFactory, tmp_path: Path) -> None:
+def test_errors_never_contain_text_bytes_or_paths(
+    created_project: ProjectFactory, tmp_path: Path, lock_for: LockFor
+) -> None:
     path = created_project()
-    store = open_project(path)
+    store = open_project(path, lock=lock_for(path))
     errors: list[AppError] = []
 
     def capture(action: Callable[[WriteTransaction], object]) -> None:

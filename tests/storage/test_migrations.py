@@ -9,7 +9,7 @@ Damage is made through plain test connections, as in test_integrity.py.
 import hashlib
 import shutil
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,7 @@ from aspicioqda.domain.records import Code, Coding, Document, Quotation, SourceR
 from aspicioqda.storage import migrations, repo, schema
 from aspicioqda.storage.connection import PROJECT_POLICY, ConnectionPolicy, open_existing
 from aspicioqda.storage.header import read_header
+from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.migrations import (
     PRODUCTION_MIGRATIONS,
     Migration,
@@ -84,13 +85,33 @@ def registry_with(*statements: str) -> MigrationRegistry:
     return MigrationRegistry((Migration(1, 2, "test_step", statements),))
 
 
+# --- project locks (Stage 4, Step 4.1b) ----------------------------------------------------------------------------
+
+_lock_for: Callable[[Path], ProjectLock] | None = None
+
+
+@pytest.fixture(autouse=True)
+def _project_locks(lock_for: Callable[[Path], ProjectLock]) -> Iterator[None]:
+    """Every project in this module is used under its held lock (``lock_for`` from conftest)."""
+    global _lock_for
+    _lock_for = lock_for
+    yield
+    _lock_for = None
+
+
+def held(path: Path) -> ProjectLock:
+    """The held lock of ``path`` for this test."""
+    assert _lock_for is not None
+    return _lock_for(path)
+
+
 # --- a populated synthetic project -------------------------------------------------------------------------------
 
 
 @pytest.fixture
 def project(created_project: ProjectFactory) -> Path:
     path = created_project()
-    store = open_project(path)
+    store = open_project(path, lock=held(path))
     try:
         doc = Document(DocumentId(new_id()), "Entrevista \U0001f6b2", "", T, A, T, A)
         raw = b"\xef\xbb\xbf" + SECRET_TEXT.encode("utf-8")
@@ -147,12 +168,12 @@ def evidence_for(path: Path, **changes: Any) -> VerifiedBackup:
 
 
 def run(path: Path, registry: MigrationRegistry, evidence: VerifiedBackup | None, **kwargs: Any) -> MigrationResult:
-    return migrations._migrate(path, registry, evidence, policy=kwargs.get("policy", POLICY))
+    return migrations._migrate(path, registry, evidence, lock=held(path), policy=kwargs.get("policy", POLICY))
 
 
 def data(path: Path, registry: MigrationRegistry = TEST_V3) -> dict[str, Any]:
     """Everything stored, read back through the repository (records re-verify digests and lengths on load)."""
-    store = open_existing(path, max_user_version=registry.latest)
+    store = open_existing(path, lock=held(path), max_user_version=registry.latest)
     try:
         with store.read() as read:
             documents = repo.list_documents(read)
@@ -302,7 +323,7 @@ def test_mismatched_evidence_refuses_before_any_change(project: Path, changes: d
 
 def test_evidence_is_stale_once_the_project_changes(project: Path) -> None:
     evidence = evidence_for(project)
-    store = open_project(project)
+    store = open_project(project, lock=held(project))
     try:
         with store.transaction() as tx:
             repo.insert_code(tx, Code(CodeId(new_id()), None, "Nuevo", None, "", True, T, A, T, A))
@@ -353,7 +374,7 @@ def test_ordinary_opening_never_migrates(project: Path, monkeypatch: pytest.Monk
     run(project, TEST_V2, evidence_for(project))
     state = file_state(project)
     with pytest.raises(UnsupportedContent) as future:
-        open_project(project)
+        open_project(project, lock=held(project))
     assert future.value.code is ErrorCode.FUTURE_SCHEMA_VERSION
     assert file_state(project) == state
 
@@ -365,14 +386,14 @@ def test_older_file_is_refused_by_open_project_and_left_alone(
     monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
     state = file_state(path)
     with pytest.raises(UnsupportedContent) as older:
-        open_project(path)
+        open_project(path, lock=held(path))
     assert older.value.code is ErrorCode.MIGRATION_REQUIRED
     assert file_state(path) == state and read_header(path).user_version == 1
 
 
 def test_production_migration_has_nothing_to_do(project: Path) -> None:
     state = file_state(project)
-    assert migrate_project(project, None) == MigrationResult(1, 1, ())
+    assert migrate_project(project, None, lock=held(project)) == MigrationResult(1, 1, ())
     assert file_state(project) == state
 
 
@@ -459,7 +480,7 @@ def test_a_failed_later_step_keeps_the_last_committed_version(project: Path, mon
 
 
 def test_unexpected_starting_version_inside_the_step(project: Path) -> None:
-    store, project_id = migrations._open_for_migration(project, TEST_V3, policy=POLICY)
+    store, project_id = migrations._open_for_migration(project, TEST_V3, lock=held(project), policy=POLICY)
     try:
         with pytest.raises(IntegrityError) as caught:
             migrations._apply_step(store, TEST_V3, V3_STEP, path=project, project_id=project_id, evidence=None)
@@ -530,6 +551,7 @@ def test_hot_journal_is_never_recovered_for_migration(project: Path, snapshot: S
         conn.execute("ROLLBACK")
     finally:
         conn.close()
+    held(crashed)  # nobody else owns the crashed copy, yet its journal is refused
     before = snapshot(project.parent)
     with pytest.raises(StorageError) as caught:
         run(crashed, TEST_V2, None)
@@ -538,7 +560,9 @@ def test_hot_journal_is_never_recovered_for_migration(project: Path, snapshot: S
 
 
 def test_policy_is_the_hardened_project_policy(project: Path) -> None:
-    store, _ = migrations._open_for_migration(project, TEST_V2, policy=ConnectionPolicy(busy_timeout_ms=50))
+    store, _ = migrations._open_for_migration(
+        project, TEST_V2, lock=held(project), policy=ConnectionPolicy(busy_timeout_ms=50)
+    )
     try:
         with store.read() as read:
             assert read.query(

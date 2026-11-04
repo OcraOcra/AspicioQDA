@@ -32,11 +32,14 @@ from aspicioqda.storage.connection import (
     project_uri,
     validate_local_path,
 )
+from aspicioqda.storage.fsops import FileIdentity
 from aspicioqda.storage.header import APPLICATION_ID, SqliteHeader, companion_path, read_header
+from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.transaction import SqlParameters
 
 type ProjectFactory = Callable[..., Path]
 type Snapshot = Callable[[Path], tuple[list[str], dict[str, str]]]
+type LockFor = Callable[[Path], ProjectLock]
 
 ACCENTED = (
     "Mar\N{LATIN SMALL LETTER I WITH ACUTE}a \N{LATIN SMALL LETTER N WITH TILDE}and\N{LATIN SMALL LETTER U WITH ACUTE}"
@@ -44,18 +47,26 @@ ACCENTED = (
 EMOJI = "\U0001f6b2"
 
 
+class OpenedStores(list[ProjectStore]):
+    """The stores a test opened, with the ``lock_for`` factory that supplies each project's lock (Step 4.1b)."""
+
+    def __init__(self, lock_for: LockFor) -> None:
+        super().__init__()
+        self.lock_for = lock_for
+
+
 @pytest.fixture
-def stores() -> Iterator[list[ProjectStore]]:
+def stores(lock_for: LockFor) -> Iterator[OpenedStores]:
     """Collects stores opened by a test and closes them afterwards (Windows keeps open files locked)."""
-    opened: list[ProjectStore] = []
+    opened = OpenedStores(lock_for)
     yield opened
     for store in opened:
         if store.is_usable and not store.in_transaction:
             store.close()
 
 
-def open_store(path: Path, opened: list[ProjectStore], *, max_user_version: int = 1) -> ProjectStore:
-    store = open_existing(path, max_user_version=max_user_version)
+def open_store(path: Path, opened: OpenedStores, *, max_user_version: int = 1) -> ProjectStore:
+    store = open_existing(path, lock=opened.lock_for(path), max_user_version=max_user_version)
     opened.append(store)
     return store
 
@@ -90,9 +101,7 @@ def test_weaker_policies_cannot_be_constructed(kwargs: dict[str, object]) -> Non
         ConnectionPolicy(**kwargs)  # type: ignore[arg-type]
 
 
-def test_every_setting_is_applied_and_read_back_on_open(
-    project_file: ProjectFactory, stores: list[ProjectStore]
-) -> None:
+def test_every_setting_is_applied_and_read_back_on_open(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     expected = {
         "foreign_keys": 1,
@@ -181,7 +190,7 @@ def test_a_setting_that_does_not_take_effect_is_reported(
 
 
 def test_foreign_key_actions_work_with_schema_triggers_disabled(
-    project_file: ProjectFactory, stores: list[ProjectStore]
+    project_file: ProjectFactory, stores: OpenedStores
 ) -> None:
     store = open_store(project_file(), stores)
     with store.transaction() as tx:
@@ -204,7 +213,7 @@ def test_foreign_key_actions_work_with_schema_triggers_disabled(
 
 
 def test_temp_triggers_are_not_disabled_by_the_trigger_switch(
-    project_file: ProjectFactory, stores: list[ProjectStore]
+    project_file: ProjectFactory, stores: OpenedStores
 ) -> None:
     """ADR-004 A5b: ENABLE_TRIGGER=0 does not eliminate every trigger. A TEMP trigger (never created by the app,
     never stored in the project file) still fires. This test records that limitation."""
@@ -216,7 +225,7 @@ def test_temp_triggers_are_not_disabled_by_the_trigger_switch(
 
 
 def test_double_quoted_identifiers_are_never_string_literals(
-    project_file: ProjectFactory, stores: list[ProjectStore]
+    project_file: ProjectFactory, stores: OpenedStores
 ) -> None:
     store = open_store(project_file(), stores)
     with pytest.raises(InternalError) as info, store.read() as rt:
@@ -224,14 +233,14 @@ def test_double_quoted_identifiers_are_never_string_literals(
     assert info.value.code is ErrorCode.SQL_ERROR
 
 
-def test_extension_loading_is_unavailable(project_file: ProjectFactory, stores: list[ProjectStore]) -> None:
+def test_extension_loading_is_unavailable(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     with pytest.raises(InternalError) as info, store.read() as rt:
         rt.query("SELECT load_extension('extension_que_no_existe')")
     assert info.value.code is ErrorCode.SQL_ERROR
 
 
-def test_the_schema_cannot_be_written_directly(project_file: ProjectFactory, stores: list[ProjectStore]) -> None:
+def test_the_schema_cannot_be_written_directly(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     with pytest.raises(InternalError), store.transaction() as tx:
         tx.execute("PRAGMA writable_schema = ON")
@@ -269,9 +278,7 @@ def test_untrusted_schema_cannot_call_non_innocuous_functions(tmp_path: Path) ->
         "DROP TABLE audit",
     ],
 )
-def test_read_transactions_refuse_every_write(
-    project_file: ProjectFactory, stores: list[ProjectStore], sql: str
-) -> None:
+def test_read_transactions_refuse_every_write(project_file: ProjectFactory, stores: OpenedStores, sql: str) -> None:
     store = open_store(project_file(), stores)
     with store.transaction() as tx:
         tx.execute("INSERT INTO parent (id, label) VALUES (1, 'original')")
@@ -286,7 +293,7 @@ def test_read_transactions_refuse_every_write(
 
 @pytest.mark.parametrize("sql", ["PRAGMA query_only = 0", "pragma user_version = 9", "  PRAGMA foreign_keys"])
 def test_read_transactions_refuse_pragma_statements(
-    project_file: ProjectFactory, stores: list[ProjectStore], sql: str
+    project_file: ProjectFactory, stores: OpenedStores, sql: str
 ) -> None:
     store = open_store(project_file(), stores)
     with pytest.raises(InternalError) as info, store.read() as rt:
@@ -294,7 +301,7 @@ def test_read_transactions_refuse_pragma_statements(
     assert info.value.code is ErrorCode.STATEMENT_NOT_ALLOWED
 
 
-def test_read_and_write_transactions_do_not_nest(project_file: ProjectFactory, stores: list[ProjectStore]) -> None:
+def test_read_and_write_transactions_do_not_nest(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     with store.read():
         with pytest.raises(InternalError) as w, store.transaction():
@@ -306,9 +313,7 @@ def test_read_and_write_transactions_do_not_nest(project_file: ProjectFactory, s
         assert r.value.code is ErrorCode.NESTED_TRANSACTION
 
 
-def test_an_exception_in_a_read_still_restores_write_access(
-    project_file: ProjectFactory, stores: list[ProjectStore]
-) -> None:
+def test_an_exception_in_a_read_still_restores_write_access(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     with pytest.raises(RuntimeError), store.read() as rt:
         rt.query("SELECT 1")
@@ -319,7 +324,7 @@ def test_an_exception_in_a_read_still_restores_write_access(
 
 
 def test_write_transactions_can_still_run_validation_queries(
-    project_file: ProjectFactory, stores: list[ProjectStore]
+    project_file: ProjectFactory, stores: OpenedStores
 ) -> None:
     store = open_store(project_file(), stores)
     with store.transaction() as tx:
@@ -341,7 +346,7 @@ def test_write_transactions_can_still_run_validation_queries(
     ],
 )
 def test_windows_and_unicode_paths_open_and_round_trip(
-    project_file: ProjectFactory, stores: list[ProjectStore], folder: str
+    project_file: ProjectFactory, stores: OpenedStores, folder: str
 ) -> None:
     path = project_file(f"{folder}/proyecto {EMOJI}.sqlite")
     store = open_store(path, stores)
@@ -384,20 +389,23 @@ def test_unsupported_locations_are_refused(raw: str, reason: str) -> None:
     assert "servidor" not in str(info.value) and "proyecto" not in str(info.value)
 
 
-def test_missing_files_are_never_created(tmp_path: Path) -> None:
+def test_missing_files_are_never_created(tmp_path: Path, lock_for: LockFor) -> None:
     missing = tmp_path / "no-existe.sqlite"
     with pytest.raises(StorageError) as info:
-        open_existing(missing, max_user_version=1)
+        open_existing(missing, lock=lock_for(missing), max_user_version=1)
     assert info.value.code is ErrorCode.NOT_FOUND
     # The URI mode alone also refuses to create the file (defence in depth for the pre-check above).
     with pytest.raises(sqlite3.OperationalError):
         sqlite3.connect(project_uri(missing, create=False), uri=True, autocommit=True)
-    assert list(tmp_path.iterdir()) == []
+    # Only the project's lock file exists: the missing project itself was never created.
+    assert [p.name for p in tmp_path.iterdir()] == ["no-existe.sqlite.lock"]
 
 
-def test_a_folder_is_not_a_project(tmp_path: Path) -> None:
+def test_a_folder_is_not_a_project(tmp_path: Path, lock_for: LockFor) -> None:
+    folder = tmp_path / "carpeta.sqlite"
+    folder.mkdir()
     with pytest.raises(StorageError) as info:
-        open_existing(tmp_path, max_user_version=1)
+        open_existing(folder, lock=lock_for(folder), max_user_version=1)
     assert info.value.code is ErrorCode.NOT_A_FILE
 
 
@@ -419,23 +427,26 @@ def test_refused_files_are_left_byte_for_byte_unchanged(
     error: type[Exception],
     code: ErrorCode,
     reason: str | None,
+    lock_for: LockFor,
 ) -> None:
     path = project_file(**kwargs)
+    lock = lock_for(path)
     before = snapshot(path.parent)
     with pytest.raises(error) as info:
-        open_existing(path, max_user_version=1)
+        open_existing(path, lock=lock, max_user_version=1)
     assert getattr(info.value, "code", None) is code
     if reason is not None:
         assert getattr(info.value, "detail", {})["reason"] == reason
     assert snapshot(path.parent) == before  # same files, same bytes: no journal, nothing created
 
 
-def test_a_non_sqlite_file_is_refused_unchanged(tmp_path: Path, snapshot: Snapshot) -> None:
+def test_a_non_sqlite_file_is_refused_unchanged(tmp_path: Path, snapshot: Snapshot, lock_for: LockFor) -> None:
     path = tmp_path / "notas.sqlite"
     path.write_text("Notas de campo confidenciales\n", encoding="utf-8")
+    lock = lock_for(path)
     before = snapshot(tmp_path)
     with pytest.raises(ValidationError) as info:
-        open_existing(path, max_user_version=1)
+        open_existing(path, lock=lock, max_user_version=1)
     assert info.value.code is ErrorCode.NOT_A_PROJECT
     assert "Notas" not in str(info.value)
     assert snapshot(tmp_path) == before
@@ -443,49 +454,59 @@ def test_a_non_sqlite_file_is_refused_unchanged(tmp_path: Path, snapshot: Snapsh
 
 @pytest.mark.parametrize("suffix", ["-wal", "-shm"])
 def test_wal_companion_files_are_refused_and_untouched(
-    project_file: ProjectFactory, snapshot: Snapshot, suffix: str
+    project_file: ProjectFactory, snapshot: Snapshot, suffix: str, lock_for: LockFor
 ) -> None:
     path = project_file()
     companion_path(path, suffix).write_bytes(b"companion")
+    lock = lock_for(path)
     before = snapshot(path.parent)
     with pytest.raises(UnsupportedContent) as info:
-        open_existing(path, max_user_version=1)
+        open_existing(path, lock=lock, max_user_version=1)
     assert info.value.detail["reason"] == "wal_companion_files"
     assert snapshot(path.parent) == before
 
 
-def test_a_hot_journal_is_never_recovered_by_a_plain_open(hot_journal_pair: Path, snapshot: Snapshot) -> None:
+def test_a_hot_journal_is_never_recovered_by_a_plain_open(
+    hot_journal_pair: Path, snapshot: Snapshot, lock_for: LockFor
+) -> None:
+    lock = lock_for(hot_journal_pair)  # no other session owns the project, yet its journal is refused
     before = snapshot(hot_journal_pair.parent)
     with pytest.raises(StorageError) as info:
-        open_existing(hot_journal_pair, max_user_version=1)
+        open_existing(hot_journal_pair, lock=lock, max_user_version=1)
     assert info.value.code is ErrorCode.RECOVERY_REQUIRED
     assert snapshot(hot_journal_pair.parent) == before  # database and journal byte-for-byte unchanged
 
 
-def test_any_journal_file_requires_recovery_even_if_empty(project_file: ProjectFactory, snapshot: Snapshot) -> None:
+def test_any_journal_file_requires_recovery_even_if_empty(
+    project_file: ProjectFactory, snapshot: Snapshot, lock_for: LockFor
+) -> None:
     path = project_file(user_version=5)  # with a journal, user_version is provisional: not refused as "future"
     companion_path(path, "-journal").write_bytes(b"")
+    lock = lock_for(path)
     before = snapshot(path.parent)
     with pytest.raises(StorageError) as info:
-        open_existing(path, max_user_version=1)
+        open_existing(path, lock=lock, max_user_version=1)
     assert info.value.code is ErrorCode.RECOVERY_REQUIRED
     assert snapshot(path.parent) == before
 
 
-def test_read_only_files_are_refused(project_file: ProjectFactory, snapshot: Snapshot) -> None:
+def test_read_only_files_are_refused(project_file: ProjectFactory, snapshot: Snapshot, lock_for: LockFor) -> None:
     path = project_file()
+    lock = lock_for(path)
     os.chmod(path, stat.S_IREAD)
     try:
         before = snapshot(path.parent)
         with pytest.raises(StorageError) as info:
-            open_existing(path, max_user_version=1)
+            open_existing(path, lock=lock, max_user_version=1)
         assert info.value.code is ErrorCode.READ_ONLY
         assert snapshot(path.parent) == before
     finally:
         os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
 
-def test_header_and_sqlite_must_agree(project_file: ProjectFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_header_and_sqlite_must_agree(
+    project_file: ProjectFactory, monkeypatch: pytest.MonkeyPatch, lock_for: LockFor
+) -> None:
     path = project_file(user_version=1)
     real = read_header(path)
 
@@ -494,27 +515,27 @@ def test_header_and_sqlite_must_agree(project_file: ProjectFactory, monkeypatch:
 
     monkeypatch.setattr(connection_module, "read_header", lying_header)
     with pytest.raises(IntegrityError) as info:
-        open_existing(path, max_user_version=5)
+        open_existing(path, lock=lock_for(path), max_user_version=5)
     assert info.value.code is ErrorCode.INCONSISTENT_HEADER
     assert info.value.detail == {"field": "user_version"}
     path.rename(path.with_name("renamed.sqlite"))  # the refused connection was closed (Windows would block this)
 
 
 def test_a_file_replaced_during_opening_is_refused(
-    project_file: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+    project_file: ProjectFactory, monkeypatch: pytest.MonkeyPatch, lock_for: LockFor
 ) -> None:
     path = project_file()
     calls: list[int] = []
     real_identity = connection_module._identity
 
-    def changing_identity(p: Path) -> tuple[int, int]:
+    def changing_identity(p: Path) -> FileIdentity:
         calls.append(1)
-        dev, ino = real_identity(p)
-        return (dev, ino + len(calls) - 1)
+        identity = real_identity(p)
+        return FileIdentity(identity.device, identity.inode + len(calls) - 1)
 
     monkeypatch.setattr(connection_module, "_identity", changing_identity)
     with pytest.raises(StorageError) as info:
-        open_existing(path, max_user_version=1)
+        open_existing(path, lock=lock_for(path), max_user_version=1)
     assert info.value.code is ErrorCode.FILE_CHANGED_DURING_OPEN
     path.rename(path.with_name("renamed.sqlite"))
 
@@ -522,7 +543,7 @@ def test_a_file_replaced_during_opening_is_refused(
 # --- creating a new file ------------------------------------------------------------------------------------------
 
 
-def test_create_new_makes_a_configured_empty_database(tmp_path: Path, stores: list[ProjectStore]) -> None:
+def test_create_new_makes_a_configured_empty_database(tmp_path: Path, stores: OpenedStores) -> None:
     path = tmp_path / f"nuevo {EMOJI}.sqlite"
     store = create_new(path)
     stores.append(store)
@@ -579,7 +600,7 @@ def test_the_store_cannot_be_constructed_directly(tmp_path: Path) -> None:
         conn.close()
 
 
-def test_the_transaction_core_works_through_the_store(project_file: ProjectFactory, stores: list[ProjectStore]) -> None:
+def test_the_transaction_core_works_through_the_store(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     with store.transaction() as tx:
         tx.execute("INSERT INTO parent (label) VALUES ('kept')")
@@ -599,7 +620,7 @@ def test_the_transaction_core_works_through_the_store(project_file: ProjectFacto
     assert closed.value.code is ErrorCode.CONNECTION_UNUSABLE
 
 
-def test_the_store_is_bound_to_its_thread(project_file: ProjectFactory, stores: list[ProjectStore]) -> None:
+def test_the_store_is_bound_to_its_thread(project_file: ProjectFactory, stores: OpenedStores) -> None:
     store = open_store(project_file(), stores)
     errors: list[BaseException] = []
 
@@ -618,5 +639,5 @@ def test_the_store_is_bound_to_its_thread(project_file: ProjectFactory, stores: 
     assert labels(store) == []
 
 
-def test_sqlite_version_is_reported(project_file: ProjectFactory, stores: list[ProjectStore]) -> None:
+def test_sqlite_version_is_reported(project_file: ProjectFactory, stores: OpenedStores) -> None:
     assert open_store(project_file(), stores).sqlite_version == sqlite3.sqlite_version

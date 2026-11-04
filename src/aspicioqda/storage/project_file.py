@@ -20,10 +20,21 @@ is not removed automatically.
 reads it (``open_existing``), refuses an older version (``MIGRATION_REQUIRED``; M1 has no migrations), and requires
 the exact schema, ``quick_check`` = ok and an empty ``foreign_key_check``. There is no recovery entry point: a hot
 journal stays refused until the Stage 4 recovery procedure.
+
+**Project lock (Stage 4, Step 4.1b).** Both operations require the caller's held ``ProjectLock`` for exactly this
+project (``storage.locking.acquire_project_lock``), acquired by the calling thread. The session owns the lock:
+
+1. acquire the lock (this validates the path, makes it canonical and refuses unsupported locations);
+2. ``create_project`` or ``open_project`` with ``lock=``; the returned store is bound to the lock;
+3. close the store, then release the lock (``ProjectLock.release`` is refused while the store is open; leaving the
+   lock's ``with`` block closes the store and releases the lock).
+
+``create_project`` checks the lock before creating anything and again before the rename. The temporary
+``.creating-`` file never gets a lock of its own and is never returned. If anything fails, the caller still holds the
+lock and releases it; a completed project file is never deleted.
 """
 
 import os
-import re
 import uuid
 from contextlib import suppress
 from pathlib import Path
@@ -45,58 +56,35 @@ from aspicioqda.storage.connection import (
     ProjectStore,
     create_new,
     open_existing,
-    validate_local_path,
 )
 from aspicioqda.storage.fsops import remove_own_files, rename_no_replace
 from aspicioqda.storage.header import APPLICATION_ID, companion_path, find_sidecars
+from aspicioqda.storage.location import canonical_project_path, validate_local_path, validate_project_file_name
+from aspicioqda.storage.locking import ProjectLock, require_lock
 from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
 __all__ = ["ProjectStore", "create_project", "open_project", "validate_project_file_name"]
 
 _TEMP_MARKER: Final = ".creating-"
-_MAX_NAME_UTF16: Final = 200  # leaves room for the temporary suffix within the 255-unit Windows component limit
-_FORBIDDEN_CHARS: Final = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_RESERVED_STEMS: Final = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {
-        f"{prefix}{digit}"
-        for prefix in ("COM", "LPT")
-        for digit in "123456789\N{SUPERSCRIPT ONE}\N{SUPERSCRIPT TWO}\N{SUPERSCRIPT THREE}"
-    }
-)
-
-
-def validate_project_file_name(name: str) -> None:
-    """Refuse a file name Windows cannot create faithfully (``ValidationError(INVALID_FILE_NAME)``).
-
-    Refused: empty names, ``.`` and ``..``, the characters ``<>:"/\\|?*`` and control characters, a trailing dot or
-    space (Windows would strip it), reserved device names with or without an extension (``CON``, ``nul.txt``,
-    ``COM1``...), and names longer than 200 UTF-16 code units. The name is otherwise used exactly as given.
-    """
-    if not name or name in {".", ".."}:
-        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "empty"})
-    if _FORBIDDEN_CHARS.search(name):
-        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "forbidden_character"})
-    if name[-1] in ". ":
-        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "trailing_dot_or_space"})
-    if name.split(".", 1)[0].rstrip(" ").upper() in _RESERVED_STEMS:
-        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "reserved_name"})
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in name):
-        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "lone_surrogate"})
-    if len(name.encode("utf-16-le")) // 2 > _MAX_NAME_UTF16:
-        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "too_long"})
 
 
 def create_project(
-    target: Path, info: ProjectInfo, author: Author, *, policy: ConnectionPolicy = PROJECT_POLICY
+    target: Path,
+    info: ProjectInfo,
+    author: Author,
+    *,
+    lock: ProjectLock,
+    policy: ConnectionPolicy = PROJECT_POLICY,
 ) -> ProjectStore:
-    """Create a new project file atomically and return it opened (see the module docstring)."""
+    """Create a new project file atomically under ``lock`` and return it opened (see the module docstring)."""
     local = validate_local_path(target)
     validate_project_file_name(local.name)
     if info.created_by != author.id or info.modified_by != author.id:
         raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"reason": "project_author_mismatch"})
     if not local.parent.is_dir():
         raise StorageError(ErrorCode.NOT_FOUND, detail={"reason": "parent_folder"})
+    local = canonical_project_path(local)
+    require_lock(lock, local)
     _refuse_existing(local)
     temporary = local.with_name(f"{local.name}{_TEMP_MARKER}{uuid.uuid4().hex[:16]}")
     store = create_new(temporary, policy=policy)
@@ -108,6 +96,7 @@ def create_project(
         store.close()
         if find_sidecars(temporary).any:
             raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "journal_left_after_close"})
+        require_lock(lock, local)
         _refuse_existing(local)
         _rename_no_replace(temporary, local)
     except BaseException:
@@ -115,13 +104,17 @@ def create_project(
             store.close()
         _remove_own_files(temporary)
         raise
-    return open_project(local, policy=policy)
+    return open_project(local, lock=lock, policy=policy)
 
 
-def open_project(path: Path, *, policy: ConnectionPolicy = PROJECT_POLICY) -> ProjectStore:
-    """Open an existing project read-write after verifying it (see the module docstring). Never writes."""
+def open_project(path: Path, *, lock: ProjectLock, policy: ConnectionPolicy = PROJECT_POLICY) -> ProjectStore:
+    """Open an existing project read-write under ``lock`` after verifying it (see the module docstring).
+
+    Never writes. The returned store is bound to ``lock``; on any refusal no connection stays open and the caller
+    still holds the lock.
+    """
     current = schema.CURRENT_SCHEMA_VERSION
-    store = open_existing(path, max_user_version=current, policy=policy)
+    store = open_existing(path, lock=lock, max_user_version=current, policy=policy)
     try:
         header = store.header
         if header is None:  # pragma: no cover - open_existing always records the header

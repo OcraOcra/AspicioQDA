@@ -36,10 +36,12 @@ from aspicioqda.storage.integrity import (
     check_fast,
     check_full,
 )
+from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.project_file import open_project
 
 type Snapshot = Callable[[Path], tuple[list[str], dict[str, str]]]
 type ProjectFactory = Callable[..., Path]
+type LockFor = Callable[[Path], ProjectLock]
 
 A = AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e")
 T = Timestamp("2026-11-04T09:15:00.250Z")
@@ -95,9 +97,9 @@ def _code(name: str, parent: CodeId | None = None) -> Code:
 
 
 @pytest.fixture
-def sample(created_project: ProjectFactory) -> Sample:
+def sample(created_project: ProjectFactory, lock_for: LockFor) -> Sample:
     path = created_project()
-    store = open_project(path)
+    store = open_project(path, lock=lock_for(path))
     try:
         doc = Document(DocumentId(new_id()), "Entrevista", "", T, A, T, A)
         rev = _revision(doc, SECRET_TEXT, SECRET_BYTES)
@@ -136,11 +138,11 @@ def tamper(path: Path, *statements: str | tuple[str, tuple[Any, ...]]) -> None:
 
 
 @pytest.fixture
-def check() -> Iterator[Callable[[Path, str], IntegrityReport]]:
+def check(lock_for: LockFor) -> Iterator[Callable[[Path, str], IntegrityReport]]:
     stores: list[ProjectStore] = []
 
     def run(path: Path, level: str) -> IntegrityReport:
-        store = open_existing(path, max_user_version=1)
+        store = open_existing(path, max_user_version=1, lock=lock_for(path))
         stores.append(store)
         return check_full(store) if level == "full" else check_fast(store)
 
@@ -164,8 +166,8 @@ def test_clean_project_has_no_findings(sample: Sample, check: Callable[[Path, st
     assert full.is_clean and full.is_sound and not full.has_corruption and not full.needs_review
 
 
-def test_fast_check_after_opening_skips_what_opening_already_verified(sample: Sample) -> None:
-    store = open_project(sample.path)
+def test_fast_check_after_opening_skips_what_opening_already_verified(sample: Sample, lock_for: LockFor) -> None:
+    store = open_project(sample.path, lock=lock_for(sample.path))
     try:
         report = check_fast(store, skip_open_checks=True)
     finally:
@@ -461,10 +463,10 @@ def _root(path: Path, name: str) -> int:
     return page
 
 
-def test_page_corruption(sample: Sample, check: Callable[[Path, str], IntegrityReport]) -> None:
+def test_page_corruption(sample: Sample, check: Callable[[Path, str], IntegrityReport], lock_for: LockFor) -> None:
     _flip(sample.path, _root(sample.path, "author"), 0, 0x00)  # not a valid b-tree page type
     for level in ("fast", "full"):
-        store = open_existing(sample.path, max_user_version=1)
+        store = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
         try:
             report = check_full(store) if level == "full" else check_fast(store)
             # SQLite aborts the check on this page: reported, and the connection is not trusted any more.
@@ -500,15 +502,15 @@ def test_unexpected_schema_stops_the_check(sample: Sample, check: Callable[[Path
     assert report.checks == (Check.SCHEMA,) and not report.complete
 
 
-def test_unreadable_databases_raise_typed_errors(sample: Sample) -> None:
-    store = open_existing(sample.path, max_user_version=1)
+def test_unreadable_databases_raise_typed_errors(sample: Sample, lock_for: LockFor) -> None:
+    store = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
     store.close()
     with pytest.raises(StorageError) as closed:
         check_full(store)
     assert closed.value.code is ErrorCode.CONNECTION_UNUSABLE
     _flip(sample.path, 1, 100, 0x00)  # the schema table's own page: nothing can be read
     with pytest.raises(IntegrityError) as broken:
-        damaged = open_existing(sample.path, max_user_version=1)
+        damaged = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
         try:
             check_full(damaged)
         finally:
@@ -552,7 +554,11 @@ def test_reports_are_bounded(
 
 
 def test_reports_and_errors_hold_no_content(
-    sample: Sample, check: Callable[[Path, str], IntegrityReport], tmp_path: Path, secret_strings: tuple[str, ...]
+    sample: Sample,
+    check: Callable[[Path, str], IntegrityReport],
+    tmp_path: Path,
+    secret_strings: tuple[str, ...],
+    lock_for: LockFor,
 ) -> None:
     tamper(
         sample.path,
@@ -567,7 +573,7 @@ def test_reports_and_errors_hold_no_content(
     errors: list[AppError] = []
     _flip(sample.path, 1, 100, 0x00)
     try:
-        store = open_existing(sample.path, max_user_version=1)
+        store = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
         try:
             check_full(store)
         finally:

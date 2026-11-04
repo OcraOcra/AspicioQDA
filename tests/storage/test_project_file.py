@@ -28,12 +28,14 @@ from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
 from aspicioqda.storage import project_file, schema
 from aspicioqda.storage.connection import ConnectionPolicy
 from aspicioqda.storage.header import APPLICATION_ID, read_header
+from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.project_file import create_project, open_project, validate_project_file_name
 from aspicioqda.storage.schema import SCHEMA_V1, expected_schema
 from aspicioqda.storage.transaction import WriteTransaction
 
 type Snapshot = Callable[[Path], tuple[list[str], dict[str, str]]]
 type ProjectFactory = Callable[..., Path]
+type LockFor = Callable[[Path], ProjectLock]
 
 A = AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e")
 P = ProjectId("6b0f2c7e-8d9a-4b12-a354-6f708192a3b4")
@@ -66,8 +68,8 @@ def tamper(path: Path, *statements: str) -> None:
         conn.close()
 
 
-def project_rows(path: Path) -> list[tuple[Any, ...]]:
-    store = open_project(path)
+def project_rows(path: Path, lock: ProjectLock) -> list[tuple[Any, ...]]:
+    store = open_project(path, lock=lock)
     try:
         with store.read() as read:
             return read.query(
@@ -78,11 +80,17 @@ def project_rows(path: Path) -> list[tuple[Any, ...]]:
         store.close()
 
 
-def refused(path: Path, snapshot: Snapshot, error: type[AppError], code: ErrorCode, **kwargs: Any) -> AppError:
-    """Opening ``path`` fails with ``code`` and leaves its folder byte-for-byte unchanged."""
+def refused(
+    path: Path, snapshot: Snapshot, lock_for: LockFor, error: type[AppError], code: ErrorCode, **kwargs: Any
+) -> AppError:
+    """Opening ``path`` under its lock fails with ``code`` and leaves its folder byte-for-byte unchanged.
+
+    The lock is taken before the first snapshot, so the lock file is part of both snapshots.
+    """
+    lock = lock_for(path)
     before = snapshot(path.parent)
     with pytest.raises(error) as caught:
-        open_project(path, **kwargs)
+        open_project(path, lock=lock, **kwargs)
     assert caught.value.code is code
     assert snapshot(path.parent) == before
     return caught.value
@@ -91,19 +99,20 @@ def refused(path: Path, snapshot: Snapshot, error: type[AppError], code: ErrorCo
 # --- creation and reopening -----------------------------------------------------------------------------------------
 
 
-def test_create_close_reopen_keeps_every_value_exactly(tmp_path: Path) -> None:
+def test_create_close_reopen_keeps_every_value_exactly(tmp_path: Path, lock_for: LockFor) -> None:
     target = tmp_path / "estudio.aspicio"
     info, author = make(UNICODE_NAME, DESCRIPTION, UNICODE_AUTHOR)
-    store = create_project(target, info, author)
+    store = create_project(target, info, author, lock=lock_for(target))
     try:
         assert store.is_usable
         assert store.header is not None and store.header.user_version == 1
     finally:
         store.close()
     expected = [(P, UNICODE_NAME, DESCRIPTION, T, A, T, A, A, UNICODE_AUTHOR)]
-    assert project_rows(target) == expected
-    assert project_rows(target) == expected  # a second reopen changes nothing either
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["estudio.aspicio"]  # no temporary file, no journal
+    assert project_rows(target, lock_for(target)) == expected
+    assert project_rows(target, lock_for(target)) == expected  # a second reopen changes nothing either
+    # no temporary file, no journal; only the project's persistent lock file
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["estudio.aspicio", "estudio.aspicio.lock"]
 
 
 def test_created_file_identity_and_schema(created_project: ProjectFactory) -> None:
@@ -125,11 +134,11 @@ def test_created_file_identity_and_schema(created_project: ProjectFactory) -> No
     assert journal == ("delete",)
 
 
-def test_opening_never_writes(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_opening_never_writes(created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor) -> None:
     path = created_project()
     before = snapshot(path.parent)
     mtime = path.stat().st_mtime_ns
-    store = open_project(path)
+    store = open_project(path, lock=lock_for(path))
     with store.read() as read:
         read.query("SELECT * FROM project_info")
     store.close()
@@ -137,43 +146,48 @@ def test_opening_never_writes(created_project: ProjectFactory, snapshot: Snapsho
     assert path.stat().st_mtime_ns == mtime
 
 
-def test_existing_target_is_never_replaced(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_existing_target_is_never_replaced(
+    created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor
+) -> None:
     path = created_project()
     before = snapshot(path.parent)
     info, author = make("Otro proyecto")
     with pytest.raises(StorageError) as caught:
-        create_project(path, info, author)
+        create_project(path, info, author, lock=lock_for(path))
     assert caught.value.code is ErrorCode.ALREADY_EXISTS
     assert snapshot(path.parent) == before
 
 
 @pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
-def test_existing_companion_file_is_refused(tmp_path: Path, snapshot: Snapshot, suffix: str) -> None:
+def test_existing_companion_file_is_refused(tmp_path: Path, snapshot: Snapshot, suffix: str, lock_for: LockFor) -> None:
     target = tmp_path / "nuevo.aspicio"
     Path(f"{target}{suffix}").write_bytes(b"restos")
+    lock = lock_for(target)
     before = snapshot(tmp_path)
     with pytest.raises(StorageError) as caught:
-        create_project(target, *make())
+        create_project(target, *make(), lock=lock)
     assert caught.value.code is ErrorCode.ALREADY_EXISTS
     assert caught.value.detail == {"reason": "companion_files"}
     assert snapshot(tmp_path) == before
 
 
-def test_existing_folder_and_missing_parent_are_refused(tmp_path: Path) -> None:
+def test_existing_folder_and_missing_parent_are_refused(tmp_path: Path, lock_for: LockFor) -> None:
     (tmp_path / "carpeta.aspicio").mkdir()
     with pytest.raises(StorageError) as folder:
-        create_project(tmp_path / "carpeta.aspicio", *make())
+        create_project(tmp_path / "carpeta.aspicio", *make(), lock=lock_for(tmp_path / "carpeta.aspicio"))
     assert folder.value.code is ErrorCode.ALREADY_EXISTS
     with pytest.raises(StorageError) as parent:
-        create_project(tmp_path / "no-existe" / "p.aspicio", *make())
+        create_project(
+            tmp_path / "no-existe" / "p.aspicio", *make(), lock=lock_for(tmp_path / "no-existe" / "p.aspicio")
+        )
     assert parent.value.code is ErrorCode.NOT_FOUND
     assert not (tmp_path / "no-existe").exists()
 
 
-def test_relative_and_unc_targets_are_refused(tmp_path: Path) -> None:
+def test_relative_and_unc_targets_are_refused(tmp_path: Path, lock_for: LockFor) -> None:
     for target in (Path("relativo.aspicio"), Path("//servidor/recurso/p.aspicio")):
         with pytest.raises(StorageError) as caught:
-            create_project(target, *make())
+            create_project(target, *make(), lock=lock_for(target))
         assert caught.value.code is ErrorCode.UNSUPPORTED_LOCATION
     assert not Path("relativo.aspicio").exists()
 
@@ -226,27 +240,29 @@ def test_invalid_file_names(name: str, reason: str) -> None:
         ".oculto",
     ],
 )
-def test_valid_file_names(tmp_path: Path, name: str) -> None:
+def test_valid_file_names(tmp_path: Path, name: str, lock_for: LockFor) -> None:
     validate_project_file_name(name)
-    store = create_project(tmp_path / name, *make())
+    store = create_project(tmp_path / name, *make(), lock=lock_for(tmp_path / name))
     store.close()
-    assert sorted(p.name for p in tmp_path.iterdir()) == [name]  # the name is kept exactly
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([name, f"{name}.lock"])  # the name is kept exactly
 
 
-def test_reserved_name_is_refused_before_touching_the_folder(tmp_path: Path, snapshot: Snapshot) -> None:
+def test_reserved_name_is_refused_before_touching_the_folder(
+    tmp_path: Path, snapshot: Snapshot, lock_for: LockFor
+) -> None:
     before = snapshot(tmp_path)
     with pytest.raises(ValidationError):
-        create_project(tmp_path / "aux.aspicio", *make())
+        create_project(tmp_path / "aux.aspicio", *make(), lock=lock_for(tmp_path / "aux.aspicio"))
     assert snapshot(tmp_path) == before
 
 
-def test_project_must_be_attributed_to_its_author(tmp_path: Path) -> None:
+def test_project_must_be_attributed_to_its_author(tmp_path: Path, lock_for: LockFor) -> None:
     info, _ = make()
     other = Author(AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5f"), "Otra")
     with pytest.raises(ValidationError) as caught:
-        create_project(tmp_path / "p.aspicio", info, other)
+        create_project(tmp_path / "p.aspicio", info, other, lock=lock_for(tmp_path / "p.aspicio"))
     assert caught.value.detail == {"reason": "project_author_mismatch"}
-    assert not any(tmp_path.iterdir())
+    assert [p.name for p in tmp_path.iterdir()] == ["p.aspicio.lock"]  # nothing but the lock taken beforehand
 
 
 # --- atomic creation: injected failures -----------------------------------------------------------------------------
@@ -313,11 +329,13 @@ def test_failed_creation_leaves_nothing_behind(
     initialize: Callable[[WriteTransaction, ProjectInfo, Author], None],
     error: type[BaseException],
     code: ErrorCode | None,
+    lock_for: LockFor,
 ) -> None:
     monkeypatch.setattr(project_file, "_initialize", initialize)
+    lock = lock_for(folder / "nuevo.aspicio")
     before = snapshot(folder)
     with pytest.raises(error) as caught:
-        create_project(folder / "nuevo.aspicio", *make())
+        create_project(folder / "nuevo.aspicio", *make(), lock=lock)
     if code is not None:
         assert isinstance(caught.value, AppError) and caught.value.code is code
     assert snapshot(folder) == before  # no target, no temporary file, no journal; the unrelated file is intact
@@ -325,14 +343,17 @@ def test_failed_creation_leaves_nothing_behind(
 
 @pytest.mark.parametrize("initialize", [_partial_schema_then(RuntimeError("fallo")), _broken_ddl])
 def test_creation_transaction_is_atomic(
-    folder: Path, monkeypatch: pytest.MonkeyPatch, initialize: Callable[[WriteTransaction, ProjectInfo, Author], None]
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    initialize: Callable[[WriteTransaction, ProjectInfo, Author], None],
+    lock_for: LockFor,
 ) -> None:
     """With cleanup disabled, the abandoned temporary file holds no schema object and no identifiers."""
     monkeypatch.setattr(project_file, "_initialize", initialize)
     monkeypatch.setattr(project_file, "_remove_own_files", lambda temporary: None)
     with pytest.raises((RuntimeError, InternalError)):
-        create_project(folder / "nuevo.aspicio", *make())
-    leftovers = [p for p in folder.iterdir() if p.name != "notas.txt"]
+        create_project(folder / "nuevo.aspicio", *make(), lock=lock_for(folder / "nuevo.aspicio"))
+    leftovers = [p for p in folder.iterdir() if p.name not in {"notas.txt", "nuevo.aspicio.lock"}]
     assert len(leftovers) == 1 and leftovers[0].name.startswith("nuevo.aspicio.creating-")
     conn = raw(leftovers[0])
     try:
@@ -347,20 +368,27 @@ def test_creation_transaction_is_atomic(
 
 
 def test_failed_verification_removes_the_temporary_file(
-    folder: Path, snapshot: Snapshot, monkeypatch: pytest.MonkeyPatch
+    folder: Path,
+    snapshot: Snapshot,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_for: LockFor,
 ) -> None:
     def failing(read: object) -> None:
         raise IntegrityError(ErrorCode.SCHEMA_MISMATCH, detail={"reason": "injected"})
 
     monkeypatch.setattr(project_file, "_verify_new_file", failing)
+    lock = lock_for(folder / "nuevo.aspicio")
     before = snapshot(folder)
     with pytest.raises(IntegrityError):
-        create_project(folder / "nuevo.aspicio", *make())
+        create_project(folder / "nuevo.aspicio", *make(), lock=lock)
     assert snapshot(folder) == before
 
 
 def test_target_created_before_the_rename_is_kept(
-    folder: Path, snapshot: Snapshot, monkeypatch: pytest.MonkeyPatch
+    folder: Path,
+    snapshot: Snapshot,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_for: LockFor,
 ) -> None:
     """Another program creates the target while the project is being built: its file wins, ours is removed."""
     target = folder / "nuevo.aspicio"
@@ -372,14 +400,16 @@ def test_target_created_before_the_rename_is_kept(
 
     monkeypatch.setattr(project_file, "_verify_new_file", verify_then_race)
     with pytest.raises(StorageError) as caught:
-        create_project(target, *make())
+        create_project(target, *make(), lock=lock_for(target))
     assert caught.value.code is ErrorCode.ALREADY_EXISTS
     assert target.read_bytes() == b"archivo de otro programa"
-    assert sorted(p.name for p in folder.iterdir()) == ["notas.txt", "nuevo.aspicio"]
+    assert sorted(p.name for p in folder.iterdir()) == ["notas.txt", "nuevo.aspicio", "nuevo.aspicio.lock"]
 
 
 def test_rename_never_replaces_a_target_that_appears_at_the_last_moment(
-    folder: Path, monkeypatch: pytest.MonkeyPatch
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_for: LockFor,
 ) -> None:
     """The final check passed, then the target appeared: the rename itself refuses to replace it."""
     target = folder / "nuevo.aspicio"
@@ -391,13 +421,15 @@ def test_rename_never_replaces_a_target_that_appears_at_the_last_moment(
 
     monkeypatch.setattr(project_file, "_rename_no_replace", race_then_rename)
     with pytest.raises(StorageError) as caught:
-        create_project(target, *make())
+        create_project(target, *make(), lock=lock_for(target))
     assert caught.value.code is ErrorCode.ALREADY_EXISTS
     assert target.read_bytes() == b"archivo de otro programa"
-    assert sorted(p.name for p in folder.iterdir()) == ["notas.txt", "nuevo.aspicio"]
+    assert sorted(p.name for p in folder.iterdir()) == ["notas.txt", "nuevo.aspicio", "nuevo.aspicio.lock"]
 
 
-def test_failure_after_the_rename_keeps_the_complete_project(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failure_after_the_rename_keeps_the_complete_project(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, lock_for: LockFor
+) -> None:
     def failing_open(path: Path, **kwargs: object) -> None:
         raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
 
@@ -405,49 +437,56 @@ def test_failure_after_the_rename_keeps_the_complete_project(folder: Path, monke
     real_open = project_file.open_project
     monkeypatch.setattr(project_file, "open_project", failing_open)
     with pytest.raises(StorageError):
-        create_project(target, *make())
+        create_project(target, *make(), lock=lock_for(target))
     monkeypatch.setattr(project_file, "open_project", real_open)
-    assert project_rows(target)[0][1] == "Proyecto"  # complete, valid and never deleted
+    assert project_rows(target, lock_for(target))[0][1] == "Proyecto"  # complete, valid and never deleted
 
 
 # --- opening: refusals ----------------------------------------------------------------------------------------------
 
 
-def test_missing_file_and_folder(tmp_path: Path) -> None:
+def test_missing_file_and_folder(tmp_path: Path, lock_for: LockFor) -> None:
     with pytest.raises(StorageError) as missing:
-        open_project(tmp_path / "no-existe.aspicio")
+        open_project(tmp_path / "no-existe.aspicio", lock=lock_for(tmp_path / "no-existe.aspicio"))
     assert missing.value.code is ErrorCode.NOT_FOUND
     assert not (tmp_path / "no-existe.aspicio").exists()
+    directory = tmp_path / "carpeta.aspicio"
+    directory.mkdir()
     with pytest.raises(StorageError) as folder:
-        open_project(tmp_path)
+        open_project(directory, lock=lock_for(directory))
     assert folder.value.code is ErrorCode.NOT_A_FILE
 
 
-def test_non_sqlite_and_foreign_files_are_refused(tmp_path: Path, snapshot: Snapshot) -> None:
+def test_non_sqlite_and_foreign_files_are_refused(tmp_path: Path, snapshot: Snapshot, lock_for: LockFor) -> None:
     text = tmp_path / "texto.aspicio"
     text.write_bytes(("Entrevista con la participante 7. " * 10).encode())
-    refused(text, snapshot, ValidationError, ErrorCode.NOT_A_PROJECT)
+    refused(text, snapshot, lock_for, ValidationError, ErrorCode.NOT_A_PROJECT)
     foreign = tmp_path / "ajeno.sqlite"
     tamper(foreign, "CREATE TABLE t (x)")
-    refused(foreign, snapshot, ValidationError, ErrorCode.NOT_A_PROJECT)
+    refused(foreign, snapshot, lock_for, ValidationError, ErrorCode.NOT_A_PROJECT)
 
 
-def test_unset_and_future_versions_are_refused(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_unset_and_future_versions_are_refused(
+    created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor
+) -> None:
     unset = created_project("sin-version.aspicio")
     tamper(unset, "PRAGMA user_version = 0")
-    refused(unset, snapshot, ValidationError, ErrorCode.NOT_A_PROJECT)
+    refused(unset, snapshot, lock_for, ValidationError, ErrorCode.NOT_A_PROJECT)
     future = created_project("futuro.aspicio")
     tamper(future, "PRAGMA user_version = 2")
-    error = refused(future, snapshot, UnsupportedContent, ErrorCode.FUTURE_SCHEMA_VERSION)
+    error = refused(future, snapshot, lock_for, UnsupportedContent, ErrorCode.FUTURE_SCHEMA_VERSION)
     assert error.detail == {"found": 2, "supported": 1}
 
 
 def test_older_version_requires_a_migration_and_nothing_is_applied(
-    created_project: ProjectFactory, snapshot: Snapshot, monkeypatch: pytest.MonkeyPatch
+    created_project: ProjectFactory,
+    snapshot: Snapshot,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_for: LockFor,
 ) -> None:
     path = created_project()
     monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
-    error = refused(path, snapshot, UnsupportedContent, ErrorCode.MIGRATION_REQUIRED)
+    error = refused(path, snapshot, lock_for, UnsupportedContent, ErrorCode.MIGRATION_REQUIRED)
     assert error.detail == {"found": 1, "current": 2}
     assert read_header(path).user_version == 1
 
@@ -471,26 +510,28 @@ def _hot_journal_copy(path: Path) -> Path:
     return target
 
 
-def test_hot_journal_is_refused_and_never_recovered(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_hot_journal_is_refused_and_never_recovered(
+    created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor
+) -> None:
     crashed = _hot_journal_copy(created_project())
-    error = refused(crashed, snapshot, StorageError, ErrorCode.RECOVERY_REQUIRED)
+    error = refused(crashed, snapshot, lock_for, StorageError, ErrorCode.RECOVERY_REQUIRED)
     assert error.detail == {"reason": "rollback_journal_present"}
 
 
-def test_wal_files_are_refused(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_wal_files_are_refused(created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor) -> None:
     wal = created_project("wal.aspicio")
     tamper(wal, "PRAGMA journal_mode = WAL")
-    refused(wal, snapshot, UnsupportedContent, ErrorCode.UNSUPPORTED_FILE_FORMAT)
+    refused(wal, snapshot, lock_for, UnsupportedContent, ErrorCode.UNSUPPORTED_FILE_FORMAT)
     companion = created_project("companion.aspicio")
     Path(f"{companion}-wal").write_bytes(b"")
-    refused(companion, snapshot, UnsupportedContent, ErrorCode.UNSUPPORTED_FILE_FORMAT)
+    refused(companion, snapshot, lock_for, UnsupportedContent, ErrorCode.UNSUPPORTED_FILE_FORMAT)
 
 
-def test_read_only_file_is_refused(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_read_only_file_is_refused(created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor) -> None:
     path = created_project()
     os.chmod(path, stat.S_IREAD)
     try:
-        refused(path, snapshot, StorageError, ErrorCode.READ_ONLY)
+        refused(path, snapshot, lock_for, StorageError, ErrorCode.READ_ONLY)
     finally:
         os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
@@ -516,11 +557,15 @@ def test_read_only_file_is_refused(created_project: ProjectFactory, snapshot: Sn
     ids=["table", "index", "view", "trigger", "fts5", "missing-index", "changed-table", "changed-view"],
 )
 def test_unexpected_schema_is_refused(
-    created_project: ProjectFactory, snapshot: Snapshot, statements: list[str], detail: dict[str, int] | None
+    created_project: ProjectFactory,
+    snapshot: Snapshot,
+    statements: list[str],
+    detail: dict[str, int] | None,
+    lock_for: LockFor,
 ) -> None:
     path = created_project()
     tamper(path, *statements)
-    error = refused(path, snapshot, IntegrityError, ErrorCode.SCHEMA_MISMATCH)
+    error = refused(path, snapshot, lock_for, IntegrityError, ErrorCode.SCHEMA_MISMATCH)
     if detail is not None:
         assert error.detail == detail
     else:
@@ -528,7 +573,7 @@ def test_unexpected_schema_is_refused(
         assert isinstance(unexpected, int) and unexpected >= 1
 
 
-def test_analyze_statistics_are_tolerated(created_project: ProjectFactory) -> None:
+def test_analyze_statistics_are_tolerated(created_project: ProjectFactory, lock_for: LockFor) -> None:
     path = created_project()
     tamper(path, "ANALYZE")
     conn = raw(path)
@@ -536,10 +581,10 @@ def test_analyze_statistics_are_tolerated(created_project: ProjectFactory) -> No
         assert conn.execute("SELECT count(*) FROM sqlite_schema WHERE name = 'sqlite_stat1'").fetchone() == (1,)
     finally:
         conn.close()
-    open_project(path).close()
+    open_project(path, lock=lock_for(path)).close()
 
 
-def test_corrupt_page_is_refused(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_corrupt_page_is_refused(created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor) -> None:
     path = created_project()
     conn = raw(path)
     try:
@@ -551,10 +596,12 @@ def test_corrupt_page_is_refused(created_project: ProjectFactory, snapshot: Snap
     data = bytearray(path.read_bytes())
     data[(root - 1) * page_size] = 0x00  # not a valid b-tree page type
     path.write_bytes(bytes(data))
-    refused(path, snapshot, IntegrityError, ErrorCode.DATABASE_CORRUPT)
+    refused(path, snapshot, lock_for, IntegrityError, ErrorCode.DATABASE_CORRUPT)
 
 
-def test_foreign_key_violations_are_refused(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_foreign_key_violations_are_refused(
+    created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor
+) -> None:
     path = created_project()
     tamper(
         path,
@@ -562,35 +609,40 @@ def test_foreign_key_violations_are_refused(created_project: ProjectFactory, sna
         "INSERT INTO coding VALUES ('5a9e1b6d-7c8f-4a01-9243-5e6f708192a3', '3e7c9f4b-5a6d-4e8f-b021-3c4d5e6f7081',"
         f" '4f8d0a5c-6b7e-4f90-8132-4d5e6f708192', '{T}', '{A}')",
     )
-    error = refused(path, snapshot, IntegrityError, ErrorCode.DATABASE_CORRUPT)
+    error = refused(path, snapshot, lock_for, IntegrityError, ErrorCode.DATABASE_CORRUPT)
     assert error.detail == {"check": "foreign_key_check", "violations": 2}
 
 
-def test_busy_project_is_refused(created_project: ProjectFactory, snapshot: Snapshot) -> None:
+def test_busy_project_is_refused(created_project: ProjectFactory, snapshot: Snapshot, lock_for: LockFor) -> None:
     path = created_project()
     other = raw(path)
     try:
         other.execute("BEGIN EXCLUSIVE")
         assert not Path(f"{path}-journal").exists()
-        refused(path, snapshot, StorageError, ErrorCode.PROJECT_BUSY, policy=ConnectionPolicy(busy_timeout_ms=50))
+        refused(
+            path, snapshot, lock_for, StorageError, ErrorCode.PROJECT_BUSY, policy=ConnectionPolicy(busy_timeout_ms=50)
+        )
     finally:
         other.execute("ROLLBACK")
         other.close()
-    open_project(path).close()
+    open_project(path, lock=lock_for(path)).close()
 
 
 # --- errors are content-free ----------------------------------------------------------------------------------------
 
 
 def test_errors_never_contain_names_or_paths(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, secret_strings: tuple[str, ...]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    secret_strings: tuple[str, ...],
+    lock_for: LockFor,
 ) -> None:
     secret_project, secret_author, secret_folder = secret_strings
     folder = tmp_path / secret_folder
     folder.mkdir()
     target = folder / f"{secret_project}.aspicio"
     info, author = make(secret_project, secret_project, secret_author)
-    create_project(target, info, author).close()
+    create_project(target, info, author, lock=lock_for(target)).close()
     errors: list[BaseException] = []
 
     def capture(action: Callable[[], object]) -> None:
@@ -601,16 +653,24 @@ def test_errors_never_contain_names_or_paths(
         else:  # pragma: no cover - every action below must fail
             raise AssertionError("expected an error")
 
-    capture(lambda: create_project(target, info, author))
-    capture(lambda: create_project(folder / f"{secret_project}?.aspicio", info, author))
-    capture(lambda: open_project(folder / f"{secret_project} falta.aspicio"))
+    capture(lambda: create_project(target, info, author, lock=lock_for(target)))
+    capture(
+        lambda: create_project(
+            folder / f"{secret_project}?.aspicio", info, author, lock=lock_for(folder / f"{secret_project}?.aspicio")
+        )
+    )
+    capture(
+        lambda: open_project(
+            folder / f"{secret_project} falta.aspicio", lock=lock_for(folder / f"{secret_project} falta.aspicio")
+        )
+    )
     tamper(target, f'CREATE TABLE "{secret_project}" ("{secret_author}" TEXT)')
-    capture(lambda: open_project(target))
+    capture(lambda: open_project(target, lock=lock_for(target)))
     tamper(target, f'DROP TABLE "{secret_project}"', "PRAGMA user_version = 9")
-    capture(lambda: open_project(target))
+    capture(lambda: open_project(target, lock=lock_for(target)))
     tamper(target, "PRAGMA user_version = 1")
     monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
-    capture(lambda: open_project(target))
+    capture(lambda: open_project(target, lock=lock_for(target)))
     assert [e.code for e in errors if isinstance(e, AppError)] == [
         ErrorCode.ALREADY_EXISTS,
         ErrorCode.INVALID_FILE_NAME,

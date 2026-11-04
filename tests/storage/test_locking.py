@@ -15,26 +15,29 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Final
 
 import pytest
 
 from aspicioqda.domain.digests import sha256_bytes
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError, StorageError
+from aspicioqda.domain.ids import AuthorId, ProjectId
+from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
 from aspicioqda.storage import locking
 from aspicioqda.storage.fsops import FileIdentity
+from aspicioqda.storage.header import companion_path
 from aspicioqda.storage.locking import (
     LOCK_OFFSET,
     RECORD_SIZE,
     LockMetadata,
     ProjectLock,
     acquire_project_lock,
-    classify_location,
     held_in_this_process,
     host_id_for,
     lock_path_for,
 )
+from aspicioqda.storage.migrations import MigrationResult, migrate_project
+from aspicioqda.storage.project_file import create_project, open_project
 
 if sys.platform != "win32":  # pragma: no cover
     pytest.skip("the project lock is implemented for Windows", allow_module_level=True)
@@ -451,8 +454,9 @@ def test_permission_error_when_creating_is_access_denied(project: Path, monkeypa
 
 
 def test_missing_folder_is_reported(tmp_path: Path) -> None:
+    # Step 4.1b: the path is validated before any lock file is created (formerly LOCK_UNAVAILABLE/parent_missing).
     missing = tmp_path / "no-existe" / "proyecto.aqda"
-    refused(lambda: acquire_project_lock(missing, retry_seconds=0), ErrorCode.LOCK_UNAVAILABLE, "parent_missing")
+    refused(lambda: acquire_project_lock(missing, retry_seconds=0), ErrorCode.NOT_FOUND, "parent_folder")
     assert not missing.parent.exists()
 
 
@@ -485,7 +489,7 @@ def test_errors_and_metadata_hold_no_paths_or_names(project: Path, spawn: Callab
     lock_file.write_bytes(b"Notas privadas")
     errors.append(refused(lambda: acquire_project_lock(project, retry_seconds=0), ErrorCode.LOCK_UNAVAILABLE))
     missing = project.parent / "otra carpeta" / "x.aqda"
-    errors.append(refused(lambda: acquire_project_lock(missing, retry_seconds=0), ErrorCode.LOCK_UNAVAILABLE))
+    errors.append(refused(lambda: acquire_project_lock(missing, retry_seconds=0), ErrorCode.NOT_FOUND))
 
     computer = locking._computer_name().casefold()
     user = os.environ.get("USERNAME", "").casefold()
@@ -698,7 +702,9 @@ def test_release_from_another_thread_is_refused(project: Path) -> None:
 
 def test_lock_cannot_be_constructed_directly(project: Path) -> None:
     with pytest.raises(InternalError):
-        ProjectLock(0, FileIdentity(0, 0), project, LockMetadata(1, 1, 0, THIS_HOST, "0", "x"), None, _key=None)
+        ProjectLock(
+            0, FileIdentity(0, 0), project, project, LockMetadata(1, 1, 0, THIS_HOST, "0", "x"), None, _key=None
+        )
 
 
 def test_record_round_trip_and_size() -> None:
@@ -708,71 +714,71 @@ def test_record_round_trip_and_size() -> None:
     assert host_id_for("Equipo-1") == host_id_for("EQUIPO-1") != host_id_for("EQUIPO-2")
 
 
-# --- location assessment (reporting only)
+# --- Step 4.1b: second application instances (cooperative child processes) ----------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("drive_type", "reason"),
-    [
-        ("remote", "network_drive"),
-        ("removable", "removable_drive"),
-        ("cdrom", "optical_drive"),
-        ("ramdisk", "ram_disk"),
-        ("unknown", "drive_type_unknown"),
-        ("no_root_dir", "drive_type_unknown"),
-    ],
-)
-def test_unsupported_drive_types_are_reported(
-    project: Path, monkeypatch: pytest.MonkeyPatch, drive_type: str, reason: str
-) -> None:
-    monkeypatch.setattr(locking, "_drive_type", lambda root: drive_type)
-    assessment = classify_location(project)
-    assert assessment.assessment == "unsupported" and reason in assessment.unsupported_reasons
-    assert assessment.method == "heuristic"
+def _new_project(path: Path) -> Path:
+    """A closed schema-v1 project; its lock is released again."""
+    author = Author(AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e"), "Investigadora")
+    stamp = Timestamp("2026-11-04T09:15:00.250Z")
+    info = ProjectInfo(
+        ProjectId("6b0f2c7e-8d9a-4b12-a354-6f708192a3b4"), "Proyecto", "", stamp, author.id, stamp, author.id
+    )
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        create_project(path, info, author, lock=lock).close()
+    return path
 
 
-def test_cloud_placeholder_attribute_is_reported(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(locking, "_drive_type", lambda root: "fixed")
-    real_lstat = os.lstat
-
-    def placeholder(path: Any) -> Any:
-        info = real_lstat(path)
-        if Path(path) == project.parent:
-            return SimpleNamespace(st_file_attributes=0x0040_0000, st_reparse_tag=0)  # recall on data access
-        return info
-
-    monkeypatch.setattr(os, "lstat", placeholder)
-    assessment = classify_location(project)
-    monkeypatch.undo()
-    assert assessment.unsupported_reasons == ("cloud_files",)
-
-
-def test_sync_folder_from_the_environment_is_reported(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(locking, "_drive_type", lambda root: "fixed")
-    monkeypatch.setenv("OneDrive", str(project.parent))
-    assert classify_location(project).unsupported_reasons == ("sync_folder",)
-    monkeypatch.setenv("OneDrive", str(project.parent) + "2")  # a sibling with a common prefix does not match
-    monkeypatch.delenv("OneDriveConsumer", raising=False)
-    monkeypatch.delenv("OneDriveCommercial", raising=False)
-    assert classify_location(project).unsupported_reasons == ()
+def test_second_instance_is_project_locked_not_recovery_required(project: Path, spawn: Callable[..., Child]) -> None:
+    _new_project(project)
+    first = spawn(project)
+    assert first.ask("OPEN") == "OPENED"
+    assert first.ask("BEGIN_WRITE") == "WRITING journal=1"  # the first instance has its rollback journal open
+    assert companion_path(project, "-journal").exists()
+    err = refused(lambda: acquire_project_lock(project, retry_seconds=0.2), ErrorCode.PROJECT_LOCKED, "other_process")
+    assert err.detail["holder_pid"] == first.pid
+    second = spawn(project)
+    assert second.ask("OPEN") == "REFUSED PROJECT_LOCKED other_process"  # never RECOVERY_REQUIRED
+    assert first.ask("END_WRITE") == "COMMITTED"
+    assert not companion_path(project, "-journal").exists()
+    assert first.ask("CLOSE") == "CLOSED" and first.ask("RELEASE") == "RELEASED"
+    assert second.ask("OPEN") == "OPENED"
+    assert second.ask("CLOSE") == "CLOSED"
+    for child in (first, second):
+        assert child.ask("EXIT") == "EXITING" and child.finish() == 0
 
 
-def test_no_indicator_is_never_called_safe(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(locking, "_drive_type", lambda root: "fixed")
-    for variable in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
-        monkeypatch.delenv(variable, raising=False)
-    assessment = classify_location(project)
-    assert assessment.assessment == "no_indicator_found" and assessment.unsupported_reasons == ()
-    assert "safe" not in repr(assessment)
+def test_second_instance_cannot_create_the_same_project(project: Path, spawn: Callable[..., Child]) -> None:
+    first = spawn(project)
+    assert first.ask("ACQUIRE") == f"ACQUIRED {first.pid}"  # the first instance is about to create it
+    refused(lambda: _new_project(project), ErrorCode.PROJECT_LOCKED, "other_process")
+    assert not project.exists()
+    assert first.ask("RELEASE") == "RELEASED"
+    _new_project(project)
+    assert project.exists()
+    assert first.finish() == 0
 
 
-def test_real_temporary_folder_is_classified_without_error(project: Path) -> None:
-    assessment = classify_location(project)
-    assert assessment.drive_type in {"fixed", "removable", "remote", "cdrom", "ramdisk", "unknown", "no_root_dir"}
-    assert assessment.assessment in {"unsupported", "no_indicator_found"}
+def test_second_instance_cannot_migrate_an_open_project(project: Path, spawn: Callable[..., Child]) -> None:
+    _new_project(project)
+    first = spawn(project)
+    assert first.ask("OPEN") == "OPENED"
+    before = project.read_bytes()
+    refused(lambda: acquire_project_lock(project, retry_seconds=0), ErrorCode.PROJECT_LOCKED, "other_process")
+    assert project.read_bytes() == before  # without the lock there is no way to call migrate_project
+    assert first.ask("CLOSE") == "CLOSED" and first.ask("RELEASE") == "RELEASED"
+    with acquire_project_lock(project, retry_seconds=0) as lock:
+        assert migrate_project(project, None, lock=lock) == MigrationResult(1, 1, ())
+    assert first.finish() == 0
 
 
-def test_classification_keeps_the_unc_refusal() -> None:
-    refused(lambda: classify_location(Path(r"\\servidor\recurso\p.aqda")), ErrorCode.UNSUPPORTED_LOCATION)
+def test_child_cannot_open_while_this_process_holds_the_project(project: Path, spawn: Callable[..., Child]) -> None:
+    _new_project(project)
+    with acquire_project_lock(project, retry_seconds=0) as lock:
+        store = open_project(project, lock=lock)
+        child = spawn(project)
+        assert child.ask("OPEN") == "REFUSED PROJECT_LOCKED other_process"
+        store.close()
+    assert child.ask("OPEN") == "OPENED"
+    assert child.ask("CLOSE") == "CLOSED"
+    assert child.finish() == 0

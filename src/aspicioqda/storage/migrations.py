@@ -35,6 +35,11 @@ outside this module. Tests use them directly with test-only registries.
 6. ``COMMIT``. Any failure rolls the step back; failed commits, failed rollbacks and unknown commit outcomes keep
    the transaction manager's handling (the store is invalidated when the outcome is unknown).
 
+**Project lock (Stage 4, Step 4.1b).** ``migrate_project`` and the internal entry points require the caller's held
+``ProjectLock`` for exactly this project; the migration store is bound to it for the whole run and closed before the
+call returns, so the caller keeps the lock for the following ``open_project``. Write transactions of the steps check
+that the lock and the project file are still bound (``storage.connection``).
+
 A multi-step run stops at the last committed version if a later step fails, and reports the failure; it never claims
 success. Nothing here restores a backup, repairs data, recovers a journal or rebuilds tables with foreign keys off
 (such migrations are refused until a dedicated path is authorized).
@@ -50,6 +55,7 @@ from aspicioqda.domain.ids import parse_id
 from aspicioqda.storage import schema
 from aspicioqda.storage.connection import PROJECT_POLICY, ConnectionPolicy, ProjectStore, open_existing
 from aspicioqda.storage.header import read_header
+from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
 _NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -178,21 +184,27 @@ class MigrationResult:
 
 
 def migrate_project(
-    path: Path, evidence: VerifiedBackup | None, *, policy: ConnectionPolicy = PROJECT_POLICY
+    path: Path, evidence: VerifiedBackup | None, *, lock: ProjectLock, policy: ConnectionPolicy = PROJECT_POLICY
 ) -> MigrationResult:
     """Bring a project to ``CURRENT_SCHEMA_VERSION`` with the production chain, after a verified backup.
 
     A project already at the current version is left untouched and needs no evidence. In M1 the production chain is
     empty, so this never changes a file. Afterwards the caller opens the project with ``open_project`` as usual.
     """
-    return _migrate(path, PRODUCTION_MIGRATIONS, evidence, policy=policy)
+    return _migrate(path, PRODUCTION_MIGRATIONS, evidence, lock=lock, policy=policy)
 
 
 def _migrate(
-    path: Path, registry: MigrationRegistry, evidence: VerifiedBackup | None, *, policy: ConnectionPolicy
+    path: Path,
+    registry: MigrationRegistry,
+    evidence: VerifiedBackup | None,
+    *,
+    lock: ProjectLock,
+    policy: ConnectionPolicy,
 ) -> MigrationResult:
-    """Internal: migrate ``path`` along ``registry`` (production, or a test-only registry in tests)."""
-    store, project_id = _open_for_migration(path, registry, policy=policy)
+    """Internal: migrate ``path`` along ``registry`` (production, or a test-only registry in tests) under ``lock``."""
+    store, project_id = _open_for_migration(path, registry, lock=lock, policy=policy)
+    path = store.path or path  # the canonical path the store was opened under
     try:
         header = store.header
         if header is None:  # pragma: no cover - open_existing always records the header
@@ -214,14 +226,14 @@ def _migrate(
 
 
 def _open_for_migration(
-    path: Path, registry: MigrationRegistry, *, policy: ConnectionPolicy
+    path: Path, registry: MigrationRegistry, *, lock: ProjectLock, policy: ConnectionPolicy
 ) -> tuple[ProjectStore, str]:
     """Internal: open a project at any version the registry knows, after every opening safeguard. Never writes.
 
     Returns the store and the project id. Refuses (and closes) on a schema other than the file's own version, a
     failed ``integrity_check``, foreign-key violations or a missing project row.
     """
-    store = open_existing(path, max_user_version=registry.latest, policy=policy)
+    store = open_existing(path, lock=lock, max_user_version=registry.latest, policy=policy)
     try:
         header = store.header
         if header is None:  # pragma: no cover - open_existing always records the header
