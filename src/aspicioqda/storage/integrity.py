@@ -188,12 +188,27 @@ class IntegrityReport:
 
 def check_fast(store: ProjectStore, *, skip_open_checks: bool = False) -> IntegrityReport:
     """Checks cheap enough for every opening (no text is read or hashed). Never writes."""
-    return _run(store, "fast", skip_open_checks=skip_open_checks)
+    return _run(store, "fast", skip_open_checks=skip_open_checks, version=schema.CURRENT_SCHEMA_VERSION)
 
 
 def check_full(store: ProjectStore) -> IntegrityReport:
     """Every check, including ``integrity_check`` and hashing the whole corpus. Never writes."""
-    return _run(store, "full", skip_open_checks=False)
+    return _run(store, "full", skip_open_checks=False, version=schema.CURRENT_SCHEMA_VERSION)
+
+
+#: The schema version whose invariants ``check_full_v1`` checks.
+V1: Final = 1
+
+
+def check_full_v1(store: ProjectStore) -> IntegrityReport:
+    """The full check of a **schema v1** project, pinned to v1 (Stage 4, Step 4.2b).
+
+    This is the version-specific application checker the migration engine uses for a v1 source. It compares the
+    schema with schema v1 itself, never with whatever ``CURRENT_SCHEMA_VERSION`` names, and its application checks
+    are the v1 invariants of this module. When a later schema version changes those checks, this function must keep
+    the v1 behaviour (it is the contract for migrating v1 projects). Never writes.
+    """
+    return _run(store, "full", skip_open_checks=False, version=V1)
 
 
 # --- the run ------------------------------------------------------------------------------------------------------
@@ -217,12 +232,14 @@ class _Collector:
         self.violations.append(Violation(code, kind, _safe_id(entity_id), count))
 
 
-def _run(store: ProjectStore, level: Literal["fast", "full"], *, skip_open_checks: bool) -> IntegrityReport:
+def _run(
+    store: ProjectStore, level: Literal["fast", "full"], *, skip_open_checks: bool, version: int
+) -> IntegrityReport:
     found = _Collector()
     complete = True
     with store.read() as read:
         if not skip_open_checks:
-            complete = _structure(read, found, full=level == "full")
+            complete = _structure(read, found, full=level == "full", version=version)
         if complete:
             _application(read, found, full=level == "full")
     ordered = sorted(
@@ -233,10 +250,10 @@ def _run(store: ProjectStore, level: Literal["fast", "full"], *, skip_open_check
     return IntegrityReport(level, tuple(found.checks), tuple(ordered), complete, found.truncated, totals)
 
 
-def _structure(read: ReadTransaction, found: _Collector, *, full: bool) -> bool:
+def _structure(read: ReadTransaction, found: _Collector, *, full: bool, version: int) -> bool:
     """SQLite-level checks. Returns False when later checks must not run (unknown schema, damaged pages)."""
     found.checks.append(Check.SCHEMA)
-    missing, unexpected, changed = schema.schema_differences(read, schema.CURRENT_SCHEMA_VERSION)
+    missing, unexpected, changed = schema.schema_differences(read, version)
     if missing or unexpected or changed:
         found.add(ViolationCode.SCHEMA_MISMATCH, EntityKind.SCHEMA, count=missing + unexpected + changed)
         return False
@@ -251,7 +268,7 @@ def _structure(read: ReadTransaction, found: _Collector, *, full: bool) -> bool:
         # invalidated the connection, so nothing else is read and the project must be reopened.
         found.add(ViolationCode.PAGE_CORRUPTION, EntityKind.DATABASE)
         return False
-    if not _classify_sqlite_check(rows, found):
+    if not _classify_sqlite_check(rows, found, version):
         return False  # damaged pages: the foreign-key scan would read them too
     found.checks.append(Check.FOREIGN_KEYS)
     _foreign_keys(read, found)
@@ -265,11 +282,11 @@ _INDEX_PROBLEM: Final = re.compile(
 )
 
 
-def _classify_sqlite_check(rows: list[tuple[object, ...]], found: _Collector) -> bool:
+def _classify_sqlite_check(rows: list[tuple[object, ...]], found: _Collector, version: int) -> bool:
     """Turn ``quick_check``/``integrity_check`` messages into codes; the messages themselves are discarded."""
     if rows == [("ok",)]:
         return True
-    index_tables = {name: table for _kind, name, table, _sql in schema.expected_schema(schema.CURRENT_SCHEMA_VERSION)}
+    index_tables = {name: table for _kind, name, table, _sql in schema.expected_schema(version)}
     pages_intact = True
     for (message,) in rows:
         text = message if isinstance(message, str) else ""

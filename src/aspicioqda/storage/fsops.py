@@ -10,15 +10,23 @@
 Nothing here decides policy. Errors are typed and content-free (no paths).
 """
 
+import errno
 import os
 import stat
-from collections.abc import Iterable
+import sys
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from aspicioqda.domain.digests import sha256_chunks
 from aspicioqda.domain.errors import ErrorCode, StorageError
+
+if sys.platform == "win32":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
 
 _REPARSE_POINT: Final = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
@@ -66,3 +74,65 @@ def remove_own_files(paths: Iterable[Path]) -> None:
     for path in paths:
         with suppress(OSError):
             os.remove(path)
+
+
+_CHUNK: Final = 1024 * 1024
+_ERROR_FILE_NOT_FOUND: Final = 2
+_ERROR_PATH_NOT_FOUND: Final = 3
+_ERROR_ACCESS_DENIED: Final = 5
+_ERROR_SHARING_VIOLATION: Final = 32
+
+
+def open_held_reader(path: Path) -> int:
+    """Open an existing file read-only and *hold* it: while the descriptor is open, no other handle may write,
+    rename or delete the file (Windows share mode ``FILE_SHARE_READ`` only).
+
+    Reparse points are opened as themselves, never followed (``FILE_FLAG_OPEN_REPARSE_POINT``), so a link cannot
+    stand in for the file. Raises ``FileNotFoundError``, ``PermissionError`` (access denied, or another handle
+    already has write, rename or delete access: ``errno`` is ``EBUSY`` then) or ``OSError``. Close with ``os.close``.
+    """
+    if sys.platform == "win32":
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel32.CreateFileW
+        create.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        create.restype = wintypes.HANDLE
+        generic_read, share_read, open_existing, open_reparse_point = 0x8000_0000, 0x1, 3, 0x0020_0000
+        handle = create(os.fspath(path), generic_read, share_read, None, open_existing, open_reparse_point, None)
+        if handle is None or handle == wintypes.HANDLE(-1).value:
+            error = ctypes.get_last_error()
+            if error in (_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND):
+                raise FileNotFoundError(errno.ENOENT, "not found")
+            if error == _ERROR_SHARING_VIOLATION:
+                raise PermissionError(errno.EBUSY, "in use")
+            if error == _ERROR_ACCESS_DENIED:
+                raise PermissionError(errno.EACCES, "access denied")
+            raise OSError(errno.EIO, "open failed")
+        try:
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+        except BaseException:
+            kernel32.CloseHandle(wintypes.HANDLE(handle))
+            raise
+    raise OSError(errno.ENOSYS, "held readers need Windows share modes")  # pragma: no cover
+
+
+def sha256_of_descriptor(fd: int) -> tuple[int, str]:
+    """Size and SHA-256 of everything readable from ``fd``, read from the start in chunks."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    total = 0
+
+    def chunks() -> Iterator[bytes]:
+        nonlocal total
+        while chunk := os.read(fd, _CHUNK):
+            total += len(chunk)
+            yield chunk
+
+    digest = sha256_chunks(chunks())
+    return total, digest

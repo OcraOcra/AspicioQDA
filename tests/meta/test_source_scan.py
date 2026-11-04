@@ -88,3 +88,21 @@ def test_online_backup_helpers_are_confined() -> None:
     }
     # Step 4.2a never issues migration evidence: the issuer stays confined to the migration module.
     assert check.SRC / "aspicioqda" / "storage" / "backup.py" not in check.MIGRATION_INTERNALS_ALLOWED
+
+
+def test_migration_evidence_internals_and_publication_are_confined() -> None:
+    check = _load_check()
+    for line in (
+        "record, evidence = migrations._take_pre_migration_backup(store, registry, lock=lock)",
+        "result = _migrate_with_evidence(store, registry, evidence)",
+        "fd = _verify_evidence(evidence, store=store, tx=tx)",
+        "_CONSUMED.add(serial)",
+        "_ISSUED[serial] = evidence",
+    ):
+        assert check.MIGRATION_INTERNALS.search(line), line
+    assert check.PUBLISH_INTERNAL.search("published = backup._publish_backup(store, lock=lock, purpose=p)")
+    assert not check.PUBLISH_INTERNAL.search("record = create_verified_backup(store, lock=lock, purpose=p)")
+    assert {p.parts[-2:] for p in check.PUBLISH_INTERNAL_ALLOWED} == {
+        ("storage", "backup.py"),
+        ("storage", "migrations.py"),
+    }

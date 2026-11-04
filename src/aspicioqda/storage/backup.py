@@ -341,6 +341,38 @@ def create_verified_backup(
     (``BACKUP_VERIFICATION_FAILED``) or ``InternalError`` (``LOCK_REQUIRED``, ``TRANSACTION_ALREADY_OPEN``,
     ``WRONG_THREAD``). Nothing is published unless every check passed.
     """
+    return _publish_backup(
+        store, lock=lock, purpose=purpose, application_check=application_check, busy_seconds=busy_seconds
+    ).record
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedBackup:
+    """Internal: a published backup with the facts migration evidence binds to (path and file identity)."""
+
+    record: BackupRecord
+    path: Path
+    identity: FileIdentity
+
+
+def is_backup_file_name(name: str) -> bool:
+    """Whether ``name`` is a backup file name this module generates."""
+    return _BACKUP_NAME.fullmatch(name) is not None
+
+
+def _publish_backup(
+    store: ProjectStore,
+    *,
+    lock: ProjectLock,
+    purpose: BackupPurpose,
+    expected_schema: tuple[schema.SchemaObject, ...] | None = None,
+    application_check: bool = True,
+    busy_seconds: float = DEFAULT_BUSY_SECONDS,
+) -> PublishedBackup:
+    """Internal (this module and ``storage.migrations`` only): ``create_verified_backup`` returning the published path
+    and file identity too. ``expected_schema`` is the exact schema of the source's version when that version is not
+    a production version (synthetic test registries); by default the production schema of that version is used.
+    """
     if type(purpose) is not BackupPurpose:
         raise ValueError("purpose must be a BackupPurpose")
     project = _require_session(store, lock)
@@ -366,7 +398,7 @@ def create_verified_backup(
             raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "journal_left_after_backup"})
         after = _source_state(store, project)
         _compare_states(before, after)
-        expected = schema.expected_schema(before.version)
+        expected = expected_schema if expected_schema is not None else schema.expected_schema(before.version)
         check, findings = _verify(partial, before, expected, application_check=application_check)
         size, digest = _digest(partial)
         verified = time.perf_counter()
@@ -406,7 +438,7 @@ def create_verified_backup(
     # Published: from here on the backup file is never removed by this call.
     _check_published(final, owned, record)
     _write_manifest(folder, record)
-    return record
+    return PublishedBackup(record, final, owned)
 
 
 def inspect_backups(project_path: Path, *, lock: ProjectLock, verify_digests: bool = False) -> BackupInventory:

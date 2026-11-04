@@ -33,13 +33,22 @@ FORBIDDEN_IN_SRC = {
 SQLITE_CONNECT = re.compile(r"\bsqlite3\s*\.\s*connect\s*\(")
 SQLITE_CONNECT_ALLOWED = SRC / "aspicioqda" / "storage" / "connection.py"
 # Migration authorization stays private (Step 3.6): only storage/migrations.py may use the backup-evidence issuer and
-# the internal migration entry points. Stage 4 adds its backup module here, and nothing else.
-MIGRATION_INTERNALS = re.compile(r"\b(_issue_verified_backup|_EVIDENCE_KEY|_migrate|_open_for_migration)\b")
+# the internal migration entry points. Step 4.2b: evidence is issued here, for backups that storage/backup.py
+# has published; the backup module itself never issues evidence.
+MIGRATION_INTERNALS = re.compile(
+    r"\b(_issue_verified_backup|_EVIDENCE_KEY|_ISSUED|_CONSUMED|_verify_evidence|_migrate|_migrate_with_evidence"
+    r"|_open_for_migration|_take_pre_migration_backup)\b"
+)
 MIGRATION_INTERNALS_ALLOWED = frozenset({SRC / "aspicioqda" / "storage" / "migrations.py"})
 # Online-backup helpers (Step 4.2a) open private connections without a project lock: only storage/backup.py uses them.
 BACKUP_INTERNALS = re.compile(r"\b(create_backup_target|run_online_backup|open_backup_for_verification)\b")
 BACKUP_INTERNALS_ALLOWED = frozenset(
     {SRC / "aspicioqda" / "storage" / "connection.py", SRC / "aspicioqda" / "storage" / "backup.py"}
+)
+# Step 4.2b: the internal publication that migration evidence binds to is used by the backup and migration modules only.
+PUBLISH_INTERNAL = re.compile(r"\b_publish_backup\b")
+PUBLISH_INTERNAL_ALLOWED = frozenset(
+    {SRC / "aspicioqda" / "storage" / "backup.py", SRC / "aspicioqda" / "storage" / "migrations.py"}
 )
 
 _IMPORT_LINTER = (
@@ -95,6 +104,12 @@ def _scan_sources() -> list[str]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if BACKUP_INTERNALS.search(line):
                 hits.append(f"{path.relative_to(REPO)}:{number}: online-backup helpers stay in storage/backup.py")
+    for path in sorted(SRC.rglob("*.py")):
+        if path in PUBLISH_INTERNAL_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if PUBLISH_INTERNAL.search(line):
+                hits.append(f"{path.relative_to(REPO)}:{number}: backup publication stays in backup and migrations")
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

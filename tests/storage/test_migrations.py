@@ -1,17 +1,21 @@
 """The migration engine (Step 3.6) on synthetic projects and TEST-ONLY schema versions 2 and 3.
 
 ``TEST_V2`` and ``TEST_V3`` exist only in this file: production has no migration and ``CURRENT_SCHEMA_VERSION`` is 1.
-Backup evidence here is minted with ``migrations._issue_verified_backup`` as explicit test infrastructure; no backup
-file is made (that is Stage 4). ``tools/check.py`` forbids that issuer and the internal entry points in ``src``.
+Since Step 4.2b every migration takes a real, verified pre-migration backup (``storage.backup``) and its evidence is
+issued by the engine itself; ``AUTO`` runs do exactly that. Gate tests use the internal entry points
+(``_take_pre_migration_backup``, ``_migrate_with_evidence``), which ``tools/check.py`` forbids in ``src``. The test
+registries carry their own version-specific source checkers.
 Damage is made through plain test connections, as in test_integrity.py.
 """
 
 import hashlib
+import os
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -28,9 +32,11 @@ from aspicioqda.domain.errors import (
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
 from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import Code, Coding, Document, Quotation, SourceRevision, Timestamp
-from aspicioqda.storage import migrations, repo, schema
-from aspicioqda.storage.connection import PROJECT_POLICY, ConnectionPolicy, open_existing
+from aspicioqda.storage import integrity, migrations, repo, schema
+from aspicioqda.storage.backup import ApplicationCheck, BackupPurpose, BackupRecord, Verification, inspect_backups
+from aspicioqda.storage.connection import PROJECT_POLICY, ConnectionPolicy, ProjectStore, open_existing
 from aspicioqda.storage.header import read_header
+from aspicioqda.storage.integrity import EntityKind, IntegrityReport, Violation, ViolationCode, check_full_v1
 from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.migrations import (
     PRODUCTION_MIGRATIONS,
@@ -77,12 +83,29 @@ V3_STEP = Migration(
         "UPDATE code SET note = 'migrado'",
     ),
 )
-TEST_V2 = MigrationRegistry((V2_STEP,))
-TEST_V3 = MigrationRegistry((V2_STEP, V3_STEP))
+
+
+def report(*violations: Violation, complete: bool = True, level: str = "full") -> IntegrityReport:
+    return IntegrityReport(level, (), tuple(violations), complete)  # type: ignore[arg-type]
+
+
+def check_test_v2(store: ProjectStore) -> IntegrityReport:
+    """Test-only application checker of synthetic schema v2: its exact schema, and every code note is a string."""
+    with store.read() as read:
+        missing, unexpected, changed = schema.compare_schema(read, TEST_V3.expected_schema(2))
+        if missing or unexpected or changed:
+            return report(Violation(ViolationCode.SCHEMA_MISMATCH, EntityKind.SCHEMA))
+        bad = read.query("SELECT count(*) FROM code WHERE typeof(note) <> 'text'")[0][0]
+    return report(*([Violation(ViolationCode.STORED_VALUE_CONSTRAINT, EntityKind.CODE, count=bad)] if bad else []))
+
+
+V1_CHECK = (1, check_full_v1)
+TEST_V2 = MigrationRegistry((V2_STEP,), source_checks=(V1_CHECK,))
+TEST_V3 = MigrationRegistry((V2_STEP, V3_STEP), source_checks=(V1_CHECK, (2, check_test_v2)))
 
 
 def registry_with(*statements: str) -> MigrationRegistry:
-    return MigrationRegistry((Migration(1, 2, "test_step", statements),))
+    return MigrationRegistry((Migration(1, 2, "test_step", statements),), source_checks=(V1_CHECK,))
 
 
 # --- project locks (Stage 4, Step 4.1b) ----------------------------------------------------------------------------
@@ -149,26 +172,42 @@ def project(created_project: ProjectFactory) -> Path:
     return path
 
 
-def evidence_for(path: Path, **changes: Any) -> VerifiedBackup:
-    """Test infrastructure: evidence describing ``path`` as it is now. No backup is made here (Stage 4)."""
-    conn = sqlite3.connect(path, autocommit=True)
+#: Run a migration the way production does: a fresh verified backup and engine-issued evidence.
+AUTO: Final = object()
+
+
+def run(path: Path, registry: MigrationRegistry, evidence: object = AUTO, **kwargs: Any) -> MigrationResult:
+    """A complete migration run (``_migrate``). ``evidence`` is only a marker kept for readability."""
+    assert evidence is AUTO or evidence is None
+    return migrations._migrate(path, registry, lock=held(path), policy=kwargs.get("policy", POLICY))
+
+
+def open_source(path: Path, registry: MigrationRegistry = TEST_V3) -> ProjectStore:
+    store, _ = migrations._open_for_migration(path, registry, lock=held(path), policy=POLICY)
+    return store
+
+
+def prepared(path: Path, registry: MigrationRegistry = TEST_V2) -> tuple[ProjectStore, BackupRecord, VerifiedBackup]:
+    """An open migration store, its fresh pre-migration backup and the evidence issued for it."""
+    store = open_source(path, registry)
+    record, evidence = migrations._take_pre_migration_backup(store, registry, lock=held(path))
+    return store, record, evidence
+
+
+def attempt(store: ProjectStore, registry: MigrationRegistry, evidence: Any) -> MigrationResult:
+    return migrations._migrate_with_evidence(store, registry, evidence)
+
+
+def with_evidence(path: Path, registry: MigrationRegistry, evidence: Any) -> MigrationResult:
+    store = open_source(path, registry)
     try:
-        project_id = conn.execute("SELECT id FROM project_info").fetchone()[0]
+        return attempt(store, registry, evidence)
     finally:
-        conn.close()
-    header = read_header(path)
-    values: dict[str, Any] = {
-        "project_id": project_id,
-        "source_version": header.user_version,
-        "source_change_counter": header.change_counter,
-        "backup_sha256": "a" * 64,
-    }
-    values.update(changes)
-    return migrations._issue_verified_backup(**values)
+        store.close()
 
 
-def run(path: Path, registry: MigrationRegistry, evidence: VerifiedBackup | None, **kwargs: Any) -> MigrationResult:
-    return migrations._migrate(path, registry, evidence, lock=held(path), policy=kwargs.get("policy", POLICY))
+def backup_file(path: Path, record: BackupRecord) -> Path:
+    return Path(f"{path}.backups") / record.file_name
 
 
 def data(path: Path, registry: MigrationRegistry = TEST_V3) -> dict[str, Any]:
@@ -192,7 +231,12 @@ def data(path: Path, registry: MigrationRegistry = TEST_V3) -> dict[str, Any]:
 
 
 def file_state(path: Path) -> tuple[str, list[str]]:
-    return hashlib.sha256(path.read_bytes()).hexdigest(), sorted(p.name for p in path.parent.iterdir())
+    """The project file's digest and its folder's listing. The project's backup folder is left out: since Step 4.2b a
+    refused migration may have taken (and always keeps) its pre-migration backup."""
+    backups = f"{path.name}.backups"
+    return hashlib.sha256(path.read_bytes()).hexdigest(), sorted(
+        p.name for p in path.parent.iterdir() if p.name != backups
+    )
 
 
 def refused(path: Path, action: Callable[[], object], error: type[BaseException], code: ErrorCode | None) -> Any:
@@ -269,70 +313,426 @@ def test_steps_outside_the_chain_are_refused() -> None:
 # --- the backup gate ----------------------------------------------------------------------------------------------
 
 
-def test_evidence_cannot_be_built_by_callers() -> None:
-    with pytest.raises(InternalError) as plain:
-        VerifiedBackup(new_id(), 1, 5, "a" * 64)
-    assert plain.value.code is ErrorCode.BACKUP_EVIDENCE_INVALID
-    with pytest.raises(InternalError):
-        VerifiedBackup(new_id(), 1, 5, "a" * 64, _key=object())
-    for bad in (
-        {"project_id": "x"},
-        {"backup_sha256": "A" * 64},
-        {"source_version": 0},
-        {"source_change_counter": "1"},
-    ):
-        values: dict[str, Any] = {
-            "project_id": new_id(),
-            "source_version": 1,
-            "source_change_counter": 1,
-            "backup_sha256": "a" * 64,
-        }
-        with pytest.raises((InternalError, ValueError)):
-            migrations._issue_verified_backup(**(values | bad))
+def test_evidence_cannot_be_built_by_callers(project: Path, tmp_path: Path) -> None:
+    store, record, evidence = prepared(project)
+    try:
+        fields = [getattr(evidence, name) for name in VerifiedBackup.__dataclass_fields__ if name != "_key"]
+        build: Any = VerifiedBackup  # built from a real evidence's own values, without the private key
+        with pytest.raises(InternalError) as plain:
+            build(*fields)
+        assert plain.value.code is ErrorCode.BACKUP_EVIDENCE_INVALID
+        with pytest.raises(InternalError):
+            build(*fields, _key=object())
+        with pytest.raises(InternalError) as unpublished:
+            migrations._issue_verified_backup(store, record)  # type: ignore[arg-type]
+        assert unpublished.value.detail == {"reason": "not_a_published_backup"}
+    finally:
+        store.close()
 
 
 def test_missing_evidence_refuses_before_any_change(project: Path) -> None:
-    refused(project, lambda: run(project, TEST_V2, None), ValidationError, ErrorCode.BACKUP_EVIDENCE_REQUIRED)
+    refused(project, lambda: with_evidence(project, TEST_V2, None), ValidationError, ErrorCode.BACKUP_EVIDENCE_REQUIRED)
 
 
-def test_forged_evidence_refuses_before_any_change(project: Path) -> None:
-    real = evidence_for(project)
-    forged = object.__new__(VerifiedBackup)
-    for name in ("project_id", "source_version", "source_change_counter", "backup_sha256"):
-        object.__setattr__(forged, name, getattr(real, name))
-    object.__setattr__(forged, "_key", object())
-    refused(project, lambda: run(project, TEST_V2, forged), InternalError, ErrorCode.BACKUP_EVIDENCE_INVALID)
-    refused(project, lambda: run(project, TEST_V2, True), InternalError, ErrorCode.BACKUP_EVIDENCE_INVALID)  # type: ignore[arg-type]
+def test_forged_copied_or_wrong_type_evidence_is_refused(project: Path) -> None:
+    store, _record, real = prepared(project)
+    try:
+        forged = object.__new__(VerifiedBackup)
+        for name in VerifiedBackup.__dataclass_fields__:
+            object.__setattr__(forged, name, getattr(real, name))  # even the private key: it is not the issued object
+        copied = replace(real)
+        fakes: list[object] = [forged, copied, True]
+        for fake in fakes:
+
+            def use(fake: object = fake) -> object:
+                return attempt(store, TEST_V2, fake)
+
+            error = refused(project, use, InternalError, None)
+            assert error.code is ErrorCode.BACKUP_EVIDENCE_INVALID and error.detail == {"reason": "not_issued"}
+    finally:
+        store.close()
+
+
+def test_evidence_from_another_session_is_refused(project: Path) -> None:
+    first, record, evidence = prepared(project)
+    first.close()
+    second = open_source(project, TEST_V2)
+    try:
+        error = refused(
+            project, lambda: attempt(second, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+        )
+        assert error.detail == {"reason": "store_session"}
+    finally:
+        second.close()
+    assert backup_file(project, record).is_file()  # the backup itself is kept
 
 
 @pytest.mark.parametrize(
-    ("changes", "reason"),
+    ("statement", "error", "code", "reason"),
     [
-        ({"project_id": "6b0f2c7e-8d9a-4b12-a354-6f708192a3b5"}, "project_id"),
-        ({"source_version": 2}, "source_version"),
-        ({"source_change_counter": -1}, "changed_since_backup"),
+        ("UPDATE project_info SET description = 'otro programa'", ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH,
+         "changed_since_backup"),
+        ("UPDATE project_info SET id = '6b0f2c7e-8d9a-4b12-a354-6f708192a3b5'", ValidationError,
+         ErrorCode.BACKUP_EVIDENCE_MISMATCH, "project_id"),
+        ("PRAGMA user_version = 2", IntegrityError, ErrorCode.MIGRATION_PRECONDITION_FAILED,
+         "application_check_unavailable"),  # the stored version now claims v2: judged as a v2 source, unchecked
     ],
-)
-def test_mismatched_evidence_refuses_before_any_change(project: Path, changes: dict[str, Any], reason: str) -> None:
-    evidence = evidence_for(project, **changes)
-    error = refused(
-        project, lambda: run(project, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
-    )
-    assert error.detail == {"reason": reason}
-
-
-def test_evidence_is_stale_once_the_project_changes(project: Path) -> None:
-    evidence = evidence_for(project)
-    store = open_project(project, lock=held(project))
+    ids=["other-connection-commit", "project-id", "schema-version"],
+)  # fmt: skip
+def test_a_source_changed_after_the_backup_is_refused(
+    project: Path, statement: str, error: type[AppError], code: ErrorCode, reason: str
+) -> None:
+    store, record, evidence = prepared(project)
     try:
-        with store.transaction() as tx:
-            repo.insert_code(tx, Code(CodeId(new_id()), None, "Nuevo", None, "", True, T, A, T, A))
+        tamper(project, statement)  # another program, ignoring the advisory lock
+        before = file_state(project)
+        with pytest.raises(error) as caught:
+            attempt(store, TEST_V2, evidence)
+        assert caught.value.code is code and caught.value.detail["reason"] == reason
+        assert file_state(project) == before  # refused before any change
     finally:
         store.close()
-    error = refused(
-        project, lambda: run(project, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+    assert backup_file(project, record).is_file()
+
+
+def test_a_replaced_project_file_stops_the_migration(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, _record, evidence = prepared(project)
+    try:
+        real = os.lstat
+
+        def other_file(path: Any) -> os.stat_result:
+            info = real(path)
+            if Path(path) == project:
+                return os.stat_result((info.st_mode, info.st_ino + 1, *tuple(info)[2:]))
+            return info
+
+        before = file_state(project)
+        monkeypatch.setattr(os, "lstat", other_file)
+        with pytest.raises(StorageError) as caught:
+            attempt(store, TEST_V2, evidence)
+        monkeypatch.undo()
+        assert caught.value.code is ErrorCode.LOCK_LOST and not store.is_usable  # the store refuses before writing
+        assert file_state(project) == before
+    finally:
+        store.close()
+
+
+def test_evidence_is_single_use(project: Path) -> None:
+    store, _record, evidence = prepared(project)
+    try:
+        tamper(project, "UPDATE project_info SET description = 'x'")
+        with pytest.raises(ValidationError):
+            attempt(store, TEST_V2, evidence)  # verified, found stale, consumed
+        tamper(project, "UPDATE project_info SET description = ''")
+        error = refused(project, lambda: attempt(store, TEST_V2, evidence), InternalError, None)
+        assert error.code is ErrorCode.BACKUP_EVIDENCE_INVALID and error.detail == {"reason": "already_used"}
+    finally:
+        store.close()
+
+
+def test_evidence_cannot_be_reused_after_a_successful_run(project: Path) -> None:
+    store, _record, evidence = prepared(project, TEST_V3)
+    try:
+        assert attempt(store, TEST_V2, evidence).to_version == 2
+        with pytest.raises(InternalError) as caught:
+            attempt(store, TEST_V3, evidence)
+        assert caught.value.detail == {"reason": "already_used"}
+    finally:
+        store.close()
+
+
+def _drop(path: Path) -> None:
+    path.unlink()
+
+
+def _flip_last_byte(path: Path) -> None:
+    data = bytearray(path.read_bytes())
+    data[-1] ^= 0xFF
+    path.write_bytes(bytes(data))
+
+
+def _truncate(path: Path) -> None:
+    with open(path, "r+b") as handle:
+        handle.truncate(path.stat().st_size - 512)
+
+
+def _same_bytes_new_file(path: Path) -> None:
+    data = path.read_bytes()
+    path.unlink()
+    path.write_bytes(data)  # identical content, but another file object
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (_drop, "artifact_missing"),
+        (_flip_last_byte, "artifact_changed"),
+        (_truncate, "artifact_changed"),
+        (_same_bytes_new_file, "artifact_replaced"),
+    ],
+    ids=["missing", "modified", "truncated", "replaced"],
+)
+def test_a_missing_or_altered_artifact_is_refused(project: Path, damage: Callable[[Path], None], reason: str) -> None:
+    store, record, evidence = prepared(project)
+    try:
+        damage(backup_file(project, record))
+        error = refused(
+            project, lambda: attempt(store, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+        )
+        assert error.detail == {"reason": reason}
+    finally:
+        store.close()
+
+
+def test_an_artifact_open_for_writing_is_refused(project: Path) -> None:
+    store, record, evidence = prepared(project)
+    try:
+        with open(backup_file(project, record), "r+b"):
+            error = refused(
+                project, lambda: attempt(store, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+            )
+        assert error.detail == {"reason": "artifact_in_use"}
+    finally:
+        store.close()
+
+
+def test_an_artifact_outside_the_project_backup_folder_is_refused(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _record, evidence = prepared(project)
+    try:
+        monkeypatch.setattr(migrations, "backup_folder_for", lambda path: tmp_path / "otra-carpeta")
+        error = refused(
+            project, lambda: attempt(store, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+        )
+        assert error.detail == {"reason": "artifact_relocated"}
+    finally:
+        store.close()
+
+
+def test_the_backup_is_held_for_the_whole_run(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_execute = WriteTransaction.execute
+    blocked: list[str] = []
+    artifact: list[Path] = []
+
+    def during_step_3(self: WriteTransaction, sql: str, parameters: tuple[Any, ...] = ()) -> int:
+        if sql.startswith("UPDATE code SET note"):
+            (path,) = Path(f"{project}.backups").glob("*.aqda-backup")
+            artifact.append(path)
+            for action in (lambda: os.remove(path), lambda: open(path, "r+b").close(), lambda: path.rename(path)):
+                try:
+                    action()
+                except PermissionError:
+                    blocked.append("refused")
+        return real_execute(self, sql, parameters)
+
+    monkeypatch.setattr(WriteTransaction, "execute", during_step_3)
+    assert run(project, TEST_V3).to_version == 3
+    monkeypatch.undo()
+    assert blocked == ["refused", "refused", "refused"]  # not deletable, writable or renamable during the run
+    open(artifact[0], "r+b").close()  # released afterwards
+
+
+# --- source validation, separate from the backup ----------------------------------------------------------------
+
+
+def test_a_not_run_application_check_does_not_disqualify_the_backup(project: Path) -> None:
+    assert run(project, TEST_V2).to_version == 2
+    result = run(project, TEST_V3)
+    assert result.backup is not None and result.backup.schema_version == 2
+    assert (result.backup.verification, result.backup.application_check) == (
+        Verification.STORAGE,
+        ApplicationCheck.NOT_RUN,  # synthetic v2 is not the current version: no backup-side application check
     )
-    assert error.detail == {"reason": "changed_since_backup"}
+    assert result.to_version == 3
+
+
+def test_application_violations_refuse_the_migration_and_keep_the_backup(project: Path) -> None:
+    tamper(project, "UPDATE source_revision SET original_sha256 = '" + "0" * 64 + "'")
+    before = file_state(project)
+    with pytest.raises(IntegrityError) as caught:
+        run(project, TEST_V2)
+    assert caught.value.code is ErrorCode.MIGRATION_PRECONDITION_FAILED
+    assert caught.value.detail["reason"] == "application_violations"
+    assert file_state(project) == before and read_header(project).user_version == 1
+    (entry,) = inspect_backups(project, lock=held(project)).backups
+    assert entry.status == "recorded" and entry.record is not None
+    assert entry.record.purpose is BackupPurpose.MIGRATION
+    assert entry.record.application_check is ApplicationCheck.FAILED  # the backup is still a valid restore point
+
+
+def test_review_only_findings_allow_the_migration_and_nothing_is_reanchored(project: Path) -> None:
+    columns = (
+        "document_id, original_bytes, original_sha256, original_filename, source_format, extractor_version,"
+        " encoding, had_bom, eol_style, text, text_sha256, cp_length, nfc_stable, created_at"
+    )
+    tamper(
+        project,
+        f"INSERT INTO source_revision (id, seq, {columns}) SELECT '{new_id()}', 2, {columns} FROM source_revision",
+    )
+    store = open_source(project, TEST_V2)
+    try:
+        review = check_full_v1(store)
+    finally:
+        store.close()
+    assert review.needs_review and review.is_sound  # quotations now point at a historical revision
+    quotations_before = data(project)["quotations"]
+    assert run(project, TEST_V2).to_version == 2
+    assert data(project)["quotations"] == quotations_before  # still bound to the old revision: never re-anchored
+
+
+@pytest.mark.parametrize(
+    ("checker", "reason"),
+    [
+        (None, "application_check_unavailable"),
+        (lambda store: report(complete=False), "application_check_incomplete"),
+        (lambda store: report(level="fast"), "application_check_incomplete"),
+        (lambda store: "not a report", "application_check_incomplete"),
+        (
+            lambda store: (_ for _ in ()).throw(IntegrityError(ErrorCode.DATABASE_CORRUPT)),
+            "application_check_error",
+        ),
+        (lambda store: report(Violation(ViolationCode.PAGE_CORRUPTION, EntityKind.DATABASE)), "corruption"),
+        (
+            lambda store: report(Violation(ViolationCode.TEXT_DIGEST_MISMATCH, EntityKind.SOURCE_REVISION)),
+            "application_violations",
+        ),
+    ],
+    ids=["unavailable", "incomplete", "fast-only", "not-a-report", "error", "corruption", "violation"],
+)
+def test_the_source_checker_decides_eligibility(project: Path, checker: Any, reason: str) -> None:
+    checks = () if checker is None else ((1, checker),)
+    registry = MigrationRegistry((V2_STEP,), source_checks=checks)
+    error = refused(project, lambda: run(project, registry), IntegrityError, ErrorCode.MIGRATION_PRECONDITION_FAILED)
+    assert error.detail["reason"] == reason
+    (entry,) = inspect_backups(project, lock=held(project)).backups  # the backup was taken first and is kept
+    assert entry.status == "recorded"
+
+
+def test_review_reported_by_a_checker_does_not_block(project: Path) -> None:
+    review = report(Violation(ViolationCode.QUOTATION_ON_HISTORICAL_REVISION, EntityKind.QUOTATION, new_id()))
+    registry = MigrationRegistry((V2_STEP,), source_checks=((1, lambda store: review),))
+    assert run(project, registry).to_version == 2
+
+
+def test_the_v1_checker_keeps_v1_semantics_whatever_the_current_version(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = open_source(project, TEST_V2)
+    try:
+        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)  # as if schema v2 had been introduced
+        assert check_full_v1(store).is_clean  # still compares with schema v1
+        with pytest.raises(ValueError):
+            integrity.check_full(store)  # the current-version checker follows CURRENT_SCHEMA_VERSION
+    finally:
+        monkeypatch.undo()
+        store.close()
+    assert PRODUCTION_MIGRATIONS.source_check(1) is check_full_v1
+    assert PRODUCTION_MIGRATIONS.source_check(2) is None
+    assert TEST_V3.source_check(2) is check_test_v2
+
+
+@pytest.mark.parametrize(
+    "checks",
+    [
+        [(1, check_full_v1)],
+        ((0, check_full_v1),),
+        ((3, check_full_v1),),
+        ((1, check_full_v1), (1, check_full_v1)),
+        ((1, "check"),),
+        ((1,),),
+        (("1", check_full_v1),),
+    ],
+)
+def test_invalid_source_checks_are_refused(checks: Any) -> None:
+    with pytest.raises(ValueError):
+        MigrationRegistry((V2_STEP,), source_checks=checks)
+
+
+def test_preconditions_are_checked_before_any_change(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    real_check = migrations._check_source
+    real_step = migrations._apply_step
+
+    def check(*args: Any, **kwargs: Any) -> None:
+        order.append("source_check")
+        real_check(*args, **kwargs)
+
+    def step(*args: Any, **kwargs: Any) -> int | None:
+        order.append("step")
+        return real_step(*args, **kwargs)
+
+    monkeypatch.setattr(migrations, "_check_source", check)
+    monkeypatch.setattr(migrations, "_apply_step", step)
+    run(project, TEST_V3)
+    assert order == ["source_check", "step", "step"]
+
+
+# --- multi-step runs --------------------------------------------------------------------------------------------
+
+
+def test_a_failed_later_step_reports_the_reached_version(project: Path) -> None:
+    broken = MigrationRegistry(
+        (V2_STEP, Migration(2, 3, "test_broken", ("CREATE TABLE roto (",))),
+        source_checks=(V1_CHECK, (2, check_test_v2)),
+    )
+    with pytest.raises(InternalError) as caught:
+        run(project, broken)
+    assert caught.value.code is ErrorCode.SQL_ERROR
+    assert caught.value.detail["reached_version"] == 2 and caught.value.detail["failed_step"] == "test_broken"
+    assert read_header(project).user_version == 2  # step 2 legitimately committed
+
+
+def test_another_connection_committing_between_steps_stops_the_run(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = migrations._apply_step
+
+    def then_interfere(*args: Any, **kwargs: Any) -> int | None:
+        result = real(*args, **kwargs)
+        if kwargs["first"]:
+            tamper(project, "UPDATE project_info SET description = 'entre pasos'")
+        return result
+
+    monkeypatch.setattr(migrations, "_apply_step", then_interfere)
+    with pytest.raises(IntegrityError) as caught:
+        run(project, TEST_V3)
+    assert caught.value.code is ErrorCode.MIGRATION_PRECONDITION_FAILED
+    assert caught.value.detail == {
+        "reason": "source_changed_during_migration",
+        "reached_version": 2,
+        "failed_step": "test_add_memo_link",
+    }
+    assert read_header(project).user_version == 2
+
+
+def test_an_unknown_commit_outcome_in_a_later_step_is_reported_as_uncertain(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = migrations._apply_step
+
+    def uncertain(*args: Any, **kwargs: Any) -> int | None:
+        if not kwargs["first"]:
+            raise StorageError(ErrorCode.COMMIT_OUTCOME_UNKNOWN, detail={"cause": "IO_FAILURE"})
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(migrations, "_apply_step", uncertain)
+    with pytest.raises(StorageError) as caught:
+        run(project, TEST_V3)
+    assert caught.value.detail["reached_version"] == 2 and caught.value.detail["next_version_uncertain"] is True
+
+
+def test_ordinary_opening_never_calls_the_migration_engine(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("open_project must never migrate")
+
+    for name in ("_migrate", "_migrate_with_evidence", "_take_pre_migration_backup", "_apply_step"):
+        monkeypatch.setattr(migrations, name, forbidden)
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    with pytest.raises(UnsupportedContent) as caught:
+        open_project(project, lock=held(project))
+    assert caught.value.code is ErrorCode.MIGRATION_REQUIRED
+    assert not Path(f"{project}.backups").exists()  # not even a backup
 
 
 # --- successful migrations ----------------------------------------------------------------------------------------
@@ -340,7 +740,7 @@ def test_evidence_is_stale_once_the_project_changes(project: Path) -> None:
 
 def test_migration_to_v2_keeps_every_record(project: Path) -> None:
     before = data(project)
-    result = run(project, TEST_V2, evidence_for(project))
+    result = run(project, TEST_V2, AUTO)
     assert result == MigrationResult(1, 2, ("test_add_memo",))
     after = data(project)
     assert after["version"] == read_header(project).user_version == 2
@@ -357,7 +757,7 @@ def test_migration_to_v2_keeps_every_record(project: Path) -> None:
 
 def test_two_steps_run_in_order_with_one_evidence(project: Path) -> None:
     before = data(project)
-    result = run(project, TEST_V3, evidence_for(project))
+    result = run(project, TEST_V3, AUTO)
     assert result == MigrationResult(1, 3, ("test_add_memo", "test_add_memo_link"))
     after = data(project)
     assert after["version"] == 3 and tuple(after["schema"]) == TEST_V3.expected_schema(3)
@@ -371,7 +771,7 @@ def test_two_steps_run_in_order_with_one_evidence(project: Path) -> None:
 
 def test_ordinary_opening_never_migrates(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # A newer file than this build knows is refused, even when it is a valid migrated project.
-    run(project, TEST_V2, evidence_for(project))
+    run(project, TEST_V2, AUTO)
     state = file_state(project)
     with pytest.raises(UnsupportedContent) as future:
         open_project(project, lock=held(project))
@@ -393,7 +793,7 @@ def test_older_file_is_refused_by_open_project_and_left_alone(
 
 def test_production_migration_has_nothing_to_do(project: Path) -> None:
     state = file_state(project)
-    assert migrate_project(project, None, lock=held(project)) == MigrationResult(1, 1, ())
+    assert migrate_project(project, lock=held(project)) == MigrationResult(1, 1, ())
     assert file_state(project) == state
 
 
@@ -401,8 +801,10 @@ def test_production_migration_has_nothing_to_do(project: Path) -> None:
 
 
 def test_failure_in_the_middle_of_ddl_rolls_back(project: Path) -> None:
-    broken = MigrationRegistry((Migration(1, 2, "test_broken", (*V2_STEP.statements[:2], "CREATE TABLE roto (")),))
-    evidence = evidence_for(project)
+    broken = MigrationRegistry(
+        (Migration(1, 2, "test_broken", (*V2_STEP.statements[:2], "CREATE TABLE roto (")),), source_checks=(V1_CHECK,)
+    )
+    evidence = AUTO
     refused(project, lambda: run(project, broken, evidence), InternalError, ErrorCode.SQL_ERROR)
 
 
@@ -415,7 +817,7 @@ def test_verification_failure_before_commit_rolls_back(project: Path, monkeypatc
         real(q, registry, version, phase=phase)
 
     monkeypatch.setattr(migrations, "_require_schema", failing)
-    evidence = evidence_for(project)
+    evidence = AUTO
     refused(project, lambda: run(project, TEST_V2, evidence), IntegrityError, ErrorCode.MIGRATION_VERIFICATION_FAILED)
 
 
@@ -424,7 +826,7 @@ def test_deferred_foreign_key_violation_is_caught_before_commit(project: Path) -
         "PRAGMA defer_foreign_keys = ON",
         "UPDATE coding SET code_id = '00000000-0000-0000-0000-000000000000'",
     )
-    evidence = evidence_for(project)
+    evidence = AUTO
     error = refused(
         project, lambda: run(project, dangling, evidence), IntegrityError, ErrorCode.MIGRATION_VERIFICATION_FAILED
     )
@@ -438,7 +840,7 @@ def test_a_deferred_violation_still_fails_the_commit_itself(project: Path, monke
         "PRAGMA defer_foreign_keys = ON",
         "UPDATE coding SET code_id = '00000000-0000-0000-0000-000000000000'",
     )
-    evidence = evidence_for(project)
+    evidence = AUTO
     refused(project, lambda: run(project, dangling, evidence), StorageError, ErrorCode.COMMIT_FAILED)
 
 
@@ -456,7 +858,7 @@ def test_interrupted_step_rolls_back(
         return real_execute(self, sql, parameters)
 
     monkeypatch.setattr(WriteTransaction, "execute", interrupting)
-    evidence = evidence_for(project)
+    evidence = AUTO
     refused(project, lambda: run(project, TEST_V2, evidence), interrupt, None)
     assert calls["n"] >= 2  # the first DDL statement had run before the interruption
 
@@ -471,19 +873,20 @@ def test_a_failed_later_step_keeps_the_last_committed_version(project: Path, mon
 
     monkeypatch.setattr(WriteTransaction, "execute", failing_step_3)
     before = data(project)
-    with pytest.raises(RuntimeError):
-        run(project, TEST_V3, evidence_for(project))
+    with pytest.raises(RuntimeError) as caught:
+        run(project, TEST_V3, AUTO)
     monkeypatch.undo()
+    assert "migration reached_version=2 failed_step=test_add_memo_link" in caught.value.__notes__
     after = data(project)
     assert after["version"] == 2 and tuple(after["schema"]) == TEST_V3.expected_schema(2)  # step 2 committed only
     assert after["quotations"] == before["quotations"] and after["codings"] == before["codings"]
 
 
 def test_unexpected_starting_version_inside_the_step(project: Path) -> None:
-    store, project_id = migrations._open_for_migration(project, TEST_V3, lock=held(project), policy=POLICY)
+    store, _project_id = migrations._open_for_migration(project, TEST_V3, lock=held(project), policy=POLICY)
     try:
         with pytest.raises(IntegrityError) as caught:
-            migrations._apply_step(store, TEST_V3, V3_STEP, path=project, project_id=project_id, evidence=None)
+            migrations._apply_step(store, TEST_V3, V3_STEP, evidence=None, first=False)
     finally:
         store.close()
     assert caught.value.code is ErrorCode.MIGRATION_PRECONDITION_FAILED
@@ -504,7 +907,7 @@ def tamper(path: Path, *statements: str) -> None:
 
 
 def test_future_version_is_refused(project: Path) -> None:
-    run(project, TEST_V3, evidence_for(project))
+    run(project, TEST_V3, AUTO)
     state = file_state(project)
     with pytest.raises(UnsupportedContent) as caught:
         run(project, TEST_V2, None)
@@ -514,7 +917,7 @@ def test_future_version_is_refused(project: Path) -> None:
 
 def test_unexpected_source_schema_is_refused(project: Path) -> None:
     tamper(project, "CREATE TABLE extra (x TEXT)")
-    evidence = evidence_for(project)
+    evidence = AUTO
     error = refused(project, lambda: run(project, TEST_V2, evidence), IntegrityError, ErrorCode.SCHEMA_MISMATCH)
     assert error.detail["reason"] == "source_schema"
 
@@ -523,7 +926,7 @@ def test_version_number_without_its_schema_is_refused(project: Path) -> None:
     tamper(project, "PRAGMA user_version = 2")  # claims v2, holds v1: a newer number never loosens the check
     state = file_state(project)
     with pytest.raises(IntegrityError) as caught:
-        run(project, TEST_V3, evidence_for(project))
+        run(project, TEST_V3, AUTO)
     assert caught.value.code is ErrorCode.SCHEMA_MISMATCH
     assert file_state(project) == state
 
@@ -532,7 +935,7 @@ def test_foreign_key_inconsistency_is_refused(project: Path) -> None:
     tamper(project, "DELETE FROM code WHERE parent_id IS NOT NULL")  # foreign keys OFF: its coding now dangles
     state = file_state(project)
     with pytest.raises(IntegrityError) as caught:
-        run(project, TEST_V2, evidence_for(project))
+        run(project, TEST_V2, AUTO)
     assert caught.value.code is ErrorCode.DATABASE_CORRUPT
     assert caught.value.detail == {"check": "foreign_key_check", "violations": 1}
     assert file_state(project) == state
@@ -579,9 +982,9 @@ def test_policy_is_the_hardened_project_policy(project: Path) -> None:
 def test_errors_hold_no_content_or_paths(project: Path, secret_strings: tuple[str, ...]) -> None:
     errors: list[AppError] = []
     attempts: list[Callable[[], object]] = [
-        lambda: run(project, TEST_V2, None),
-        lambda: run(project, TEST_V2, evidence_for(project, source_change_counter=-1)),
-        lambda: run(project, registry_with("CREATE TABLE roto ("), evidence_for(project)),
+        lambda: with_evidence(project, TEST_V2, None),
+        lambda: run(project, MigrationRegistry((V2_STEP,))),  # no source check for v1
+        lambda: run(project, registry_with("CREATE TABLE roto ("), AUTO),
         lambda: run(project.with_name("falta.aspicio"), TEST_V2, None),
     ]
     for attempt in attempts:
@@ -591,7 +994,7 @@ def test_errors_hold_no_content_or_paths(project: Path, secret_strings: tuple[st
             errors.append(exc)
     tamper(project, f'CREATE TABLE "{SECRET_CODE}" ("{SECRET_TEXT}" TEXT)')
     try:
-        run(project, TEST_V2, evidence_for(project))
+        run(project, TEST_V2, AUTO)
     except AppError as exc:
         errors.append(exc)
     assert len(errors) == 5

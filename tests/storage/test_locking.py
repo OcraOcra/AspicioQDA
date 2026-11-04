@@ -768,7 +768,7 @@ def test_second_instance_cannot_migrate_an_open_project(project: Path, spawn: Ca
     assert project.read_bytes() == before  # without the lock there is no way to call migrate_project
     assert first.ask("CLOSE") == "CLOSED" and first.ask("RELEASE") == "RELEASED"
     with acquire_project_lock(project, retry_seconds=0) as lock:
-        assert migrate_project(project, None, lock=lock) == MigrationResult(1, 1, ())
+        assert migrate_project(project, lock=lock) == MigrationResult(1, 1, ())
     assert first.finish() == 0
 
 
