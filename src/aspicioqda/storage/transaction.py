@@ -19,9 +19,12 @@ never used here: every transaction is controlled with explicit SQL (``BEGIN IMME
 Invalidation closes the connection (SQLite then rolls back any open transaction, or leaves a hot journal that the next
 open recovers) and refuses every later call with ``StorageError(CONNECTION_UNUSABLE)``. The project must be reopened.
 
+``TransactionManager.read_transaction()`` gives a read-only transaction whose read-only property is enforced by
+SQLite (``PRAGMA query_only``), not by inspecting SQL text: a ``WITH ... INSERT`` is a write and is refused.
+
 All SQLite errors are translated into content-free domain errors and raised ``from None`` (``sqlite_errors``).
-Statements run only through the ``WriteTransaction`` handle, which never exposes a cursor and refuses transaction
-control statements. No Qt, no threads, no I/O beyond the given connection.
+Statements run only through the ``WriteTransaction`` and ``ReadTransaction`` handles, which never expose a cursor and
+refuse transaction control statements. No Qt, no threads, no I/O beyond the given connection.
 """
 
 import re
@@ -31,7 +34,13 @@ from contextlib import contextmanager, suppress
 from typing import Any, NoReturn, Protocol
 
 from aspicioqda.domain.errors import AppError, ErrorCode, IntegrityError, InternalError, StorageError, ValidationError
-from aspicioqda.storage.sqlite_errors import invalidates_connection, map_sqlite_error, primary_code, result_name
+from aspicioqda.storage.sqlite_errors import (
+    SQLITE_READONLY,
+    invalidates_connection,
+    map_sqlite_error,
+    primary_code,
+    result_name,
+)
 
 type SqlValue = str | int | float | bytes | None
 type SqlParameters = tuple[SqlValue, ...]
@@ -40,6 +49,7 @@ type Row = tuple[Any, ...]
 # Statements that would end, nest or escape the managed transaction. Checked on the first keyword only: this is a
 # guard against programming mistakes, not a security boundary (all SQL is application-authored).
 _CONTROL_STATEMENT = re.compile(r"\s*(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM)\b", re.I)
+_PRAGMA_STATEMENT = re.compile(r"\s*PRAGMA\b", re.I)
 
 
 class SqlConnection(Protocol):
@@ -105,37 +115,77 @@ class WriteTransaction:
             raise ValidationError(ErrorCode.VALUE_TOO_LARGE) from None
 
     def query(self, sql: str, parameters: SqlParameters = ()) -> list[Row]:
-        """Run one query inside the transaction and return all rows (fully fetched, so no cursor escapes)."""
+        """Run one query inside the transaction and return all rows (fully fetched, so no cursor escapes).
+
+        Repository validation queries run here, inside the write transaction they validate.
+        """
         conn = self._prepare(sql)
-        try:
-            cursor = conn.execute(sql, parameters)
-        except sqlite3.Error as exc:
-            raise self._owner._translate(exc) from None
-        except UnicodeEncodeError:
-            raise ValidationError(ErrorCode.INVALID_TEXT_VALUE) from None
-        except OverflowError:
-            raise ValidationError(ErrorCode.VALUE_TOO_LARGE) from None
-        try:
-            rows: list[Row] = cursor.fetchall()
-        except sqlite3.Error as exc:
-            if primary_code(exc) is None:
-                # Raised by the binding while converting a value: stored TEXT that is not valid UTF-8. Its message
-                # quotes the stored text, so it is replaced, never shown.
-                raise IntegrityError(ErrorCode.INVALID_STORED_TEXT, detail={"sqlite_error": result_name(exc)}) from None
-            raise self._owner._translate(exc) from None
-        return rows
+        return _fetch_all(self._owner, conn, sql, parameters, read_only=False)
 
     def _prepare(self, sql: str) -> SqlConnection:
-        if self._closed:
-            raise InternalError(ErrorCode.TRANSACTION_CLOSED)
-        conn = self._owner._usable_connection()
-        if _CONTROL_STATEMENT.match(sql):
-            raise InternalError(ErrorCode.TRANSACTION_CONTROL_STATEMENT)
-        if not conn.in_transaction:
-            # SQLite ended the transaction itself (an automatic rollback after an error the body did not propagate).
-            # Running the statement now would autocommit it on its own, so it is refused.
-            raise InternalError(ErrorCode.TRANSACTION_LOST)
-        return conn
+        return _prepare_statement(self._owner, self._closed, sql)
+
+
+class ReadTransaction:
+    """Handle for queries inside one read-only transaction. Valid only inside its ``with`` block.
+
+    Read-only is enforced by SQLite, not by inspecting the SQL text: the connection runs with ``PRAGMA query_only=1``
+    for the whole read transaction, so any statement that would change the database (including ``WITH ... INSERT``,
+    ``REPLACE`` or DDL) fails inside SQLite and is reported as ``InternalError(WRITE_IN_READ_TRANSACTION)``. PRAGMA
+    statements are refused outright, so ``query_only`` cannot be switched off from inside; read-only pragma values
+    are available through the ``pragma_*`` table-valued functions.
+    """
+
+    __slots__ = ("_closed", "_owner")
+
+    def __init__(self, owner: TransactionManager) -> None:
+        self._owner = owner
+        self._closed = False
+
+    @property
+    def active(self) -> bool:
+        return not self._closed
+
+    def query(self, sql: str, parameters: SqlParameters = ()) -> list[Row]:
+        """Run one query and return all rows (fully fetched, so no cursor escapes)."""
+        conn = _prepare_statement(self._owner, self._closed, sql)
+        if _PRAGMA_STATEMENT.match(sql):
+            raise InternalError(ErrorCode.STATEMENT_NOT_ALLOWED)
+        return _fetch_all(self._owner, conn, sql, parameters, read_only=True)
+
+
+def _prepare_statement(owner: TransactionManager, closed: bool, sql: str) -> SqlConnection:
+    if closed:
+        raise InternalError(ErrorCode.TRANSACTION_CLOSED)
+    conn = owner._usable_connection()
+    if _CONTROL_STATEMENT.match(sql):
+        raise InternalError(ErrorCode.TRANSACTION_CONTROL_STATEMENT)
+    if not conn.in_transaction:
+        # SQLite ended the transaction itself (an automatic rollback after an error the body did not propagate).
+        # Running the statement now would autocommit it on its own, so it is refused.
+        raise InternalError(ErrorCode.TRANSACTION_LOST)
+    return conn
+
+
+def _fetch_all(
+    owner: TransactionManager, conn: SqlConnection, sql: str, parameters: SqlParameters, *, read_only: bool
+) -> list[Row]:
+    try:
+        cursor = conn.execute(sql, parameters)
+        rows: list[Row] = cursor.fetchall()
+    except sqlite3.Error as exc:
+        if read_only and primary_code(exc) == SQLITE_READONLY:
+            raise InternalError(ErrorCode.WRITE_IN_READ_TRANSACTION) from None
+        if type(exc) is sqlite3.OperationalError and primary_code(exc) is None:
+            # Raised by the binding while converting a value: stored TEXT that is not valid UTF-8. Its message
+            # quotes the stored text, so it is replaced, never shown.
+            raise IntegrityError(ErrorCode.INVALID_STORED_TEXT, detail={"sqlite_error": result_name(exc)}) from None
+        raise owner._translate(exc) from None
+    except UnicodeEncodeError:
+        raise ValidationError(ErrorCode.INVALID_TEXT_VALUE) from None
+    except OverflowError:
+        raise ValidationError(ErrorCode.VALUE_TOO_LARGE) from None
+    return rows
 
 
 class TransactionManager:
@@ -151,7 +201,7 @@ class TransactionManager:
         self._conn = conn
         self._usable = True
         self._invalidated = False
-        self._active: WriteTransaction | None = None
+        self._active: WriteTransaction | ReadTransaction | None = None
 
     @property
     def is_usable(self) -> bool:
@@ -196,6 +246,41 @@ class TransactionManager:
             handle._closed = True
             self._active = None
 
+    @contextmanager
+    def read_transaction(self) -> Generator[ReadTransaction]:
+        """One read-only transaction: ``PRAGMA query_only=1``, ``BEGIN DEFERRED`` ... ``ROLLBACK``, ``query_only=0``.
+
+        All queries in the block see one consistent snapshot. Writes are refused by SQLite itself. The transaction is
+        always ended with ``ROLLBACK`` (it has nothing to commit) and ``query_only`` is reset and read back; if either
+        fails, the manager is invalidated so a connection stuck in an unknown mode is never reused.
+        """
+        conn = self._usable_connection()
+        if self._active is not None:
+            raise InternalError(ErrorCode.NESTED_TRANSACTION)
+        if conn.in_transaction:
+            raise InternalError(ErrorCode.TRANSACTION_ALREADY_OPEN)
+        self._set_query_only(True)
+        try:
+            conn.execute("BEGIN DEFERRED")
+        except sqlite3.Error as exc:
+            self._end_read(None)
+            raise self._translate(exc) from None
+        handle = ReadTransaction(self)
+        self._active = handle
+        try:
+            try:
+                yield handle
+            except sqlite3.Error as exc:
+                self._end_read(exc)
+                raise self._translate(exc) from None
+            except BaseException as exc:
+                self._end_read(exc)
+                raise
+            self._end_read(None)
+        finally:
+            handle._closed = True
+            self._active = None
+
     def close(self) -> None:
         """Close the connection. Idempotent. Refused while a transaction is open."""
         if self._active is not None:
@@ -223,6 +308,36 @@ class TransactionManager:
         self._invalidated = True
         with suppress(Exception):  # the connection is being abandoned; nothing more can be done with it
             self._conn.close()
+
+    def _set_query_only(self, enabled: bool) -> None:
+        """Set ``PRAGMA query_only`` and read it back. Any failure invalidates the manager."""
+        try:
+            self._conn.execute(f"PRAGMA query_only = {int(enabled)}")
+            applied = self._conn.execute("PRAGMA query_only").fetchone()[0]
+        except Exception as exc:
+            self._invalidate()
+            raise StorageError(
+                ErrorCode.POLICY_NOT_APPLIED, detail={"setting": "query_only", "cause": _cause(exc)}
+            ) from None
+        if applied != int(enabled):
+            self._invalidate()
+            raise InternalError(ErrorCode.POLICY_NOT_APPLIED, detail={"setting": "query_only"})
+
+    def _end_read(self, original: BaseException | None) -> None:
+        """End a read transaction and leave read-only mode. On failure the manager is invalidated."""
+        if not self._usable:
+            return
+        try:
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK")
+        except Exception as exc:
+            self._invalidate()
+            if original is None or isinstance(original, Exception):
+                raise StorageError(
+                    ErrorCode.ROLLBACK_FAILED, detail={"cause": _cause(original or exc), "rollback_error": _cause(exc)}
+                ) from None
+            return
+        self._set_query_only(False)
 
     def _roll_back_after(self, original: BaseException) -> None:
         """Roll back after the body raised ``original``. Raises ``ROLLBACK_FAILED`` if that is impossible."""
