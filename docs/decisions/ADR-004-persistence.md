@@ -4,6 +4,7 @@ Status: **Accepted.**
 - **A5a accepted** (2026-11-01).
 - **A5b accepted** (2026-11-03, by the user, after review of the M0 S6 results and the M1 Stage 3 decision report).
 - **A5b crash-recovery amendment accepted** (2026-11-04, by the user, after the Stage 4.3 review: decisions R1–R5 and corrections A–B).
+- **A5b recovery-quarantine amendment accepted** (2026-11-04, by the user, after the Stage 4.3b review: decisions A–E).
 
 ## Context
 Requirements:
@@ -84,11 +85,28 @@ Research shows the reference product uses one SQLite store per project with back
   - This preservation is the only permitted copy of a project file and its journal. Ordinary backups remain online-backup copies only (A5a).
 - *Rollback.* The rollback is SQLite's own hot-journal rollback, started deliberately on a dedicated read-write connection. That connection is the one narrow exception to the A5b connection procedure:
   - it applies only the DBCONFIG hardening switches, and no file-touching PRAGMA, because those would start the rollback before approval and preservation;
-  - after preservation it runs `BEGIN IMMEDIATE; COMMIT`, and is then closed;
-  - the project is then verified through the normal opening, which applies and reads back the complete A5b policy;
-  - the normal opening itself is unchanged.
+  - after preservation and after the recovery-pending marker is published (below), it runs `BEGIN IMMEDIATE; COMMIT`, and is then closed;
+  - the project is then verified through a dedicated, internal **verification opening**. It is identical to the normal opening — project lock, canonical path and location rules, file identity, header checks, refusal of companion files, the complete A5b policy applied and read back — except that it *requires* the exact recovery-pending marker of this recovery instead of refusing it. Only the recovery procedure may use it (enforced by the source scan). It is not a general-purpose bypass, and no opening has a parameter to ignore a marker.
 
   The application never edits, truncates, renames, replaces or deletes a journal.
+- *Recovery-pending marker (amendment accepted 2026-11-04).*
+  - `<project>.recovery-pending` is a separate, persistent safety record. It is **not** a backup and **not** part of the forensic preservation.
+  - *Publication.* It is published only after the forensic preservation is complete, and before any SQLite operation that can roll a journal back: written to an exclusively created temporary file, flushed, then moved onto its name without replacing anything. If publication fails, recovery is refused and no rollback is started. An existing object is never overwritten. Power-loss durability of the marker is not claimed beyond the flush requests of the storage stack.
+  - *Content.* A format version, a creation time and the generated name of the preservation folder. No research data, project or author name, path, account name or other identifying content. Its data never authorizes a recovery or a finalization on its own.
+  - *Enforcement.* Any object at the marker's exact canonical path — valid, empty, malformed, foreign, inaccessible or of any file type — makes the normal opening refuse (`RECOVERY_REQUIRED`, reason `recovery_pending`) before SQLite touches the project file. Project creation at that path is refused the same way. Migration and backups need an opened project and are therefore refused too.
+  - *Removal.* A marker is never removed by the normal opening, by general cleanup or by background maintenance.
+    - A recovery that ends `RECOVERED` (its own rollback, every check passed) removes its own marker as its final step, only if it is still the exact file that recovery published.
+    - An interrupted, refused-after-publication or uncertified recovery keeps the marker; so does a failed removal.
+    - A marker that already exists blocks a new recovery as well: rollback is never restarted automatically, a marker is never deleted to allow a retry, and an earlier authorization is never reused. Restarting or resolving such a recovery while its journal remains needs a separately authorized procedure that is not part of this amendment.
+  - *Later finalization* of a pending project whose journal is absent:
+    1. the matching project lock;
+    2. a recognizable marker that names an existing, completed forensic preservation;
+    3. fresh verification through the verification opening: the checks of *Verification* below for the committed version (review findings allowed; corruption, violations, incomplete checks, unsupported versions and uncertain results refused);
+    4. the result bound to the exact file identity and SHA-256 digest of the project file and the identity of the marker;
+    5. a separate, explicit, single-use finalization approval (an application safeguard, not proof of consent: the user interface must put a real confirmation in front of it, disclosing that the provenance of the rollback is uncertain);
+    6. revalidation of all of this immediately before the exact approved marker is removed.
+
+    A failed or interrupted finalization never makes an unverified project accessible. A verification that fails can never be finalized; the project stays blocked until a later, separately authorized workflow.
 - *Verification.* After the rollback, the committed `user_version` decides what is checked:
   - the exact schema of that version, `integrity_check`, `foreign_key_check`, and that version's registered application checker (review findings allowed; corruption, violations or an incomplete check are not);
   - a newer version than the application supports is not opened, migrated or changed further;
@@ -99,11 +117,13 @@ Research shows the reference product uses one SQLite store per project with back
   - `RECOVERED`: the application's own rollback found the approved state unchanged, and every applicable check passed.
   - `ATTEMPTED_NOT_VERIFIED`: a rollback was attempted, or the state changed during execution (for example the journal vanished before the application's rollback), and the result cannot be certified. The provenance of a change is reported as uncertain unless it is demonstrated.
 
-  A completed preservation is always kept.
+  A completed preservation is always kept. `RECOVERED` means verified, not authentic; every other outcome after the marker's publication leaves the project blocked.
 - *Limits.*
   - SQLite cannot prove that a journal belongs to the database beside it: a foreign journal can be played back, and passing checks are not proof that the recovered data is authentic.
   - Programs that ignore SQLite's locks are detected only through size, time and digest changes, never excluded.
   - Between releasing the lock bytes and the application's own rollback, another SQLite connection could act; that is reported as a state change, never attributed.
+  - The marker is a companion file. Deleting it, or copying the project file elsewhere without it, outside AspicioQDA defeats it. This is documented, not prevented.
+  - *SQLite runtime (release blocker).* SQLite before 3.53.3 lacks the fix for the 2026-06-24 report that a crafted hot journal can make the rollback delete an arbitrary file (trunk check-in `6d8da8861c`, branch-3.53 `9471fa2c9c`). The shipped runtime, SQLite 3.50.4, does not contain it. Recovery of journals that may be untrusted is therefore not claimed safe, and no release may enable recovery until a fixed runtime has been selected, separately authorized and validated. Internal synthetic recovery tests do not clear this blocker.
 
 **Durability claims.**
 - Process-kill tests show crash consistency only. S6 ran 200 kills per configuration on local NTFS with 0 failures.
