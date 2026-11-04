@@ -3,7 +3,7 @@
 ``create_project`` never leaves a partially initialized project at the target path and never replaces a file:
 
 1. the target is checked (local absolute path, a valid Windows file name, an existing folder, no file or companion
-   file already there);
+   file already there, and no recovery-pending marker: ``RECOVERY_REQUIRED``, ``reason=recovery_pending``);
 2. the project is built in ``<target>.creating-<random>`` in the same folder, in one ``BEGIN IMMEDIATE``
    transaction holding the schema, ``application_id``, ``user_version``, the author row and the project row;
 3. the temporary file is verified (identifiers, exact schema, ``quick_check``, ``foreign_key_check``, one project
@@ -61,6 +61,7 @@ from aspicioqda.storage.fsops import remove_own_files, rename_no_replace
 from aspicioqda.storage.header import APPLICATION_ID, companion_path, find_sidecars
 from aspicioqda.storage.location import canonical_project_path, validate_local_path, validate_project_file_name
 from aspicioqda.storage.locking import ProjectLock, require_lock
+from aspicioqda.storage.recovery_marker import refuse_if_pending
 from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
 __all__ = ["ProjectStore", "create_project", "open_project", "validate_project_file_name"]
@@ -134,6 +135,7 @@ def open_project(path: Path, *, lock: ProjectLock, policy: ConnectionPolicy = PR
 
 
 def _refuse_existing(target: Path) -> None:
+    refuse_if_pending(target)  # a pending recovery's marker belongs to this path: never create a project under it
     if os.path.lexists(target):
         raise StorageError(ErrorCode.ALREADY_EXISTS)
     if find_sidecars(target).any:

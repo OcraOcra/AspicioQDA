@@ -5,7 +5,10 @@ This is the only module that calls ``sqlite3.connect`` (enforced by ``tools/chec
 Opening an existing project (``open_existing``) never recovers a rollback journal: if ``<project>-journal`` exists,
 the open is refused with ``StorageError(RECOVERY_REQUIRED)`` *before* SQLite touches the file, because SQLite would
 roll the journal back as a side effect of the first read. There is deliberately no flag to override this; recovery is
-a separate, authorized procedure delivered in Stage 4 (ADR-004 A5b), and until then such a project stays refused.
+a separate, authorized procedure (``storage.recovery``, ADR-004 A5b). A project with a recovery-pending marker
+(``<project>.recovery-pending``, any object at all) is refused the same way (``reason=recovery_pending``), also before
+SQLite touches the file; only the recovery procedure's own verification opening (``open_pending_for_verification``)
+requires that exact marker instead.
 
 Every connection is configured with the A5b policy and each value is read back; a mismatch closes the connection.
 Read-only access goes through ``ProjectStore.read()``, which SQLite enforces with ``PRAGMA query_only``.
@@ -62,6 +65,7 @@ from aspicioqda.storage.header import (
 from aspicioqda.storage.location import canonical_project_path
 from aspicioqda.storage.location import validate_local_path as validate_local_path  # re-exported (Stage 3 API)
 from aspicioqda.storage.locking import ProjectLock, require_lock
+from aspicioqda.storage.recovery_marker import MarkerState, inspect_marker, refuse_if_pending
 from aspicioqda.storage.sqlite_errors import map_sqlite_error, result_code, result_name
 from aspicioqda.storage.transaction import (
     ReadTransaction,
@@ -228,6 +232,8 @@ def open_existing(
     1. the canonical project path (``storage.location``): local, absolute, parent folder resolved;
     2. ``lock`` is held by this thread for exactly this project and is still bound to its lock file
        (``InternalError(LOCK_REQUIRED)``, ``StorageError(LOCK_LOST)``);
+    2a. any object at ``<project>.recovery-pending`` -> ``StorageError(RECOVERY_REQUIRED, reason=recovery_pending)``
+       (ADR-004 recovery-quarantine amendment; ``storage.recovery_marker``). There is no parameter to skip this;
     3. the file exists and is one plain file: no reparse point, one hard link (its identity is recorded);
     4. the header's stable fields match an AspicioQDA project (foreign files are refused before SQLite parses them);
     5. ``-wal``/``-shm`` companions -> refused; a ``-journal`` -> ``StorageError(RECOVERY_REQUIRED)``, file untouched.
@@ -242,6 +248,35 @@ def open_existing(
     """
     local = canonical_project_path(path)
     require_lock(lock, local)
+    refuse_if_pending(local)
+    return _open_checked(local, lock, max_user_version, policy)
+
+
+def open_pending_for_verification(
+    path: Path,
+    *,
+    lock: ProjectLock,
+    marker: MarkerState,
+    max_user_version: int,
+    policy: ConnectionPolicy = PROJECT_POLICY,
+) -> ProjectStore:
+    """The recovery verification opening (``storage.recovery`` only; enforced by ``tools/check.py``).
+
+    Identical to ``open_existing`` in every step, except step 2a: instead of refusing the recovery-pending marker, it
+    *requires* exactly the marker state ``marker`` (a recognized, plain file with the same identity, size, time and
+    SHA-256) and refuses anything else with
+    ``StorageError(RECOVERY_REQUIRED, reason=recovery_marker_mismatch)``. It is not a general bypass.
+    """
+    local = canonical_project_path(path)
+    require_lock(lock, local)
+    state = inspect_marker(local)
+    if state is None or state != marker or not state.recognized:
+        raise StorageError(ErrorCode.RECOVERY_REQUIRED, detail={"reason": "recovery_marker_mismatch"})
+    return _open_checked(local, lock, max_user_version, policy)
+
+
+def _open_checked(local: Path, lock: ProjectLock, max_user_version: int, policy: ConnectionPolicy) -> ProjectStore:
+    """Steps 3-10 of ``open_existing`` (the caller has done steps 1, 2 and 2a)."""
     identity = _identity(local)
     header = read_header(local)
     check_stable_fields(header)

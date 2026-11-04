@@ -20,7 +20,7 @@ import pytest
 
 from aspicioqda.domain.errors import AppError, ErrorCode, StorageError
 from aspicioqda.domain.ids import new_id
-from aspicioqda.storage import connection, fsops, recovery, schema
+from aspicioqda.storage import connection, fsops, recovery, recovery_marker, schema
 from aspicioqda.storage.connection import probe_hot_journal
 from aspicioqda.storage.fsops import (
     SQLITE_LOCK_REGION,
@@ -29,16 +29,19 @@ from aspicioqda.storage.fsops import (
     release_sqlite_lock_bytes,
     try_hold_sqlite_lock_bytes,
 )
-from aspicioqda.storage.integrity import ViolationCode, check_full, check_full_v1
+from aspicioqda.storage.integrity import check_full_v1
 from aspicioqda.storage.locking import ProjectLock
-from aspicioqda.storage.migrations import Migration, MigrationRegistry
+from aspicioqda.storage.migrations import Migration, MigrationRegistry, migrate_project
 from aspicioqda.storage.project_file import open_project
 from aspicioqda.storage.recovery import (
     JournalState,
+    PendingStatus,
     RecoveryStatus,
+    approve_finalization,
     approve_recovery,
     inspect_journal,
     recover_project,
+    verify_pending_recovery,
 )
 
 type LockFor = Callable[[Path], ProjectLock]
@@ -55,6 +58,10 @@ def sha(path: Path) -> str:
 
 def journal_of(path: Path) -> Path:
     return Path(f"{path}-journal")
+
+
+def marker_of(path: Path) -> Path:
+    return Path(f"{path}.recovery-pending")
 
 
 def pair(path: Path) -> tuple[str, str | None]:
@@ -323,6 +330,7 @@ def test_successful_recovery_by_sqlite_with_exact_forensic_copy(hot: Path, origi
     outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
     assert outcome.status is RecoveryStatus.RECOVERED and outcome.provenance == "this_recovery"
     assert (outcome.committed_version, outcome.migration_required, outcome.reason) == (1, False, None)
+    assert outcome.marker == "removed" and not marker_of(hot).exists()  # finalized as the last step
     assert not journal_of(hot).exists() and sha(hot) == sha(original)  # SQLite restored the committed state
     folder = outcome.preservation.path
     assert folder.parent == Path(f"{hot}.recovery") and sorted(p.name for p in folder.iterdir()) == [
@@ -371,6 +379,7 @@ def test_failed_preservation_refuses_and_leaves_the_pair_untouched(
     monkeypatch.undo()
     assert pair(hot) == before  # no rollback without a completed preservation
     assert list(Path(f"{hot}.recovery").glob("*")) == []  # own unpublished files removed
+    assert not marker_of(hot).exists()  # no marker without a completed preservation
 
 
 def test_a_junction_as_recovery_folder_is_refused(hot: Path, lock_for: LockFor, tmp_path: Path) -> None:
@@ -443,6 +452,8 @@ def test_another_connection_acting_after_preservation_is_never_reported_as_recov
         "uncertain",
     )
     assert outcome.preservation.path.exists()  # the evidence is kept
+    assert outcome.marker == "retained" and not journal_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
 
 
 def test_a_failed_rollback_is_attempted_not_verified(
@@ -461,6 +472,7 @@ def test_a_failed_rollback_is_attempted_not_verified(
         "IO_FAILURE",
     )
     assert journal_of(hot).exists() and outcome.preservation.path.exists()
+    assert outcome.marker == "retained" and marker_of(hot).exists()
 
 
 # --- foreign journals (R3) ---------------------------------------------------------------------------------------
@@ -507,17 +519,24 @@ def test_r3_a_foreign_journal_conflicting_with_an_index_is_caught(
     """B's project id (an indexed key) differs: the played-back table page disagrees with B's index."""
     a, b = _two_projects(created_project, "UPDATE project_info SET id = '11111111-2222-4333-8444-555555555555'")
     outcome, _journal = _foreign_recovery(a, b, lock_for)
-    assert (outcome.status, outcome.reason) == (RecoveryStatus.ATTEMPTED_NOT_VERIFIED, "integrity_check")
-    assert outcome.preservation.path.exists()
-    # Recorded limitation: the journal is gone now, and the normal opening runs only quick_check, which does not
-    # compare indexes with their tables. It opens this file; only the full check sees the inconsistency. After an
-    # ATTEMPTED_NOT_VERIFIED outcome the application must not treat a later normal opening as a certification.
-    store = open_project(b, lock=lock_for(b))
-    try:
-        report = check_full(store)
-    finally:
-        store.close()
-    assert ViolationCode.INDEX_INCONSISTENT in {v.code for v in report.violations}
+    assert (outcome.status, outcome.reason, outcome.marker) == (
+        RecoveryStatus.ATTEMPTED_NOT_VERIFIED,
+        "integrity_check",
+        "retained",
+    )
+    assert outcome.preservation.path.exists() and not journal_of(b).exists()
+    # Stage 4.3b regression: the journal is gone and quick_check alone would not see the index inconsistency, but
+    # the retained recovery-pending marker refuses every ordinary opening, also in a new lock session.
+    refused(lambda: open_project(b, lock=lock_for(b)), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    lock_for(b).__exit__(None, None, None)
+    fresh = lock_for(b)
+    refused(lambda: open_project(b, lock=fresh), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    refused(lambda: migrate_project(b, lock=fresh), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    # A later verification finds the damage again; it can never be finalized.
+    verification = verify_pending_recovery(b, lock=fresh)
+    assert (verification.status, verification.reason) == (PendingStatus.NOT_VERIFIED, "integrity_check")
+    refused(lambda: approve_finalization(verification, lock=fresh), ErrorCode.RECOVERY_REFUSED, "not_verified")
+    assert marker_of(b).exists()
 
 
 def test_r3_a_foreign_journal_of_another_size_fails_in_sqlite(
@@ -620,7 +639,9 @@ def test_an_unsupported_future_committed_version_is_not_opened(original: Path, l
         "future_version",
         7,
     )
-    refused(lambda: open_project(crashed, lock=lock), ErrorCode.FUTURE_SCHEMA_VERSION)
+    refused(lambda: open_project(crashed, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    verification = verify_pending_recovery(crashed, lock=lock)  # still unsupported later: never finalized
+    assert (verification.status, verification.reason) == (PendingStatus.NOT_VERIFIED, "future_version")
     assert lock.open_stores == 0
 
 
@@ -652,4 +673,422 @@ def test_reports_errors_and_manifests_hold_no_content_or_paths(
     manifest = (outcome.preservation.path / "manifest.json").read_text(encoding="ascii")
     rendered = " ".join([repr(inspection), repr(outcome), manifest, str(error), repr(error), repr(dict(error.detail))])
     for secret in (SECRET_NAME, SECRET_AUTHOR, str(tmp_path), "caido", "Entrevistas"):
+        assert secret not in rendered
+
+
+# --- Stage 4.3b: the recovery-pending marker (ADR-004 recovery-quarantine amendment) -----------------------------
+
+
+class _Crash(BaseException):
+    """Stands in for the process stopping at a given point (no process is killed)."""
+
+
+def crash_at(monkeypatch: pytest.MonkeyPatch, name: str, *, after_real: bool = False) -> None:
+    """Make ``recovery.<name>`` stop the recovery: before it runs, or right after the real call returned."""
+    real = getattr(recovery, name)
+
+    def stop(*args: object, **kwargs: object) -> object:
+        if after_real:
+            real(*args, **kwargs)
+        raise _Crash
+
+    monkeypatch.setattr(recovery, name, stop)
+
+
+def pending_without_journal(hot: Path, lock: ProjectLock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The state a stop right after SQLite's rollback leaves: no journal, marker published, nothing verified."""
+    authorization = approved(hot, lock)
+    with monkeypatch.context() as patch:
+        crash_at(patch, "run_recovery_rollback", after_real=True)
+        with pytest.raises(_Crash):
+            recover_project(hot, lock=lock, authorization=authorization)
+    assert marker_of(hot).exists() and not journal_of(hot).exists()
+
+
+def finalize(path: Path, lock: ProjectLock) -> recovery.PendingVerification:
+    verification = verify_pending_recovery(path, lock=lock)
+    assert verification.status is PendingStatus.VERIFIED, verification
+    recovery.finalize_recovery(path, lock=lock, authorization=approve_finalization(verification, lock=lock))
+    return verification
+
+
+def test_the_marker_is_published_before_the_rollback_and_holds_no_content(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = lock_for(hot)
+    seen: list[tuple[bool, dict[str, object]]] = []
+    real = connection.run_recovery_rollback
+
+    def observe(path: Path) -> None:
+        seen.append((journal_of(path).exists(), json.loads(marker_of(path).read_text(encoding="ascii"))))
+        real(path)
+
+    monkeypatch.setattr(recovery, "run_recovery_rollback", observe)
+    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
+    [(journal_present, content)] = seen
+    assert journal_present and set(content) == {"format", "kind", "created_at", "preservation"}
+    assert (content["format"], content["kind"], content["preservation"]) == (
+        1,
+        "recovery_pending",
+        outcome.preservation.folder_name,
+    )
+    assert outcome.marker == "removed" and not marker_of(hot).exists()
+    assert not list(hot.parent.glob("*.partial-*"))  # no temporary marker left behind
+
+
+def test_a_successful_recovery_reopens_normally_in_a_new_lock_session(hot: Path, lock_for: LockFor) -> None:
+    lock = lock_for(hot)
+    assert recover_project(hot, lock=lock, authorization=approved(hot, lock)).marker == "removed"
+    lock.__exit__(None, None, None)
+    open_project(hot, lock=lock_for(hot)).close()
+
+
+def _raise(error: BaseException) -> None:
+    raise error
+
+
+@pytest.mark.parametrize("failure", ["injected", "rename"])
+def test_marker_publication_failure_refuses_without_rollback(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    lock = lock_for(hot)
+    authorization = approved(hot, lock)
+    before = pair(hot)
+    if failure == "injected":
+        injected = StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
+        monkeypatch.setattr(recovery, "publish_marker", lambda *args: _raise(injected))
+    else:
+        monkeypatch.setattr(
+            recovery_marker, "rename_no_replace", lambda s, t: _raise(StorageError(ErrorCode.ALREADY_EXISTS))
+        )
+    rolled_back: list[Path] = []
+    monkeypatch.setattr(recovery, "run_recovery_rollback", rolled_back.append)
+    refused(
+        lambda: recover_project(hot, lock=lock, authorization=authorization),
+        ErrorCode.RECOVERY_REFUSED,
+        "marker_publication_failed",
+    )
+    assert rolled_back == [] and pair(hot) == before  # no rollback was started
+    assert not marker_of(hot).exists() and not list(hot.parent.glob("*.partial-*"))  # own temporary file removed
+    [preserved] = list(Path(f"{hot}.recovery").iterdir())
+    assert sha(preserved / "journal.bin") == before[1]  # the completed preservation is kept
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "rollback_journal_present")
+
+
+@pytest.mark.parametrize("point", ["before_rollback", "during_rollback"])
+def test_an_interruption_with_the_journal_remaining_stays_blocked(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    lock = lock_for(hot)
+    authorization = approved(hot, lock)
+    if point == "before_rollback":
+        crash_at(monkeypatch, "run_recovery_rollback")
+    else:
+
+        def partial_playback(path: Path) -> None:  # some pages written back, then the stop: the journal stays hot
+            data = bytearray(path.read_bytes())
+            data[-100] ^= 0xFF
+            path.write_bytes(bytes(data))
+            raise _Crash
+
+        monkeypatch.setattr(recovery, "run_recovery_rollback", partial_playback)
+    with pytest.raises(_Crash):
+        recover_project(hot, lock=lock, authorization=authorization)
+    monkeypatch.undo()
+    assert marker_of(hot).exists() and journal_of(hot).exists()
+    # Blocked everywhere; never restarted automatically, never retried by removing the marker.
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    inspection = inspect_journal(hot, lock=lock)
+    assert (inspection.state, inspection.reason) == (JournalState.REFUSED, "recovery_pending")
+    refused(lambda: approve_recovery(inspection, lock=lock), ErrorCode.RECOVERY_REFUSED, "not_hot")
+    refused(
+        lambda: recover_project(hot, lock=lock, authorization=authorization),
+        ErrorCode.RECOVERY_AUTHORIZATION_INVALID,
+        "already_used",
+    )
+    refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, "journal_present")
+    lock.__exit__(None, None, None)
+    refused(lambda: open_project(hot, lock=lock_for(hot)), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    assert marker_of(hot).exists() and journal_of(hot).exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "after_real"),
+    [("run_recovery_rollback", True), ("open_pending_for_verification", False), ("remove_marker", False)],
+    ids=["after_rollback", "during_verification", "during_finalization"],
+)
+def test_an_interruption_after_the_rollback_stays_blocked_until_finalized(
+    hot: Path,
+    original: Path,
+    lock_for: LockFor,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    after_real: bool,
+) -> None:
+    lock = lock_for(hot)
+    authorization = approved(hot, lock)
+    with monkeypatch.context() as patch:
+        crash_at(patch, name, after_real=after_real)
+        with pytest.raises(_Crash):
+            recover_project(hot, lock=lock, authorization=authorization)
+    assert marker_of(hot).exists() and not journal_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    lock.__exit__(None, None, None)
+    lock = lock_for(hot)
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    verification = finalize(hot, lock)
+    assert (verification.provenance, verification.committed_version) == ("uncertain", 1)
+    assert not marker_of(hot).exists() and sha(hot) == sha(original)
+    open_project(hot, lock=lock).close()
+    [preserved] = list(Path(f"{hot}.recovery").iterdir())  # the evidence stays after finalization
+    manifest = json.loads((preserved / "manifest.json").read_text(encoding="ascii"))
+    assert sha(preserved / "database.bin") == manifest["database"]["sha256"]
+    assert sha(preserved / "journal.bin") == manifest["journal"]["sha256"]
+
+
+@pytest.mark.parametrize("failure", ["check_raises", "not_a_report"])
+def test_failed_post_recovery_checks_keep_the_marker(hot: Path, lock_for: LockFor, failure: str) -> None:
+    lock = lock_for(hot)
+
+    def checker(store: object) -> object:
+        if failure == "check_raises":
+            raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
+        return "not a report"
+
+    registry = MigrationRegistry((), source_checks=((1, checker),))  # type: ignore[arg-type]
+    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock), registry=registry)
+    assert outcome.status is RecoveryStatus.ATTEMPTED_NOT_VERIFIED and outcome.marker == "retained"
+    assert outcome.reason in {"application_check_error", "application_check_incomplete"}
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+
+
+@pytest.mark.parametrize("how", ["refused", "replaced"])
+def test_a_marker_that_cannot_be_removed_safely_stays(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    lock = lock_for(hot)
+    if how == "refused":
+        monkeypatch.setattr(recovery, "remove_marker", lambda project, expected: False)
+    else:
+        real = connection.run_recovery_rollback
+
+        def rollback_then_marker_changes(path: Path) -> None:
+            real(path)
+            marker_of(path).write_bytes(marker_of(path).read_bytes() + b"x")  # no longer the published file
+
+        monkeypatch.setattr(recovery, "run_recovery_rollback", rollback_then_marker_changes)
+    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
+    if how == "refused":
+        assert (outcome.status, outcome.reason, outcome.marker) == (
+            RecoveryStatus.RECOVERED,
+            "marker_removal_failed",
+            "retained",
+        )
+    else:  # the verification opening itself refuses a marker that is not the published one
+        assert (outcome.status, outcome.reason, outcome.marker) == (
+            RecoveryStatus.ATTEMPTED_NOT_VERIFIED,
+            "open_refused",
+            "retained",
+        )
+    assert marker_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    monkeypatch.undo()
+    if how == "refused":  # the recognized marker can still be finalized later, with fresh verification
+        finalize(hot, lock)
+        open_project(hot, lock=lock).close()
+    else:  # a marker that no longer parses never can
+        refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, "marker_unrecognized")
+
+
+@pytest.mark.parametrize("kind", ["empty", "garbage", "foreign_json", "forged", "folder", "read_only"])
+def test_any_object_at_the_marker_path_blocks_and_is_never_removed(
+    original: Path, lock_for: LockFor, created_project: ProjectFactory, kind: str
+) -> None:
+    marker = marker_of(original)
+    if kind == "folder":
+        marker.mkdir()
+    else:
+        content = {
+            "empty": b"",
+            "garbage": b"\x00\xff no es un marcador",
+            "foreign_json": b'{"format": 1, "kind": "otro"}',
+            "forged": recovery_marker.encode_marker("20261104T101010000Z-0a1b2c3d", "2026-11-04T10:10:10.000Z"),
+            "read_only": b"{}",
+        }[kind]
+        marker.write_bytes(content)
+    if kind == "read_only":
+        os.chmod(marker, 0o444)
+    try:
+        lock = lock_for(original)
+        refused(lambda: open_project(original, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+        refused(lambda: migrate_project(original, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+        expected = "preservation_missing" if kind == "forged" else "marker_unrecognized"
+        refused(lambda: verify_pending_recovery(original, lock=lock), ErrorCode.RECOVERY_REFUSED, expected)
+        assert inspect_journal(original, lock=lock).reason == "recovery_pending"
+        # creation under a pending path is refused before anything is created
+        target = original.with_name("nuevo.aspicio")
+        if kind == "folder":
+            marker_of(target).mkdir()
+        else:
+            marker_of(target).write_bytes(b"")
+        refused(lambda: created_project("nuevo.aspicio"), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+        assert not target.exists() and not list(target.parent.glob("nuevo.aspicio.creating-*"))
+        assert marker.exists() and marker_of(target).exists()  # never removed or overwritten
+    finally:
+        if kind == "read_only":
+            os.chmod(marker, 0o666)
+
+
+def test_the_verification_opening_requires_the_exact_marker(original: Path, lock_for: LockFor) -> None:
+    lock = lock_for(original)
+    marker_of(original).write_bytes(
+        recovery_marker.encode_marker("20261104T101010000Z-0a1b2c3d", "2026-11-04T10:10:10.000Z")
+    )
+    expected = recovery_marker.inspect_marker(original)
+    assert expected is not None and expected.recognized
+    marker_of(original).write_bytes(marker_of(original).read_bytes() + b" ")  # same file object, other content
+    for _ in ("changed", "absent"):
+        refused(
+            lambda: connection.open_pending_for_verification(original, lock=lock, marker=expected, max_user_version=1),
+            ErrorCode.RECOVERY_REQUIRED,
+            "recovery_marker_mismatch",
+        )
+        marker_of(original).unlink(missing_ok=True)
+    assert lock.open_stores == 0
+
+
+@pytest.mark.parametrize("damage", ["application_violation", "corruption"])
+def test_a_later_verification_refuses_damage(
+    original: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    source = original
+    if damage == "application_violation":
+        source = original.with_name("con-documento.aspicio")
+        shutil.copyfile(original, source)
+        raw(source, f"INSERT INTO document VALUES ('{new_id()}', 'Doc', '', '2026-11-04T09:15:00.250Z',"
+                    " '0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e', '2026-11-04T09:15:00.250Z',"
+                    " '0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e')")  # fmt: skip
+    crashed = crash_copy(source, source.with_name("pendiente.aspicio"))
+    lock = lock_for(crashed)
+    pending_without_journal(crashed, lock, monkeypatch)
+    if damage == "corruption":
+        conn = sqlite3.connect(crashed, autocommit=True)
+        try:
+            root, size = conn.execute(
+                "SELECT rootpage, (SELECT * FROM pragma_page_size) FROM sqlite_schema WHERE name = 'author'"
+            ).fetchone()
+        finally:
+            conn.close()
+        data = bytearray(crashed.read_bytes())
+        data[(root - 1) * size] = 0x00
+        crashed.write_bytes(bytes(data))
+    verification = verify_pending_recovery(crashed, lock=lock)
+    assert verification.status is PendingStatus.NOT_VERIFIED
+    if damage == "application_violation":
+        assert verification.reason == "application_violations"
+    else:
+        assert verification.reason in {"open_refused", "integrity_check", "unreadable"}
+    refused(lambda: approve_finalization(verification, lock=lock), ErrorCode.RECOVERY_REFUSED, "not_verified")
+    assert marker_of(crashed).exists()
+    refused(lambda: open_project(crashed, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+
+
+def test_finalization_authorizations_are_genuine_and_single_use(
+    hot: Path, original: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    verification = verify_pending_recovery(hot, lock=lock)
+    refused(
+        lambda: approve_finalization(replace(verification), lock=lock),
+        ErrorCode.RECOVERY_AUTHORIZATION_INVALID,
+        "not_a_verification",
+    )
+    refused(
+        lambda: approve_finalization(verification, lock=lock_for(original)), ErrorCode.LOCK_REQUIRED, "wrong_project"
+    )
+    authorization = approve_finalization(verification, lock=lock)
+    refused(
+        lambda: approve_finalization(verification, lock=lock),
+        ErrorCode.RECOVERY_AUTHORIZATION_INVALID,
+        "already_approved",
+    )
+    for fake in (replace(authorization), object.__new__(recovery.FinalizationAuthorization), None, "token"):
+        refused(
+            lambda fake=fake: recovery.finalize_recovery(hot, lock=lock, authorization=fake),  # type: ignore[misc]
+            ErrorCode.RECOVERY_AUTHORIZATION_INVALID,
+            "not_issued",
+        )
+    refused(
+        lambda: recovery.finalize_recovery(original, lock=lock_for(original), authorization=authorization),
+        ErrorCode.RECOVERY_AUTHORIZATION_INVALID,
+        "other_project_or_lock",
+    )
+    refused(  # consumed by the attempt above
+        lambda: recovery.finalize_recovery(hot, lock=lock, authorization=authorization),
+        ErrorCode.RECOVERY_AUTHORIZATION_INVALID,
+        "already_used",
+    )
+    assert marker_of(hot).exists()
+    finalize(hot, lock)  # a fresh verification and approval still work
+    assert not marker_of(hot).exists()
+
+
+@pytest.mark.parametrize("change", ["project_time", "project_bytes", "marker", "journal", "preservation"])
+def test_a_change_between_verification_and_finalization_refuses(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    authorization = approve_finalization(verify_pending_recovery(hot, lock=lock), lock=lock)
+    if change == "project_time":
+        info = hot.stat()
+        os.utime(hot, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        reason = "state_changed"
+    elif change == "project_bytes":
+        info = hot.stat()
+        data = bytearray(hot.read_bytes())
+        data[-1] ^= 0xFF
+        hot.write_bytes(bytes(data))
+        os.utime(hot, ns=(info.st_atime_ns, info.st_mtime_ns))  # same time, other content
+        reason = "state_changed"
+    elif change == "marker":
+        info = marker_of(hot).stat()
+        os.utime(marker_of(hot), ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        reason = "marker_changed"
+    elif change == "journal":
+        journal_of(hot).write_bytes(b"")
+        reason = "journal_present"
+    else:
+        [preserved] = list(Path(f"{hot}.recovery").iterdir())
+        (preserved / "manifest.json").rename(preserved / "manifest.moved")
+        reason = "preservation_missing"
+    refused(
+        lambda: recovery.finalize_recovery(hot, lock=lock, authorization=authorization),
+        ErrorCode.RECOVERY_REFUSED,
+        reason,
+    )
+    assert marker_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED)
+
+
+def test_the_shipped_sqlite_lacks_the_superjournal_fix_and_says_so(hot: Path, lock_for: LockFor) -> None:
+    """Release blocker (ADR-004 *Limits*): this test documents it; passing it does not clear it."""
+    assert sqlite3.sqlite_version == "3.50.4" and recovery.SUPERJOURNAL_FIX_FIRST_RELEASE == (3, 53, 3)
+    assert recovery.runtime_has_superjournal_fix() is False
+    assert inspect_journal(hot, lock=lock_for(hot)).runtime_superjournal_fix is False
+
+
+def test_markers_errors_and_verifications_hold_no_content_or_paths(
+    created_project: ProjectFactory, lock_for: LockFor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = created_project(f"{SECRET_NAME}/{SECRET_NAME}.aspicio")
+    crashed = crash_copy(path, path.with_name(f"{SECRET_NAME} pendiente.aspicio"))
+    lock = lock_for(crashed)
+    pending_without_journal(crashed, lock, monkeypatch)
+    marker = marker_of(crashed).read_text(encoding="ascii")
+    verification = verify_pending_recovery(crashed, lock=lock)
+    error = refused(lambda: open_project(crashed, lock=lock), ErrorCode.RECOVERY_REQUIRED)
+    rendered = " ".join([marker, repr(verification), str(error), repr(error), repr(dict(error.detail))])
+    for secret in (SECRET_NAME, SECRET_AUTHOR, str(tmp_path), "pendiente", "Entrevistas", os.getlogin()):
         assert secret not in rendered

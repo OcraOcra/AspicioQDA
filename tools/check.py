@@ -52,9 +52,14 @@ PUBLISH_INTERNAL_ALLOWED = frozenset(
 )
 
 # Stage 4.3: the hot-journal probe and the recovery rollback connection are used by storage/recovery.py only.
-RECOVERY_INTERNALS = re.compile(r"\b(probe_hot_journal|run_recovery_rollback)\b")
+RECOVERY_INTERNALS = re.compile(r"\b(probe_hot_journal|run_recovery_rollback|open_pending_for_verification)\b")
 RECOVERY_INTERNALS_ALLOWED = frozenset(
     {SRC / "aspicioqda" / "storage" / "connection.py", SRC / "aspicioqda" / "storage" / "recovery.py"}
+)
+# Stage 4.3b: only the recovery procedure publishes or removes a recovery-pending marker (ADR-004 *Removal*).
+MARKER_INTERNALS = re.compile(r"\b(publish_marker|remove_marker)\b")
+MARKER_INTERNALS_ALLOWED = frozenset(
+    {SRC / "aspicioqda" / "storage" / "recovery_marker.py", SRC / "aspicioqda" / "storage" / "recovery.py"}
 )
 
 _IMPORT_LINTER = (
@@ -122,6 +127,12 @@ def _scan_sources() -> list[str]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if RECOVERY_INTERNALS.search(line):
                 hits.append(f"{path.relative_to(REPO)}:{number}: recovery connections stay in storage/recovery.py")
+    for path in sorted(SRC.rglob("*.py")):
+        if path in MARKER_INTERNALS_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if MARKER_INTERNALS.search(line):
+                hits.append(f"{path.relative_to(REPO)}:{number}: recovery markers change in storage/recovery.py only")
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

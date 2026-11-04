@@ -26,16 +26,50 @@ held ``ProjectLock``:
       the approved state, write a content-free ``manifest.json`` and publish the folder by a no-replace rename;
       release the lock bytes. Any failure refuses recovery (``RECOVERY_REFUSED``) and removes only this call's own
       unpublished files;
+   c'. publish the recovery-pending marker ``<project>.recovery-pending`` (``storage.recovery_marker``: exclusive
+      temporary file, flush, no-replace move) naming the preservation folder. If that fails, recovery is refused
+      (``RECOVERY_REFUSED(marker_publication_failed)``) and no rollback is started. From here on the normal opening
+      refuses the project until the marker is removed;
    d. immediately before the rollback, the journal and project file must still be the approved, unchanged files;
       otherwise ``ATTEMPTED_NOT_VERIFIED(state_changed_before_rollback)`` with uncertain provenance (another program
       may have acted; this is never attributed);
    e. SQLite rolls back: ``connection.run_recovery_rollback`` (``mode=rw``, DBCONFIG switches only, then
       ``BEGIN IMMEDIATE; COMMIT``). The application never edits, truncates, renames, replaces or deletes a journal;
    f. verification: no journal left; the committed ``user_version`` decides the checks. Newer than the registry ->
-      ``ATTEMPTED_NOT_VERIFIED(future_version)``, not opened. Otherwise the normal ``open_existing`` (complete A5b
-      policy, read back), the exact schema of that version, ``integrity_check``, ``foreign_key_check``, one project
-      row, then that version's registered application checker (complete; no corruption, no violation; review
-      findings allowed). ``RECOVERED`` only if all pass; an older version reports ``migration_required``.
+      ``ATTEMPTED_NOT_VERIFIED(future_version)``, not opened. Otherwise the verification opening
+      ``connection.open_pending_for_verification`` (every ``open_existing`` safeguard and the complete A5b policy,
+      but requiring this recovery's exact marker), the exact schema of that version, ``integrity_check``,
+      ``foreign_key_check``, one project row, then that version's registered application checker (complete; no
+      corruption, no violation; review findings allowed). ``RECOVERED`` only if all pass; an older version reports
+      ``migration_required``;
+   g. only after ``RECOVERED``, the marker is removed as the final step, and only if it is still exactly the file
+      published in c' (``marker="removed"``). Every other outcome, and a removal that fails, keeps it
+      (``marker="retained"``): the project stays blocked.
+
+**Pending recoveries (ADR-004 recovery-quarantine amendment).** While a marker exists, the normal opening, project
+creation, migration and backups are refused, and a new recovery is refused too (``inspect_journal`` reports
+``REFUSED(recovery_pending)``): rollback is never restarted automatically and no authorization is reused. Restarting
+a pending recovery whose journal remains needs a separately authorized procedure (not in Stage 4.3b). A pending
+project whose journal is gone can be finalized later:
+
+4. ``verify_pending_recovery(path, *, lock, registry)`` -- requires a recognized marker naming an existing, completed
+   preservation and no companion files; runs the checks of step f again through the verification opening and binds
+   the result to the project file's identity, size, time and SHA-256 and to the marker's exact state. ``VERIFIED``
+   or ``NOT_VERIFIED(reason)``; provenance is always ``uncertain`` (who rolled back cannot be known).
+5. ``approve_finalization(verification, *, lock)`` -- a separate, single-use ``FinalizationAuthorization`` for one
+   ``VERIFIED`` result. Like ``approve_recovery`` it is a safeguard against accidental execution, **not** proof of
+   consent: the application must put a real user confirmation in front of it (Stage 5), disclosing the uncertain
+   provenance.
+6. ``finalize_recovery(path, *, lock, authorization)`` -- consumes the authorization, revalidates everything (no
+   companion files, the same project file and digest, the same marker, the preservation still there) and removes
+   exactly that marker. Any difference refuses (``RECOVERY_REFUSED``) and leaves the marker.
+
+**SQLite runtime (release blocker).** SQLite before 3.53.3 lacks the fix for the 2026-06-24 report that a crafted hot
+journal can make the rollback delete an arbitrary file (check-ins ``6d8da8861c`` / ``9471fa2c9c``). The shipped
+3.50.4 does not contain it; ``runtime_has_superjournal_fix`` reports this (version-based; a fixed runtime may report
+``False`` if it backports the fix under an older number, never the reverse) and every inspection carries it. This
+module does not refuse on it: release enablement of recovery stays blocked until a fixed runtime is selected and
+validated (ADR-004 *Limits*). Synthetic tests do not clear that blocker.
 
 **Preserved pairs are forensic evidence, not backups**: never a restore point, never migration evidence, outside any
 retention, never deleted automatically, as confidential as the project. They prove neither historical authenticity
@@ -59,13 +93,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal
 
 from aspicioqda.domain.digests import sha256_chunks
 from aspicioqda.domain.errors import AppError, DetailValue, ErrorCode, InternalError, StorageError
 from aspicioqda.domain.records import utc_now
 from aspicioqda.storage import schema
-from aspicioqda.storage.connection import open_existing, probe_hot_journal, run_recovery_rollback
+from aspicioqda.storage.connection import open_pending_for_verification, probe_hot_journal, run_recovery_rollback
 from aspicioqda.storage.fsops import (
     FileIdentity,
     identity_of,
@@ -81,8 +115,18 @@ from aspicioqda.storage.integrity import IntegrityReport, Severity
 from aspicioqda.storage.location import canonical_project_path, require_supported_location, same_project_path
 from aspicioqda.storage.locking import ProjectLock, require_lock
 from aspicioqda.storage.migrations import PRODUCTION_MIGRATIONS, MigrationRegistry
+from aspicioqda.storage.recovery_marker import (
+    MarkerState,
+    inspect_marker,
+    is_preservation_name,
+    marker_blocks,
+    publish_marker,
+    remove_marker,
+)
 
 RECOVERY_SUFFIX: Final = ".recovery"
+#: The first SQLite release containing the super-journal deletion fix (branch-3.53 check-in 9471fa2c9c).
+SUPERJOURNAL_FIX_FIRST_RELEASE: Final = (3, 53, 3)
 DATABASE_COPY: Final = "database.bin"
 JOURNAL_COPY: Final = "journal.bin"
 MANIFEST: Final = "manifest.json"
@@ -105,6 +149,19 @@ class JournalState(StrEnum):
 class RecoveryStatus(StrEnum):
     RECOVERED = "recovered"
     ATTEMPTED_NOT_VERIFIED = "attempted_not_verified"
+
+
+class PendingStatus(StrEnum):
+    VERIFIED = "verified"
+    NOT_VERIFIED = "not_verified"
+
+
+type MarkerDisposition = Literal["removed", "retained"]
+
+
+def runtime_has_superjournal_fix() -> bool:
+    """Whether the SQLite runtime is at least the first release with the super-journal deletion fix (by version)."""
+    return sqlite3.sqlite_version_info >= SUPERJOURNAL_FIX_FIRST_RELEASE
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +187,7 @@ class JournalInspection:
     project_path: Path = field(repr=False)
     serial: str = field(repr=False)
     _lock: ProjectLock = field(repr=False)
+    runtime_superjournal_fix: bool = field(default_factory=runtime_has_superjournal_fix)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
@@ -175,12 +233,55 @@ class RecoveryOutcome:
     committed_version: int | None
     migration_required: bool
     review_findings: int
+    marker: MarkerDisposition
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
+class PendingVerification:
+    """What ``verify_pending_recovery`` found. Only a ``VERIFIED`` result can be approved for finalization.
+
+    ``database`` and ``marker`` bind the result to the exact project file and marker that were verified.
+    """
+
+    status: PendingStatus
+    reason: str | None
+    cause: str | None
+    provenance: Literal["uncertain"]
+    committed_version: int | None
+    migration_required: bool
+    review_findings: int
+    preservation_name: str
+    database: FileState = field(repr=False)
+    marker: MarkerState = field(repr=False)
+    project_path: Path = field(repr=False)
+    serial: str = field(repr=False)
+    _lock: ProjectLock = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
+class FinalizationAuthorization:
+    """Approval to remove one verified marker. Single-use; a safeguard against accidental execution only."""
+
+    serial: str
+    verification_serial: str
+    database: FileState
+    marker: MarkerState
+    preservation_name: str
+    project_path: Path = field(repr=False)
+    _lock: ProjectLock = field(repr=False)
+    _key: object = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self._key is not _AUTHORIZATION_KEY:
+            raise InternalError(ErrorCode.RECOVERY_AUTHORIZATION_INVALID, detail={"reason": "not_issued"})
 
 
 _AUTHORIZATION_KEY: Final = object()
 _GUARD: Final = threading.Lock()
 _INSPECTIONS: Final[weakref.WeakValueDictionary[str, JournalInspection]] = weakref.WeakValueDictionary()
 _AUTHORIZATIONS: Final[weakref.WeakValueDictionary[str, RecoveryAuthorization]] = weakref.WeakValueDictionary()
+_VERIFICATIONS: Final[weakref.WeakValueDictionary[str, PendingVerification]] = weakref.WeakValueDictionary()
+_FINALIZATIONS: Final[weakref.WeakValueDictionary[str, FinalizationAuthorization]] = weakref.WeakValueDictionary()
 _APPROVED: Final[set[str]] = set()
 _USED: Final[set[str]] = set()
 
@@ -252,6 +353,8 @@ def _inspect(project: Path, lock: ProjectLock) -> JournalInspection:
         return JournalInspection(state, reason, probe, version, database, journal, project, serial, lock)
 
     journal_path = companion_path(project, _JOURNAL)
+    if marker_blocks(project):  # a pending recovery is never restarted here (ADR-004 recovery-quarantine amendment)
+        return result(JournalState.REFUSED, "recovery_pending")
     sidecars = find_sidecars(project)
     if sidecars.wal or sidecars.shm:
         return result(JournalState.REFUSED, "wal_companion_files")
@@ -352,6 +455,7 @@ def recover_project(
     _prepare_folder(folder)
     _check_space(folder, approved.database.size + approved.journal.size)
     preservation = _preserve(project, approved, partial, final, current.provisional_version)
+    marker = _publish_marker(project, preservation)  # before anything that can roll back; refuses on failure
 
     def unverified(reason: str, *, cause: str | None = None, committed: int | None = None) -> RecoveryOutcome:
         provenance: Literal["this_recovery", "uncertain"] = (
@@ -367,6 +471,7 @@ def recover_project(
             committed,
             False,
             0,
+            "retained",
         )
 
     if not _unchanged(project, approved):
@@ -375,7 +480,35 @@ def recover_project(
         run_recovery_rollback(project)
     except AppError as exc:
         return unverified("rollback_error", cause=exc.code.value)
-    return _verify(project, lock, registry, preservation, current.provisional_version, unverified)
+    checked = _verify(project, lock, registry, marker)
+    if checked.reason is not None:
+        return unverified(checked.reason, cause=checked.cause, committed=checked.committed_version)
+    # The final step: remove this recovery's own marker, only if it is still exactly the published file.
+    disposition: MarkerDisposition = "removed" if _finalize_marker(project, marker) else "retained"
+    return RecoveryOutcome(
+        RecoveryStatus.RECOVERED,
+        None if disposition == "removed" else "marker_removal_failed",
+        None,
+        "this_recovery",
+        preservation,
+        current.provisional_version,
+        checked.committed_version,
+        checked.migration_required,
+        checked.review_findings,
+        disposition,
+    )
+
+
+def _publish_marker(project: Path, preservation: Preservation) -> MarkerState:
+    try:
+        return publish_marker(project, preservation.folder_name, utc_now())
+    except AppError as exc:
+        raise _refuse("marker_publication_failed", cause=exc.code.value) from None
+
+
+def _finalize_marker(project: Path, marker: MarkerState) -> bool:
+    """Remove exactly ``marker``; False (the marker stays and keeps blocking) on any doubt or failure."""
+    return remove_marker(project, marker)
 
 
 def _consume(authorization: RecoveryAuthorization) -> RecoveryAuthorization:
@@ -633,74 +766,216 @@ def _preserve(
 # --- verification ---------------------------------------------------------------------------------------------------
 
 
-def _verify(
-    project: Path,
-    lock: ProjectLock,
-    registry: MigrationRegistry,
-    preservation: Preservation,
-    provisional: int | None,
-    unverified: _Unverified,
-) -> RecoveryOutcome:
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    """The result of the post-rollback checks: ``reason`` is ``None`` only if every check passed."""
+
+    reason: str | None
+    cause: str | None = None
+    committed_version: int | None = None
+    migration_required: bool = False
+    review_findings: int = 0
+
+
+def _verify(project: Path, lock: ProjectLock, registry: MigrationRegistry, marker: MarkerState) -> _Checked:
+    """Every check for the committed version, through the verification opening bound to ``marker``. Never writes."""
     if find_sidecars(project).any:
-        return unverified("journal_still_present")
+        return _Checked("journal_still_present")
     try:
         header = read_header(project)
         check_stable_fields(header)
     except AppError as exc:
-        return unverified("header", cause=exc.code.value)
+        return _Checked("header", exc.code.value)
     version = header.user_version
     if version < 1:
-        return unverified("user_version_unset", committed=version)
+        return _Checked("user_version_unset", committed_version=version)
     if version > registry.latest:
-        return unverified("future_version", committed=version)  # not opened, migrated or changed further
+        return _Checked("future_version", committed_version=version)  # not opened, migrated or changed further
     try:
-        store = open_existing(project, lock=lock, max_user_version=registry.latest)
+        store = open_pending_for_verification(project, lock=lock, marker=marker, max_user_version=registry.latest)
     except AppError as exc:
-        return unverified("open_refused", cause=exc.code.value, committed=version)
+        return _Checked("open_refused", exc.code.value, version)
     try:
         try:
             with store.read() as read:
                 missing, unexpected, changed = schema.compare_schema(read, registry.expected_schema(version))
                 if missing or unexpected or changed:
-                    return unverified("schema", committed=version)
+                    return _Checked("schema", committed_version=version)
                 if read.query("SELECT * FROM pragma_integrity_check") != [("ok",)]:
-                    return unverified("integrity_check", committed=version)
+                    return _Checked("integrity_check", committed_version=version)
                 if read.query("SELECT * FROM pragma_foreign_key_check"):
-                    return unverified("foreign_keys", committed=version)
+                    return _Checked("foreign_keys", committed_version=version)
                 if read.query("SELECT count(*) FROM project_info") != [(1,)]:
-                    return unverified("project_row", committed=version)
+                    return _Checked("project_row", committed_version=version)
         except AppError as exc:
-            return unverified("unreadable", cause=exc.code.value, committed=version)
+            return _Checked("unreadable", exc.code.value, version)
         check = registry.source_check(version)
         if check is None:
-            return unverified("application_check_unavailable", committed=version)
+            return _Checked("application_check_unavailable", committed_version=version)
         try:
             report = check(store)
         except AppError as exc:
-            return unverified("application_check_error", cause=exc.code.value, committed=version)
+            return _Checked("application_check_error", exc.code.value, version)
         if type(report) is not IntegrityReport or report.level != "full" or not report.complete:
-            return unverified("application_check_incomplete", committed=version)
+            return _Checked("application_check_incomplete", committed_version=version)
         if any(v.severity is Severity.CORRUPTION for v in report.violations):
-            return unverified("corruption", committed=version)
+            return _Checked("corruption", committed_version=version)
         if any(v.severity is Severity.VIOLATION for v in report.violations):
-            return unverified("application_violations", committed=version)
+            return _Checked("application_violations", committed_version=version)
         review = sum(1 for v in report.violations if v.severity is Severity.REVIEW)
     finally:
         store.close()
-    return RecoveryOutcome(
-        RecoveryStatus.RECOVERED,
-        None,
-        None,
-        "this_recovery",
-        preservation,
-        provisional,
-        version,
-        version < registry.latest,
-        review,
+    return _Checked(None, None, version, version < registry.latest, review)
+
+
+# --- pending recoveries: later verification and finalization ---------------------------------------------------
+
+
+def _preservation_complete(project: Path, name: str) -> bool:
+    """The named preservation exists as published by ``_preserve``: a plain folder with its three plain files and a
+    forensic manifest whose sizes match the copies. Content is not re-hashed here (the copies may be large)."""
+    if not is_preservation_name(name):
+        return False
+    folder = companion_path(project, RECOVERY_SUFFIX) / name
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return False
+    if is_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
+        return False
+    files = {n: _plain(folder / n) for n in (DATABASE_COPY, JOURNAL_COPY, MANIFEST)}
+    if any(f is None for f in files.values()):
+        return False
+    try:
+        manifest = json.loads((folder / MANIFEST).read_bytes().decode("ascii"))
+        return (
+            type(manifest) is dict
+            and manifest.get("kind") == "forensic_preservation"
+            and manifest.get("not_a_backup") is True
+            and manifest["database"]["size"] == files[DATABASE_COPY].st_size  # type: ignore[union-attr]
+            and manifest["journal"]["size"] == files[JOURNAL_COPY].st_size  # type: ignore[union-attr]
+        )
+    except OSError, ValueError, UnicodeDecodeError, KeyError, TypeError:
+        return False
+
+
+def _pending_preconditions(project: Path) -> MarkerState:
+    """A recognized marker naming a completed preservation, and no companion files; refuses otherwise."""
+    marker = inspect_marker(project)
+    if marker is None:
+        raise _refuse("no_pending_recovery")
+    if find_sidecars(project).any:
+        raise _refuse("journal_present")  # a remaining journal needs a separately authorized restart procedure
+    if not marker.recognized or marker.preservation is None:
+        raise _refuse("marker_unrecognized")
+    if not _preservation_complete(project, marker.preservation):
+        raise _refuse("preservation_missing")
+    if _plain(project) is None:
+        raise _refuse("project_file")
+    return marker
+
+
+def verify_pending_recovery(
+    path: Path, *, lock: ProjectLock, registry: MigrationRegistry = PRODUCTION_MIGRATIONS
+) -> PendingVerification:
+    """Verify a pending project whose journal is gone (see the module docstring). Never writes or removes anything.
+
+    Unmet preconditions raise ``StorageError(RECOVERY_REFUSED)``. The checks themselves give ``VERIFIED`` or
+    ``NOT_VERIFIED(reason)``; a change of the project file or the marker while verifying is ``NOT_VERIFIED``.
+    """
+    project = canonical_project_path(path)
+    require_lock(lock, project)
+    marker = _pending_preconditions(project)
+    try:
+        before = _file_state(project)
+    except OSError:
+        raise _refuse("project_file") from None
+    checked = _verify(project, lock, registry, marker)
+    try:
+        after: FileState | None = _file_state(project)
+    except OSError:
+        after = None
+    if checked.reason is None and (after != before or inspect_marker(project) != marker or find_sidecars(project).any):
+        checked = _Checked("state_changed_during_verification", committed_version=checked.committed_version)
+    verification = PendingVerification(
+        PendingStatus.VERIFIED if checked.reason is None else PendingStatus.NOT_VERIFIED,
+        checked.reason,
+        checked.cause,
+        "uncertain",
+        checked.committed_version,
+        checked.migration_required,
+        checked.review_findings,
+        marker.preservation or "",
+        before,
+        marker,
+        project,
+        uuid.uuid4().hex,
+        lock,
     )
+    with _GUARD:
+        _VERIFICATIONS[verification.serial] = verification
+    return verification
 
 
-class _Unverified(Protocol):
-    """Typing helper: the ``unverified`` closure of ``recover_project``."""
+def approve_finalization(verification: PendingVerification, *, lock: ProjectLock) -> FinalizationAuthorization:
+    """Bind one ``VERIFIED`` result into a single-use authorization (Stage 5 puts the user's confirmation first)."""
+    if type(verification) is not PendingVerification:
+        raise _invalid("not_a_verification")
+    with _GUARD:
+        if _VERIFICATIONS.get(getattr(verification, "serial", "")) is not verification:
+            raise _invalid("not_a_verification")
+    require_lock(lock, verification.project_path)
+    if verification._lock is not lock:
+        raise _invalid("other_lock")
+    if verification.status is not PendingStatus.VERIFIED:
+        raise _refuse("not_verified", state=verification.status.value)
+    with _GUARD:
+        if verification.serial in _APPROVED:
+            raise _invalid("already_approved")
+        _APPROVED.add(verification.serial)
+        authorization = FinalizationAuthorization(
+            uuid.uuid4().hex,
+            verification.serial,
+            verification.database,
+            verification.marker,
+            verification.preservation_name,
+            verification.project_path,
+            lock,
+            _key=_AUTHORIZATION_KEY,
+        )
+        _FINALIZATIONS[authorization.serial] = authorization
+    return authorization
 
-    def __call__(self, reason: str, *, cause: str | None = None, committed: int | None = None) -> RecoveryOutcome: ...
+
+def finalize_recovery(path: Path, *, lock: ProjectLock, authorization: FinalizationAuthorization) -> None:
+    """Remove exactly the verified marker after revalidating everything (see the module docstring).
+
+    Refusals raise ``StorageError(RECOVERY_REFUSED)`` and leave the marker in place; the authorization is used up by
+    the first attempt, whatever happens.
+    """
+    project = canonical_project_path(path)
+    require_lock(lock, project)
+    if (
+        type(authorization) is not FinalizationAuthorization
+        or getattr(authorization, "_key", None) is not _AUTHORIZATION_KEY
+    ):
+        raise _invalid("not_issued")
+    with _GUARD:
+        if _FINALIZATIONS.get(getattr(authorization, "serial", "")) is not authorization:
+            raise _invalid("not_issued")
+        if authorization.serial in _USED:
+            raise _invalid("already_used")
+        _USED.add(authorization.serial)
+    if not same_project_path(authorization.project_path, project) or authorization._lock is not lock:
+        raise _invalid("other_project_or_lock")
+    marker = _pending_preconditions(project)
+    if marker != authorization.marker or marker.preservation != authorization.preservation_name:
+        raise _refuse("marker_changed")
+    try:
+        current = _file_state(project)
+    except OSError:
+        raise _refuse("project_file") from None
+    if current != authorization.database:
+        raise _refuse("state_changed")
+    if not _finalize_marker(project, authorization.marker):
+        raise _refuse("marker_removal_failed")

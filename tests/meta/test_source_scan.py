@@ -112,8 +112,20 @@ def test_recovery_connections_are_confined() -> None:
     check = _load_check()
     for line in ("verdict, probe = probe_hot_journal(project)", "connection.run_recovery_rollback(project)"):
         assert check.RECOVERY_INTERNALS.search(line), line
+    assert check.RECOVERY_INTERNALS.search("store = open_pending_for_verification(project, lock=lock, marker=m)")
     assert not check.RECOVERY_INTERNALS.search("outcome = recover_project(path, lock=lock, authorization=a)")
     assert {p.parts[-2:] for p in check.RECOVERY_INTERNALS_ALLOWED} == {
         ("storage", "connection.py"),
+        ("storage", "recovery.py"),
+    }
+
+
+def test_recovery_markers_change_only_in_the_recovery_procedure() -> None:
+    check = _load_check()
+    for line in ("marker = publish_marker(project, name, now)", "removed = remove_marker(project, expected)"):
+        assert check.MARKER_INTERNALS.search(line), line
+    assert not check.MARKER_INTERNALS.search("refuse_if_pending(local)")
+    assert {p.parts[-2:] for p in check.MARKER_INTERNALS_ALLOWED} == {
+        ("storage", "recovery_marker.py"),
         ("storage", "recovery.py"),
     }
