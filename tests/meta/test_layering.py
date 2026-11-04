@@ -1,7 +1,8 @@
 """The import-linter contracts must actually catch violations, not just pass on an empty package.
 
-A probe package whose imports break a layer contract, a Qt-free contract and a no-network contract is linted
-with its own configuration; every probe contract must be reported broken.
+A probe package whose imports break a layer contract, a Qt-free contract, a no-network contract and the public
+storage-API contract is linted with its own configuration; those contracts must be reported broken, and an indirect
+use of a private storage module through the public one must be kept.
 """
 
 import subprocess
@@ -33,5 +34,8 @@ def test_probe_contracts_are_all_reported_broken() -> None:
         "Probe domain is Qt-free",
         "Probe sqlite3 is storage-only",
         "Probe has no network modules",
+        "Probe app uses only the public storage API",
     ):
         assert f"{contract} BROKEN" in output, output
+    # A public storage module may use the private ones; only direct imports from app or UI are violations.
+    assert "Probe UI may use storage internals indirectly KEPT" in output, output

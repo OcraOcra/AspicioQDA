@@ -6,12 +6,17 @@ Fixture databases are written with plain ``sqlite3`` here (test code), never thr
 import hashlib
 import shutil
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Final
 
 import pytest
 
+from aspicioqda.domain.ids import AuthorId, ProjectId
+from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
+from aspicioqda.storage.connection import ProjectStore
 from aspicioqda.storage.header import APPLICATION_ID
+from aspicioqda.storage.project_file import create_project, open_project
 
 TEST_SCHEMA = (
     "CREATE TABLE parent (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT",
@@ -100,3 +105,50 @@ def snapshot() -> Callable[[Path], tuple[list[str], dict[str, str]]]:
         return names, hashes
 
     return take
+
+
+# --- schema v1 projects (Step 3.3) ----------------------------------------------------------------------------------
+
+AUTHOR_ID: Final = AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e")
+PROJECT_ID: Final = ProjectId("6b0f2c7e-8d9a-4b12-a354-6f708192a3b4")
+CREATED_AT: Final = Timestamp("2026-11-04T09:15:00.250Z")
+# Stand-ins for confidential research content: no error message may ever contain them.
+SECRET_PROJECT_NAME: Final = "Entrevistas confidenciales Participante 7"
+SECRET_AUTHOR_NAME: Final = "Investigadora Secreta Rojas"
+SECRET_FOLDER: Final = "Caso reservado Hospital San Juan"
+
+
+def make_author(display_name: str = SECRET_AUTHOR_NAME) -> Author:
+    return Author(AUTHOR_ID, display_name)
+
+
+def make_info(name: str = SECRET_PROJECT_NAME, description: str = "") -> ProjectInfo:
+    return ProjectInfo(PROJECT_ID, name, description, CREATED_AT, AUTHOR_ID, CREATED_AT, AUTHOR_ID)
+
+
+@pytest.fixture
+def created_project(tmp_path: Path) -> Callable[..., Path]:
+    """Factory: create a schema-v1 project with ``create_project``, close it, and return its path."""
+
+    def factory(name: str = "proyecto.aspicio", **kwargs: str) -> Path:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        store = create_project(path, make_info(**kwargs), make_author())
+        store.close()
+        return path
+
+    return factory
+
+
+@pytest.fixture
+def v1_store(created_project: Callable[..., Path]) -> Iterator[ProjectStore]:
+    """An open schema-v1 project (closed after the test)."""
+    store = open_project(created_project())
+    yield store
+    store.close()
+
+
+@pytest.fixture
+def secret_strings() -> tuple[str, ...]:
+    """The stand-in confidential values used by ``created_project``; no error may contain any of them."""
+    return (SECRET_PROJECT_NAME, SECRET_AUTHOR_NAME, SECRET_FOLDER)

@@ -4,9 +4,8 @@ This is the only module that calls ``sqlite3.connect`` (enforced by ``tools/chec
 
 Opening an existing project (``open_existing``) never recovers a rollback journal: if ``<project>-journal`` exists,
 the open is refused with ``StorageError(RECOVERY_REQUIRED)`` *before* SQLite touches the file, because SQLite would
-roll the journal back as a side effect of the first read. There is deliberately no flag to override this here;
-authorized recovery is a separate entry point added with the opening sequence (Stage 3, Step 3.3) and completed in
-Stage 4.
+roll the journal back as a side effect of the first read. There is deliberately no flag to override this; recovery is
+a separate, authorized procedure delivered in Stage 4 (ADR-004 A5b), and until then such a project stays refused.
 
 Every connection is configured with the A5b policy and each value is read back; a mismatch closes the connection.
 Read-only access goes through ``ProjectStore.read()``, which SQLite enforces with ``PRAGMA query_only``.
@@ -100,11 +99,14 @@ class ConfigurableConnection(Protocol):
     def getconfig(self, op: int, /) -> bool: ...
 
 
-def configure_connection(conn: ConfigurableConnection, policy: ConnectionPolicy, *, new_file: bool) -> None:
+def configure_connection(
+    conn: ConfigurableConnection, policy: ConnectionPolicy, *, new_file: bool, in_memory: bool = False
+) -> None:
     """Apply the A5b switches and pragmas and read every one back.
 
     Raises ``InternalError(POLICY_NOT_APPLIED)`` naming the setting that did not take effect. The caller closes the
-    connection on any error.
+    connection on any error. ``in_memory`` is only for the private reference database of ``open_reference_store``:
+    SQLite keeps an in-memory database's journal in memory whatever ``journal_mode`` is requested.
     """
     for option, value, name in _SWITCHES:
         conn.setconfig(option, value)
@@ -112,7 +114,11 @@ def configure_connection(conn: ConfigurableConnection, policy: ConnectionPolicy,
             raise InternalError(ErrorCode.POLICY_NOT_APPLIED, detail={"setting": name})
     pragmas: list[tuple[str, str, object]] = [
         ("PRAGMA foreign_keys = ON", "foreign_keys", 1),
-        (f"PRAGMA journal_mode = {policy.journal_mode}", "journal_mode", policy.journal_mode.lower()),
+        (
+            f"PRAGMA journal_mode = {policy.journal_mode}",
+            "journal_mode",
+            "memory" if in_memory else policy.journal_mode.lower(),
+        ),
         (f"PRAGMA locking_mode = {policy.locking_mode}", "locking_mode", policy.locking_mode.lower()),
         (f"PRAGMA synchronous = {policy.synchronous}", "synchronous", _SYNCHRONOUS_CODES[policy.synchronous]),
         (f"PRAGMA busy_timeout = {policy.busy_timeout_ms}", "busy_timeout", policy.busy_timeout_ms),
@@ -175,9 +181,11 @@ def _connect(uri: str, policy: ConnectionPolicy) -> sqlite3.Connection:
         raise map_sqlite_error(exc) from None
 
 
-def _configured(conn: sqlite3.Connection, policy: ConnectionPolicy, *, new_file: bool) -> sqlite3.Connection:
+def _configured(
+    conn: sqlite3.Connection, policy: ConnectionPolicy, *, new_file: bool, in_memory: bool = False
+) -> sqlite3.Connection:
     try:
-        configure_connection(conn, policy, new_file=new_file)
+        configure_connection(conn, policy, new_file=new_file, in_memory=in_memory)
     except sqlite3.Error as exc:
         conn.close()
         raise map_sqlite_error(exc) from None
@@ -213,7 +221,7 @@ def open_existing(path: Path, *, max_user_version: int, policy: ConnectionPolicy
     7. ``application_id``, ``user_version``, encoding and page size read through SQLite must equal the header;
     8. the file identity must be unchanged.
 
-    Schema, integrity and migration checks belong to the opening sequence of Step 3.3.
+    Schema, storage-integrity and version checks follow in ``storage.project_file.open_project``.
     """
     local = validate_local_path(path)
     identity = _identity(local)
@@ -262,9 +270,9 @@ def _verify_against_header(conn: sqlite3.Connection, header: SqliteHeader) -> No
 def create_new(path: Path, *, policy: ConnectionPolicy = PROJECT_POLICY) -> ProjectStore:
     """Create a new, empty database file and return its configured store.
 
-    Refuses an existing path or existing companion files (nothing is overwritten). Writing the schema, the
-    ``application_id`` and the ``user_version``, and the atomic temporary-file-and-rename procedure, belong to
-    Step 3.3. If configuration fails, the empty file this call created is removed; a non-empty file never is.
+    Refuses an existing path or existing companion files (nothing is overwritten). ``storage.project_file`` uses it
+    for the temporary file of an atomic project creation. If configuration fails, the empty file this call created
+    is removed; a non-empty file never is.
     """
     local = validate_local_path(path)
     if os.path.lexists(local):
@@ -284,6 +292,20 @@ def create_new(path: Path, *, policy: ConnectionPolicy = PROJECT_POLICY) -> Proj
     return ProjectStore(conn, policy, None, _key=_STORE_KEY)
 
 
+def open_reference_store(policy: ConnectionPolicy = PROJECT_POLICY) -> ProjectStore:
+    """A private, empty in-memory database configured like a project connection.
+
+    Used only to build the expected schema (``storage.schema``): the same hardening switches and pragmas apply, so
+    the reference is produced under the same restrictions as a real project. It is never a project and has no file.
+    """
+    try:
+        conn = sqlite3.connect(":memory:", autocommit=True, check_same_thread=True, detect_types=0)
+    except sqlite3.Error as exc:
+        raise map_sqlite_error(exc) from None
+    _configured(conn, policy, new_file=True, in_memory=True)
+    return ProjectStore(conn, policy, None, _key=_STORE_KEY)
+
+
 # --- the project store ------------------------------------------------------------------------------------------
 
 _STORE_KEY: Final = object()
@@ -292,9 +314,10 @@ _STORE_KEY: Final = object()
 class ProjectStore:
     """The one SQLite connection of an open project, with its transaction manager (ADR-004 A5b, D13).
 
-    Created only by ``open_existing`` and ``create_new`` (and, from Step 3.3, the project opening sequence), so every
-    store has a verified A5b connection. It is used from the thread that created it; other threads get
-    ``InternalError(WRONG_THREAD)``. There is no API that runs arbitrary SQL outside a transaction handle.
+    Created only by ``open_existing``, ``create_new`` and ``open_reference_store`` (used by ``storage.project_file``
+    and ``storage.schema``), so every store has a verified A5b connection. It is used from the thread that created
+    it; other threads get ``InternalError(WRONG_THREAD)``. There is no API that runs arbitrary SQL outside a
+    transaction handle.
     """
 
     __slots__ = ("_header", "_manager", "_policy", "_thread")
