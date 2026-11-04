@@ -2,7 +2,7 @@
 
 ``SCHEMA_V1`` is the frozen list of statements that creates a version-1 project. It is executed one statement at a
 time inside the single creation transaction of ``storage.project_file`` (never with ``executescript``). Creating a
-project (version 0 to 1) is not a migration; the production migration list is empty in M1 (Step 3.6 adds the runner).
+project (version 0 to 1) is not a migration; the production migration chain (`storage.migrations`) is empty in M1.
 
 Conventions every table follows:
 
@@ -22,7 +22,7 @@ from typing import Final
 
 from aspicioqda.domain.errors import ErrorCode, IntegrityError
 from aspicioqda.storage.connection import open_reference_store
-from aspicioqda.storage.transaction import ReadTransaction
+from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
 #: The schema version this build creates and opens (``PRAGMA user_version``).
 CURRENT_SCHEMA_VERSION: Final = 1
@@ -179,9 +179,6 @@ SCHEMA_V1: Final[tuple[str, ...]] = (
     "  WHERE r.seq = (SELECT MAX(s.seq) FROM source_revision s WHERE s.document_id = r.document_id)",
 )
 
-#: Statements per version step. Version 1 is created by ``SCHEMA_V1``; migrations (Step 3.6) add later entries.
-_STEPS: Final[dict[int, tuple[str, ...]]] = {1: SCHEMA_V1}
-
 # Tables SQLite itself creates when an external tool runs ANALYZE. They only hold query-planner statistics.
 _TOLERATED: Final = frozenset({"sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"})
 
@@ -191,23 +188,34 @@ _SCHEMA_QUERY: Final = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDE
 
 
 def statements_for(version: int) -> tuple[str, ...]:
-    """Every statement that builds schema ``version`` from an empty database, in order."""
+    """Every statement that builds production schema ``version`` from an empty database, in order.
+
+    ``SCHEMA_V1`` followed by the production migrations up to ``version`` (``storage.migrations``; empty in M1), so
+    a fresh build and a migrated project are compared against the same statements.
+    """
+    from aspicioqda.storage.migrations import PRODUCTION_MIGRATIONS  # migrations imports this module
+
     if type(version) is not int or not 1 <= version <= CURRENT_SCHEMA_VERSION:
         raise ValueError("unknown schema version")
-    return tuple(statement for step in range(1, version + 1) for statement in _STEPS[step])
+    return PRODUCTION_MIGRATIONS.statements_for(version)
+
+
+def expected_schema(version: int) -> tuple[SchemaObject, ...]:
+    """The exact ``sqlite_schema`` rows of production schema ``version``."""
+    return build_schema(statements_for(version))
 
 
 @cache
-def expected_schema(version: int) -> tuple[SchemaObject, ...]:
-    """The exact ``sqlite_schema`` rows of schema ``version``, built in a private in-memory database.
+def build_schema(statements: tuple[str, ...]) -> tuple[SchemaObject, ...]:
+    """The exact ``sqlite_schema`` rows that ``statements`` produce, built in a private in-memory database.
 
-    Building the reference with SQLite itself (same switches as a project connection) means fresh creation and the
-    verification on open can never disagree about how SQLite stores the statements or names automatic indexes.
+    Building the reference with SQLite itself (same switches as a project connection) means fresh creation, migration
+    and the verification on open can never disagree about how SQLite stores the statements or names automatic indexes.
     """
     store = open_reference_store()
     try:
         with store.transaction() as tx:
-            for statement in statements_for(version):
+            for statement in statements:
                 tx.execute(statement)
         with store.read() as read:
             return _schema_rows(read.query(_SCHEMA_QUERY))
@@ -231,8 +239,13 @@ def schema_differences(read: ReadTransaction, version: int) -> tuple[int, int, i
 
     Only SQLite's own statistics tables (created by ANALYZE) are tolerated. Names are compared, never reported.
     """
-    expected = {row[1]: row for row in expected_schema(version)}
-    actual = {row[1]: row for row in _schema_rows(read.query(_SCHEMA_QUERY))}
+    return compare_schema(read, expected_schema(version))
+
+
+def compare_schema(q: ReadTransaction | WriteTransaction, reference: tuple[SchemaObject, ...]) -> tuple[int, int, int]:
+    """Counts of (missing, unexpected, changed) objects of the open database compared with ``reference``."""
+    expected = {row[1]: row for row in reference}
+    actual = {row[1]: row for row in _schema_rows(q.query(_SCHEMA_QUERY))}
     for name in _TOLERATED:
         row = actual.get(name)
         if row is not None and row[0] == "table" and name not in expected:

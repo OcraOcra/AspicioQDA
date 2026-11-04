@@ -32,6 +32,10 @@ FORBIDDEN_IN_SRC = {
 # Only the storage connection module may open SQLite connections (single writer, connection policy).
 SQLITE_CONNECT = re.compile(r"\bsqlite3\s*\.\s*connect\s*\(")
 SQLITE_CONNECT_ALLOWED = SRC / "aspicioqda" / "storage" / "connection.py"
+# Migration authorization stays private (Step 3.6): only storage/migrations.py may use the backup-evidence issuer and
+# the internal migration entry points. Stage 4 adds its backup module here, and nothing else.
+MIGRATION_INTERNALS = re.compile(r"\b(_issue_verified_backup|_EVIDENCE_KEY|_migrate|_open_for_migration)\b")
+MIGRATION_INTERNALS_ALLOWED = frozenset({SRC / "aspicioqda" / "storage" / "migrations.py"})
 
 _IMPORT_LINTER = (
     "import sys; from importlinter.cli import lint_imports; "
@@ -71,6 +75,14 @@ def _scan_sources() -> list[str]:
             if SQLITE_CONNECT.search(line):
                 hits.append(
                     f"{path.relative_to(REPO)}:{number}: only storage/connection.py may open SQLite connections"
+                )
+    for path in sorted(SRC.rglob("*.py")):
+        if path in MIGRATION_INTERNALS_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if MIGRATION_INTERNALS.search(line):
+                hits.append(
+                    f"{path.relative_to(REPO)}:{number}: migration authorization stays in storage/migrations.py"
                 )
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.

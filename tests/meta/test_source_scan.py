@@ -55,3 +55,18 @@ def test_sqlite_connect_is_confined_to_the_connection_module() -> None:
     assert check.SQLITE_CONNECT.search("sqlite3 . connect (path)")
     assert not check.SQLITE_CONNECT.search("conn.execute('SELECT 1')")
     assert check.SQLITE_CONNECT_ALLOWED.parts[-2:] == ("storage", "connection.py")
+
+
+def test_migration_authorization_internals_are_confined() -> None:
+    check = _load_check()
+    for line in (
+        "evidence = migrations._issue_verified_backup(pid, 1, counter, digest)",
+        "from aspicioqda.storage.migrations import _issue_verified_backup",
+        "VerifiedBackup(pid, 1, 2, digest, _key=migrations._EVIDENCE_KEY)",
+        "migrations._migrate(path, registry, None, policy=policy)",
+        "store, pid = _open_for_migration(path, registry, policy=policy)",
+    ):
+        assert check.MIGRATION_INTERNALS.search(line), line
+    for line in ("result = migrate_project(path, evidence)", "PRODUCTION_MIGRATIONS.latest"):
+        assert not check.MIGRATION_INTERNALS.search(line), line
+    assert {p.parts[-2:] for p in check.MIGRATION_INTERNALS_ALLOWED} == {("storage", "migrations.py")}
