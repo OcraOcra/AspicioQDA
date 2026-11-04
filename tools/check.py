@@ -25,7 +25,13 @@ FORBIDDEN_IN_SRC = {
     r"executescript\(": "executescript bypasses the transaction policy",
     r"\btempfile\b": "no system temp files (PRIVACY_SECURITY P4)",
     r"QtNetwork": "QtNetwork is excluded (ADR-001 Qt module policy)",
+    r"load_extension": "SQLite extension loading is never enabled (untrusted project files)",
+    r"writable_schema": "the SQLite schema is never written directly",
+    r"\bwith\s+[\w.]*conn\w*\s*:": "a connection's context manager does not control transactions in autocommit mode",
 }
+# Only the storage connection module may open SQLite connections (single writer, connection policy).
+SQLITE_CONNECT = re.compile(r"\bsqlite3\s*\.\s*connect\s*\(")
+SQLITE_CONNECT_ALLOWED = SRC / "aspicioqda" / "storage" / "connection.py"
 
 _IMPORT_LINTER = (
     "import sys; from importlinter.cli import lint_imports; "
@@ -58,6 +64,14 @@ def _scan_sources() -> list[str]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if re.match(r"\s*(import\s+regex\b|from\s+regex\b)", line):
                 hits.append(f"{path.relative_to(REPO)}:{number}: only text/graphemes.py may import regex")
+    for path in sorted(SRC.rglob("*.py")):
+        if path == SQLITE_CONNECT_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if SQLITE_CONNECT.search(line):
+                hits.append(
+                    f"{path.relative_to(REPO)}:{number}: only storage/connection.py may open SQLite connections"
+                )
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

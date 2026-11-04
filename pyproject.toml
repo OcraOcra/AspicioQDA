@@ -73,6 +73,12 @@ source_modules = ["aspicioqda.domain", "aspicioqda.storage", "aspicioqda.app", "
 forbidden_modules = ["regex"]
 
 [[tool.importlinter.contracts]]
+name = "Only the storage module uses sqlite3 (ADR-004, ARCHITECTURE section 2)"
+type = "forbidden"
+source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.app", "aspicioqda.ui"]
+forbidden_modules = ["sqlite3", "_sqlite3"]
+
+[[tool.importlinter.contracts]]
 name = "No network modules anywhere (PRIVACY_SECURITY P1)"
 type = "forbidden"
 source_modules = ["aspicioqda"]

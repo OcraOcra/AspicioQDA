@@ -1,0 +1,57 @@
+"""The source-scan rules in tools/check.py must catch the SQLite misuses they exist for (negative probe)."""
+
+import importlib.util
+import re
+from pathlib import Path
+from types import ModuleType
+
+CHECK = Path(__file__).resolve().parents[2] / "tools" / "check.py"
+
+
+def _load_check() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("aspicioqda_check_under_test", CHECK)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _caught(patterns: dict[str, str], line: str) -> bool:
+    return any(re.search(pattern, line) for pattern in patterns)
+
+
+def test_transaction_and_extension_misuse_is_caught() -> None:
+    check = _load_check()
+    patterns: dict[str, str] = check.FORBIDDEN_IN_SRC
+    for line in (
+        "conn.commit()",
+        "self._conn.rollback()",
+        "conn.executescript(SCHEMA)",
+        "conn.enable_load_extension(True)",
+        "conn.execute('SELECT load_extension(?)', (name,))",
+        "conn.execute('PRAGMA writable_schema=ON')",
+        "with conn:",
+        "with self._conn:",
+        "with connection :",
+    ):
+        assert _caught(patterns, line), line
+
+
+def test_explicit_transaction_sql_is_not_flagged() -> None:
+    check = _load_check()
+    patterns: dict[str, str] = check.FORBIDDEN_IN_SRC
+    for line in (
+        'conn.execute("BEGIN IMMEDIATE")',
+        'conn.execute("COMMIT")',
+        'conn.execute("ROLLBACK")',
+        "with manager.transaction() as tx:",
+    ):
+        assert not _caught(patterns, line), line
+
+
+def test_sqlite_connect_is_confined_to_the_connection_module() -> None:
+    check = _load_check()
+    assert check.SQLITE_CONNECT.search("conn = sqlite3.connect(uri, uri=True, autocommit=True)")
+    assert check.SQLITE_CONNECT.search("sqlite3 . connect (path)")
+    assert not check.SQLITE_CONNECT.search("conn.execute('SELECT 1')")
+    assert check.SQLITE_CONNECT_ALLOWED.parts[-2:] == ("storage", "connection.py")

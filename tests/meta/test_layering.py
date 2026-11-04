@@ -28,5 +28,10 @@ def test_probe_contracts_are_all_reported_broken() -> None:
     )
     output = result.stdout + result.stderr
     assert result.returncode == 1, output
-    for contract in ("Probe layers", "Probe domain is Qt-free", "Probe has no network modules"):
+    for contract in (
+        "Probe layers",
+        "Probe domain is Qt-free",
+        "Probe sqlite3 is storage-only",
+        "Probe has no network modules",
+    ):
         assert f"{contract} BROKEN" in output, output
