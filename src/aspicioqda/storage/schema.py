@@ -226,12 +226,10 @@ def _schema_rows(rows: Sequence[tuple[object, ...]]) -> tuple[SchemaObject, ...]
     return tuple(result)
 
 
-def verify_schema(read: ReadTransaction, version: int) -> None:
-    """Refuse a database whose schema is not exactly schema ``version``.
+def schema_differences(read: ReadTransaction, version: int) -> tuple[int, int, int]:
+    """Counts of (missing, unexpected, changed) schema objects compared with schema ``version``.
 
-    Every table, index, view and trigger must equal the reference, statement text included; only SQLite's own
-    statistics tables (created by ANALYZE) are tolerated. The error reports counts only: object names in a foreign
-    file are arbitrary text and never reach an error message.
+    Only SQLite's own statistics tables (created by ANALYZE) are tolerated. Names are compared, never reported.
     """
     expected = {row[1]: row for row in expected_schema(version)}
     actual = {row[1]: row for row in _schema_rows(read.query(_SCHEMA_QUERY))}
@@ -242,6 +240,17 @@ def verify_schema(read: ReadTransaction, version: int) -> None:
     missing = len(expected.keys() - actual.keys())
     unexpected = len(actual.keys() - expected.keys())
     changed = sum(1 for name in expected.keys() & actual.keys() if expected[name] != actual[name])
+    return missing, unexpected, changed
+
+
+def verify_schema(read: ReadTransaction, version: int) -> None:
+    """Refuse a database whose schema is not exactly schema ``version``.
+
+    Every table, index, view and trigger must equal the reference, statement text included; only SQLite's own
+    statistics tables (created by ANALYZE) are tolerated. The error reports counts only: object names in a foreign
+    file are arbitrary text and never reach an error message.
+    """
+    missing, unexpected, changed = schema_differences(read, version)
     if missing or unexpected or changed:
         raise IntegrityError(
             ErrorCode.SCHEMA_MISMATCH,
