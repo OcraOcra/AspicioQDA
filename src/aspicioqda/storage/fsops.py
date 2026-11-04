@@ -136,3 +136,42 @@ def sha256_of_descriptor(fd: int) -> tuple[int, str]:
 
     digest = sha256_chunks(chunks())
     return total, digest
+
+
+# --- SQLite's Windows lock bytes (Stage 4.3 recovery) ---------------------------------------------------------------
+
+#: SQLite's lock bytes on Windows (``os_win.c``): PENDING_BYTE at 1 GiB, then RESERVED_BYTE, then the 510-byte SHARED
+#: range. Every SQLite lock on a database file falls inside these 512 bytes. Pinned against the shipped SQLite by tests.
+SQLITE_PENDING_BYTE: Final = 0x4000_0000
+SQLITE_RESERVED_BYTE: Final = SQLITE_PENDING_BYTE + 1
+SQLITE_SHARED_FIRST: Final = SQLITE_PENDING_BYTE + 2
+SQLITE_SHARED_SIZE: Final = 510
+SQLITE_LOCK_REGION: Final = 2 + SQLITE_SHARED_SIZE
+
+
+def try_hold_sqlite_lock_bytes(fd: int) -> bool:
+    """Lock SQLite's whole lock region (PENDING, RESERVED and SHARED bytes) on ``fd``, without waiting.
+
+    Succeeds only if no SQLite connection holds any lock on the file; while held, no SQLite connection can read,
+    write or roll back a journal (it gets ``SQLITE_BUSY``). Returns False if the region is in use. Close every SQLite
+    connection of this process to the file first: the lock belongs to this handle, not to SQLite.
+    """
+    if sys.platform == "win32":
+        os.lseek(fd, SQLITE_PENDING_BYTE, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, SQLITE_LOCK_REGION)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK)):
+                return False
+            raise
+        return True
+    raise OSError(errno.ENOSYS, "SQLite lock bytes are Windows-specific")  # pragma: no cover
+
+
+def release_sqlite_lock_bytes(fd: int) -> None:
+    """Release the region locked by ``try_hold_sqlite_lock_bytes`` (closing ``fd`` releases it as well)."""
+    if sys.platform == "win32":
+        os.lseek(fd, SQLITE_PENDING_BYTE, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, SQLITE_LOCK_REGION)
+        return
+    raise OSError(errno.ENOSYS, "SQLite lock bytes are Windows-specific")  # pragma: no cover

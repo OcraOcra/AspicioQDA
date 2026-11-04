@@ -62,7 +62,7 @@ from aspicioqda.storage.header import (
 from aspicioqda.storage.location import canonical_project_path
 from aspicioqda.storage.location import validate_local_path as validate_local_path  # re-exported (Stage 3 API)
 from aspicioqda.storage.locking import ProjectLock, require_lock
-from aspicioqda.storage.sqlite_errors import map_sqlite_error
+from aspicioqda.storage.sqlite_errors import map_sqlite_error, result_code, result_name
 from aspicioqda.storage.transaction import (
     ReadTransaction,
     SqlParameters,
@@ -438,6 +438,77 @@ def open_backup_for_verification(
         conn.close()
         raise
     return ProjectStore(conn, policy, header, path=local, _key=_STORE_KEY)
+
+
+# --- hot-journal recovery (storage.recovery only; ADR-004 A5b crash-recovery amendment) -----------------------------
+
+#: ``SQLITE_READONLY_ROLLBACK``: a read-only connection found a hot journal it may not roll back.
+SQLITE_READONLY_ROLLBACK: Final = 776
+
+type ProbeVerdict = Literal["hot", "not_hot", "inconclusive"]
+
+
+def _apply_switches(conn: sqlite3.Connection) -> bool:
+    """The DBCONFIG hardening switches only. They never touch the database file."""
+    for option, value, _name in _SWITCHES:
+        conn.setconfig(option, value)
+        if conn.getconfig(option) is not value:
+            return False
+    return True
+
+
+def probe_hot_journal(path: Path, *, busy_timeout_ms: int = 100) -> tuple[ProbeVerdict, str]:
+    """Ask SQLite, read-only, whether the journal beside ``path`` is hot. Never writes; the connection is closed.
+
+    ``mode=ro``, the hardening switches and a busy timeout (set through the API, no PRAGMA), then one read of
+    ``sqlite_schema``: ``SQLITE_READONLY_ROLLBACK`` -> ``hot``; a successful read -> ``not_hot`` (inert journal, or a
+    live writer holding RESERVED); anything else -> ``inconclusive``. Returns the verdict and SQLite's result name.
+    """
+    local = validate_local_path(path)
+    try:
+        conn = sqlite3.connect(
+            f"{local.as_uri()}?mode=ro",
+            uri=True,
+            autocommit=True,
+            check_same_thread=True,
+            timeout=busy_timeout_ms / 1000,
+            detect_types=0,
+        )
+    except sqlite3.Error as exc:
+        return "inconclusive", result_name(exc)
+    try:
+        if not _apply_switches(conn):
+            return "inconclusive", "POLICY_NOT_APPLIED"
+        try:
+            conn.execute("SELECT count(*) FROM sqlite_schema").fetchall()
+        except sqlite3.Error as exc:
+            if result_code(exc) == SQLITE_READONLY_ROLLBACK:
+                return "hot", result_name(exc)
+            return "inconclusive", result_name(exc)
+        return "not_hot", "SQLITE_OK"
+    finally:
+        conn.close()
+
+
+def run_recovery_rollback(path: Path, *, policy: ConnectionPolicy = PROJECT_POLICY) -> None:
+    """Let SQLite roll back the hot journal of ``path``: the one narrow exception to the A5b connection procedure.
+
+    A dedicated ``mode=rw`` connection applies only the DBCONFIG switches (no file-touching PRAGMA, which would start
+    the rollback before it is wanted), then runs ``BEGIN IMMEDIATE; COMMIT``: acquiring the lock makes SQLite play back
+    and delete the hot journal itself. The connection is closed; the caller verifies the file through the normal
+    ``open_existing``, which applies and reads back the complete policy. SQLite errors are mapped, content-free.
+    """
+    local = validate_local_path(path)
+    conn = _connect(project_uri(local, create=False), policy)
+    try:
+        if not _apply_switches(conn):
+            raise InternalError(ErrorCode.POLICY_NOT_APPLIED, detail={"setting": "dbconfig"})
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("COMMIT")
+    except sqlite3.Error as exc:
+        raise map_sqlite_error(exc) from None
+    finally:
+        conn.close()
 
 
 # --- the project store ------------------------------------------------------------------------------------------

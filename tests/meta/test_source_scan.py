@@ -106,3 +106,14 @@ def test_migration_evidence_internals_and_publication_are_confined() -> None:
         ("storage", "backup.py"),
         ("storage", "migrations.py"),
     }
+
+
+def test_recovery_connections_are_confined() -> None:
+    check = _load_check()
+    for line in ("verdict, probe = probe_hot_journal(project)", "connection.run_recovery_rollback(project)"):
+        assert check.RECOVERY_INTERNALS.search(line), line
+    assert not check.RECOVERY_INTERNALS.search("outcome = recover_project(path, lock=lock, authorization=a)")
+    assert {p.parts[-2:] for p in check.RECOVERY_INTERNALS_ALLOWED} == {
+        ("storage", "connection.py"),
+        ("storage", "recovery.py"),
+    }
