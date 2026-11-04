@@ -1,6 +1,6 @@
 # Data model and persistence
 
-Status: approved direction (2026-11-01). The SQLite locking and journal configuration is **provisional** until the M0 S6 results are reviewed (ADR-004). Rationale for consequential choices: ADR-002 (anchors), ADR-003 (canonical text), ADR-004 (persistence), ADR-005 (revisions), ADR-006 (identity), ADR-007 (source bytes).
+Status: approved direction (2026-11-01). Schema v1 (§2) final 2026-11-04. The SQLite connection policy is ADR-004 A5b, accepted 2026-11-03 (§5). Rationale for consequential choices: ADR-002 (anchors), ADR-003 (canonical text), ADR-004 (persistence), ADR-005 (revisions), ADR-006 (identity), ADR-007 (source bytes).
 
 ## 1. Entities
 | Entity | Purpose | Notes |
@@ -17,55 +17,132 @@ Status: approved direction (2026-11-01). The SQLite locking and journal configur
 | attribute, document_attribute_value | Typed document metadata | Types: text, number, date, boolean; a missing value means no row |
 | import_record | Archive of an imported package + fidelity report | M7 |
 
-## 2. Schema draft (SQLite; DDL finalized in M1)
-```sql
-PRAGMA application_id = <fixed 32-bit value chosen in M1>;   -- marks the file type
-PRAGMA user_version   = 1;                                   -- schema version
+## 2. Schema
+### 2.1 Schema v1 (final 2026-11-04; M1)
+Schema v1 holds only the M1 entities: `author`, `project_info`, `document`, `source_revision`, `quotation`, `code`, `coding` and the view `current_revision`. Later entities (§2.3) arrive by numbered migrations. `SCHEMA_V1` in `src/aspicioqda/storage/schema.py` is the exact executable expansion of the DDL below; a test pins its SHA-256, so any change is deliberate.
 
-CREATE TABLE author (id TEXT PRIMARY KEY, display_name TEXT NOT NULL);
+Notation (each expands to the SQL shown):
+| Notation | SQL |
+|---|---|
+| `nonul(c)` | `instr(c, char(0)) = 0` |
+| `uuid(c)` | `c GLOB` 8-4-4-4-12 lowercase hex: `'[0-9a-f]…[0-9a-f]-…'`, each position a `[0-9a-f]` class |
+| `ts(c)` | `c GLOB 'YYYY-MM-DDTHH:MM:SS.mmmZ'` (each digit a `[0-9]` class; hour `[0-2][0-9]`, minute and second `[0-5][0-9]`) `AND substr(c, 12, 2) < '24' AND strftime('%Y-%m-%dT%H:%M:%fZ', c) IS c` |
+| `sha256(c)` | `length(c) = 64 AND c NOT GLOB '*[^0-9a-f]*'` |
+| `T(c) …` | `c TEXT NOT NULL … CHECK (nonul(c))`; `T(c) CHECK (x)` means `CHECK (nonul(c) AND (x))`; `T?(c)` is the nullable form |
+
+```sql
+-- Both set inside the creation transaction, together with the tables and the first rows.
+PRAGMA application_id = 1095844929;   -- 0x41514441, "AQDA" (ADR-004)
+PRAGMA user_version   = 1;
+
+CREATE TABLE author (
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(display_name) CHECK (length(display_name) >= 1)
+) STRICT;
 CREATE TABLE project_info (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES author(id) ON DELETE RESTRICT,
-  modified_at TEXT NOT NULL, modified_by TEXT NOT NULL REFERENCES author(id) ON DELETE RESTRICT);
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  singleton INTEGER NOT NULL DEFAULT 1 UNIQUE CHECK (singleton = 1),
+  T(name) CHECK (length(name) >= 1),
+  T(description) DEFAULT '',
+  T(created_at) CHECK (ts(created_at)),
+  T(created_by) REFERENCES author(id) ON DELETE RESTRICT,
+  T(modified_at) CHECK (ts(modified_at)),
+  T(modified_by) REFERENCES author(id) ON DELETE RESTRICT
+) STRICT;
 CREATE TABLE document (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES author(id),
-  modified_at TEXT NOT NULL, modified_by TEXT NOT NULL REFERENCES author(id));
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(name) CHECK (length(name) >= 1),
+  T(description) DEFAULT '',
+  -- created_at, created_by, modified_at, modified_by exactly as in project_info
+) STRICT;
 CREATE TABLE source_revision (
-  id TEXT PRIMARY KEY,
-  document_id TEXT NOT NULL REFERENCES document(id) ON DELETE RESTRICT,
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(document_id) REFERENCES document(id) ON DELETE RESTRICT,
   seq INTEGER NOT NULL CHECK (seq >= 1),
-  original_bytes BLOB NOT NULL, original_sha256 TEXT NOT NULL, original_filename TEXT NOT NULL,
-  source_format TEXT NOT NULL CHECK (source_format IN ('txt','md','docx')),
-  extractor_version TEXT,                     -- NULL for txt/md
-  encoding TEXT NOT NULL, had_bom INTEGER NOT NULL, eol_style TEXT NOT NULL,   -- LF|CRLF|CR|mixed|none
-  text TEXT NOT NULL, text_sha256 TEXT NOT NULL, cp_length INTEGER NOT NULL, nfc_stable INTEGER NOT NULL,
-  created_at TEXT NOT NULL,
-  UNIQUE (document_id, seq), UNIQUE (id, document_id));
+  original_bytes BLOB NOT NULL,                                   -- any bytes; never constrained
+  T(original_sha256) CHECK (sha256(original_sha256)),
+  T(original_filename) CHECK (length(original_filename) >= 1),
+  T(source_format) CHECK (source_format IN ('txt', 'md', 'docx')),
+  T?(extractor_version),                                          -- NULL for txt/md
+  T(encoding) CHECK (length(encoding) >= 1),                      -- values checked in code (no rebuild for new encodings)
+  had_bom INTEGER NOT NULL CHECK (had_bom IN (0, 1)),
+  T(eol_style) CHECK (eol_style IN ('LF', 'CRLF', 'CR', 'mixed', 'none')),
+  T(text),
+  T(text_sha256) CHECK (sha256(text_sha256)),
+  cp_length INTEGER NOT NULL CHECK (cp_length >= 0),
+  nfc_stable INTEGER NOT NULL CHECK (nfc_stable IN (0, 1)),
+  T(created_at) CHECK (ts(created_at)),
+  CHECK (length(text) = cp_length),
+  CHECK ((source_format = 'docx') = (extractor_version IS NOT NULL)),
+  UNIQUE (document_id, seq),
+  UNIQUE (id, document_id, text_sha256)
+) STRICT;
+CREATE TABLE quotation (
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(document_id), T(revision_id), T(revision_text_sha256),
+  T(anchor_kind) DEFAULT 'text' CHECK (anchor_kind = 'text'),
+  start_cp INTEGER NOT NULL CHECK (start_cp >= 0),
+  end_cp INTEGER NOT NULL CHECK (end_cp > start_cp),
+  T(text_snapshot) CHECK (length(text_snapshot) = end_cp - start_cp),
+  T(comment) DEFAULT '',
+  -- created_at, created_by, modified_at, modified_by exactly as in project_info
+  FOREIGN KEY (revision_id, document_id, revision_text_sha256)
+    REFERENCES source_revision (id, document_id, text_sha256) ON DELETE RESTRICT
+) STRICT;
+CREATE TABLE code (
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T?(parent_id) REFERENCES code(id) ON DELETE RESTRICT CHECK (parent_id IS NULL OR parent_id <> id),
+  T(name) CHECK (length(name) >= 1),
+  T?(color) CHECK (color IS NULL OR color GLOB '#[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+  T(description) DEFAULT '',
+  is_codable INTEGER NOT NULL DEFAULT 1 CHECK (is_codable IN (0, 1)),
+  -- created_at, created_by, modified_at, modified_by exactly as in project_info
+) STRICT;
+CREATE TABLE coding (
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(quotation_id) REFERENCES quotation(id) ON DELETE CASCADE,
+  T(code_id) REFERENCES code(id) ON DELETE RESTRICT,
+  T(created_at) CHECK (ts(created_at)),
+  T(created_by) REFERENCES author(id) ON DELETE RESTRICT,
+  UNIQUE (quotation_id, code_id)
+) STRICT;
+CREATE UNIQUE INDEX code_sibling_name ON code (COALESCE(parent_id, ''), name);
+CREATE INDEX code_by_parent ON code (parent_id);
+CREATE INDEX quotation_by_revision ON quotation (revision_id, document_id, revision_text_sha256);
+CREATE INDEX quotation_by_document ON quotation (document_id, start_cp, end_cp);
+CREATE INDEX coding_by_code ON coding (code_id);
 CREATE VIEW current_revision AS
   SELECT r.* FROM source_revision r
-  WHERE r.seq = (SELECT MAX(seq) FROM source_revision WHERE document_id = r.document_id);
-CREATE TABLE quotation (
-  id TEXT PRIMARY KEY, document_id TEXT NOT NULL, revision_id TEXT NOT NULL,
-  anchor_kind TEXT NOT NULL DEFAULT 'text' CHECK (anchor_kind = 'text'),
-  start_cp INTEGER NOT NULL, end_cp INTEGER NOT NULL, text_snapshot TEXT NOT NULL,
-  comment TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES author(id),
-  modified_at TEXT NOT NULL, modified_by TEXT NOT NULL REFERENCES author(id),
-  FOREIGN KEY (revision_id, document_id) REFERENCES source_revision(id, document_id) ON DELETE RESTRICT,
-  CHECK (start_cp >= 0 AND end_cp > start_cp));
-CREATE TABLE code (
-  id TEXT PRIMARY KEY, parent_id TEXT REFERENCES code(id) ON DELETE RESTRICT,
-  name TEXT NOT NULL, color TEXT, description TEXT NOT NULL DEFAULT '', is_codable INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES author(id),
-  modified_at TEXT NOT NULL, modified_by TEXT NOT NULL REFERENCES author(id));
-CREATE UNIQUE INDEX code_sibling_name ON code (COALESCE(parent_id, ''), name);
-CREATE TABLE coding (
-  id TEXT PRIMARY KEY,
-  quotation_id TEXT NOT NULL REFERENCES quotation(id) ON DELETE CASCADE,
-  code_id TEXT NOT NULL REFERENCES code(id) ON DELETE RESTRICT,
-  created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES author(id),
-  UNIQUE (quotation_id, code_id));
+  WHERE r.seq = (SELECT MAX(s.seq) FROM source_revision s WHERE s.document_id = r.document_id);
+```
+Conventions:
+- Every table is `STRICT`. Ids are lowercase canonical UUID text of any version (ADR-006); new ids are v4. Imported GUIDs are kept; REFI export writes them in uppercase.
+- Timestamps are UTC ISO 8601 with millisecond precision and a `Z` suffix; impossible dates (February 30, hour 24) are rejected.
+- **Every TEXT column rejects U+0000** (`nonul`). SQLite's `length()`, `GLOB` and `strftime()` stop at the first U+0000, so without it a UUID, digest or colour followed by U+0000 and other text passes its format check, and text containing U+0000 can satisfy `length(text) = cp_length` with the length of the prefix. Verified on SQLite 3.50.4. `original_bytes` is a BLOB and stays unconstrained.
+- Colours are lowercase `#rrggbb`. An import that lowercases a colour reports it.
+- No sort-order columns: lists sort with locale collation in the UI.
+- Author references are `ON DELETE RESTRICT`; no command deletes authors.
+- Changing the `source_format` list, `anchor_kind` or the DOCX/extractor rule needs a table-rebuild migration (foreign keys off), which the migration runner does not support yet.
+
+Enforcement split:
+| Enforced by SQLite (schema v1) | Enforced by commands and the integrity checker (§6) |
+|---|---|
+| Column types; id, timestamp, digest and colour formats; U+0000 absent | Digests equal the SHA-256 of `text` and `original_bytes` |
+| `length(text) = cp_length` (code points) | `end_cp ≤ cp_length`; `substr(text, start_cp + 1, end_cp - start_cp) = text_snapshot` (SQLite counts from 1, stored offsets from 0) |
+| `0 ≤ start_cp < end_cp`; snapshot length = range length | The quotation's revision is the document's current revision |
+| Quotation bound to its revision's id, document and `text_sha256` (composite FK) | Revisions are never updated (no UPDATE path; digests re-checked) |
+| At most one `project_info` row (`singleton`) | Exactly one `project_info` row; every document has a revision |
+| No code is its own parent; sibling names unique (exact comparison: NFC and NFD forms differ) | The code hierarchy is acyclic; only codable codes are applied |
+| No duplicate coding; foreign keys and their delete actions | `original_filename` is a bare file name, never a path |
+
+Differences from the 2026-11-01 draft: the quotation stores `revision_text_sha256` and its composite foreign key replaces `UNIQUE (id, document_id)` (ADR-002 binds anchors to the revision hash); `STRICT`; the format, length and U+0000 checks; the `project_info` singleton; `RESTRICT` on every author reference; explicit indexes for foreign-key lookups; and only the M1 tables are in v1.
+
+### 2.2 Creating and opening a project file
+- **Creation** (version 0 to 1) is not a migration. The file is built at `<target>.creating-<random>` in the target folder, in one transaction holding the DDL, both pragmas, the author row and the `project_info` row. It is verified (schema, `quick_check`, `foreign_key_check`, identifiers), closed, then renamed onto the target without replacing anything; the result is opened through the normal opening path. A failure before the rename removes only the files the creation made; an existing target is never replaced.
+- **Opening** never writes. It refuses foreign, WAL, journal-bearing (`RECOVERY_REQUIRED`), unset-version and newer-version files before SQLite reads them (ADR-004 A5b), then requires the complete schema to equal schema v1 exactly (tables, indexes, views, triggers and their SQL; only SQLite's `sqlite_stat*` statistics tables are tolerated), `quick_check` = ok and an empty `foreign_key_check`. An older version is refused with `MIGRATION_REQUIRED`; M1 has no migrations, and each later migration runs only after a verified online backup.
+
+### 2.3 Later milestones (draft; not in schema v1, each added by a numbered migration)
+```sql
 CREATE TABLE code_group (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '');
 CREATE TABLE code_group_member (
   group_id TEXT NOT NULL REFERENCES code_group(id) ON DELETE CASCADE,
@@ -98,10 +175,7 @@ CREATE TABLE document_attribute_value (
 -- M7: CREATE TABLE import_record (id TEXT PRIMARY KEY, kind TEXT NOT NULL, original_bytes BLOB NOT NULL,
 --                                 report_json TEXT NOT NULL, created_at TEXT NOT NULL);
 ```
-Conventions:
-- Ids are lowercase canonical UUID text (ADR-006). Imported GUIDs are kept; REFI export writes them in uppercase.
-- Timestamps are UTC ISO 8601 with millisecond precision and a `Z` suffix.
-- No sort-order columns: lists sort with locale collation in the UI.
+When these tables are finalized, they follow the §2.1 conventions (`STRICT`, format checks, U+0000 rule).
 
 ## 3. Insertion strategy (no FK cycle)
 There is deliberately no `document.current_revision_id`; the current revision is `MAX(seq)` (view `current_revision`).
@@ -123,21 +197,25 @@ No path deletes source bytes or quotations as a side effect. Contrast: the refer
 ## 5. Persistence policy (ADR-004)
 **Decided (A5a):**
 - One SQLite file per project, and that file is the project.
-- One transaction per command. `synchronous` is FULL or EXTRA, chosen after S6.
+- One `BEGIN IMMEDIATE` transaction per command.
 - Foreign keys on and verified at open.
 - `application_id` + `user_version`.
 - Numbered forward migrations, each in one transaction, after an online backup. A newer `user_version` → refuse to open, change nothing.
 - Integrity checker (§6).
 - Backups use the SQLite **online backup API** only: write to a temp file in `<project>.backups/`, verify, then rename atomically. Backups are taken on open, before import, migration and destructive commands, and on request, with rolling retention. On open, a failed integrity check offers the newest backup that passes the check.
 
-**Provisional until S6 is reviewed (A5b):**
-- `locking_mode=NORMAL` with one application-owned writer connection (commands serialized; `BEGIN IMMEDIATE`; `busy_timeout`).
-- `journal_mode=DELETE` (single file at rest; works with network shares within SQLite's limits). WAL and EXCLUSIVE are evaluated as alternatives.
+**Decided (A5b, accepted 2026-11-03; ADR-004 holds the full text and evidence):**
+- Every project connection applies and reads back: `journal_mode=DELETE`, `locking_mode=NORMAL`, `synchronous=EXTRA`, `busy_timeout=2000`, `temp_store=MEMORY`, `foreign_keys=ON`, and the hardening switches (defensive mode on, untrusted schema functions off, double-quoted strings off, triggers off, no extension loading). A mismatch refuses the open. The URI uses `mode=rw`, so opening never creates a file.
+- One application-owned connection per open project serves reads and writes (`storage.ProjectStore`, owned by the application's `ProjectSession`). Commands are serialized; reads run with `query_only` set.
+- A project in WAL mode, or with `-wal`/`-shm` companions, is refused and left untouched; WAL and EXCLUSIVE locking were rejected.
+- A `-journal` next to a project (a crash leftover) refuses the open with `RECOVERY_REQUIRED` and changes nothing. Recovery is a separate procedure delivered in Stage 4 with the lock file.
+- Identifiers: `application_id = 0x41514441` ("AQDA"), `user_version` = schema version (1 in M1). Creation and opening follow §2.2.
+- `EXTRA` is not claimed to add durability over `FULL` on Windows. Network shares, sync folders and removable media are unsupported while a project is open.
 
 **Fixed limits:**
 - **Copying an open project file is an unsupported backup workflow**, whatever tests observe. The supported mechanisms are the in-app backup and copying the file after the project is closed.
 - Process-kill tests show crash consistency only. **Power-loss durability** depends on the OS, drive and storage stack and is not claimed beyond SQLite's documented guarantees for the chosen `synchronous` level.
-- The **lock file** `<project>.lock` (pid, host, app version, opened_at; no user content) is **advisory** coordination for a friendly "already open" message, read-only open (Tier B) and stale-lock takeover. Integrity and concurrency safety rest on SQLite's own locking plus the single writer, never on the lock file.
+- The **lock file** `<project>.lock` (held under an operating-system lock for the session; pid, process start time, host, app version, opened_at; no user content; Stage 4) is **advisory** coordination for a friendly "already open" message, read-only open (Tier B) and stale-lock takeover. Integrity and concurrency safety rest on SQLite's own locking plus the single writer, never on the lock file.
 
 ## 6. Integrity checker
 Runs on open (fast subset), on demand, and in tests. It only reads and it lists violations with entity ids.
