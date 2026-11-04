@@ -3,6 +3,7 @@
 Status: **Accepted.**
 - **A5a accepted** (2026-11-01).
 - **A5b accepted** (2026-11-03, by the user, after review of the M0 S6 results and the M1 Stage 3 decision report).
+- **A5b crash-recovery amendment accepted** (2026-11-04, by the user, after the Stage 4.3 review: decisions R1–R5 and corrections A–B).
 
 ## Context
 Requirements:
@@ -63,7 +64,46 @@ Research shows the reference product uses one SQLite store per project with back
 
 **Backups (implemented in Stage 4).**
 - Ordinary backups use only SQLite's online backup API, run from the writer connection outside any transaction: temporary file in `<project>.backups/` → verify → rename (A5a).
-- A raw copy of a project file and its hot journal is **not** a backup under this ADR. Any policy for preserving such a pair before crash recovery is deferred to Stage 4, and needs its own amendment to this ADR.
+- A raw copy of a project file and its hot journal is **not** a backup under this ADR. It may exist only as the forensic preservation defined under *Crash recovery* below.
+
+**Crash recovery (amendment accepted 2026-11-04).**
+- *Scope.* A project whose rollback journal remains after a crash is refused by the normal opening (`RECOVERY_REQUIRED`). It is never recovered automatically. Recovery is a separate procedure that the user must explicitly authorize, run while the application holds the project lock.
+- *Three phases.*
+  1. A read-only inspection reports the state.
+  2. A separate approval binds the exact inspected state (identities, sizes, modification times and SHA-256 digests of the project file and journal) and is single-use. This token is an application safeguard against accidental execution, not proof of consent: the user interface must put a real confirmation in front of it, and that confirmation discloses that the committed schema version cannot be known before recovery.
+  3. The execution re-inspects and refuses on any difference.
+- *Detection.* A journal is treated as hot only when SQLite itself reports it hot to a read-only connection (`SQLITE_READONLY_ROLLBACK`) **and** no SQLite connection holds a lock on the file.
+  - The lock check takes SQLite's own Windows lock bytes on an independent handle, only after every read-only probe connection is closed.
+  - A successful read, `SQLITE_BUSY` or any other error is inconclusive and refuses recovery.
+  - A journal that is not hot (inert, zero-length, or owned by another writer) is never rolled back, deleted, renamed or changed by the application.
+- *Forensic preservation (mandatory).*
+  - Before recovery, the project file and its journal are copied byte for byte while the application holds SQLite's lock bytes. The copy goes to `<project>.recovery/<timestamp>-<random>/` under neutral names SQLite cannot pair, with a content-free manifest of sizes and SHA-256 digests. The copies must match the approved digests.
+  - The preserved pair is **forensic evidence, not a backup**: it is never offered as a restore point, never authorizes a migration, is outside any backup retention, is never deleted automatically and is as confidential as the project.
+  - It proves neither historical authenticity nor power-loss durability.
+  - If preservation cannot be completed, recovery is refused.
+  - This preservation is the only permitted copy of a project file and its journal. Ordinary backups remain online-backup copies only (A5a).
+- *Rollback.* The rollback is SQLite's own hot-journal rollback, started deliberately on a dedicated read-write connection. That connection is the one narrow exception to the A5b connection procedure:
+  - it applies only the DBCONFIG hardening switches, and no file-touching PRAGMA, because those would start the rollback before approval and preservation;
+  - after preservation it runs `BEGIN IMMEDIATE; COMMIT`, and is then closed;
+  - the project is then verified through the normal opening, which applies and reads back the complete A5b policy;
+  - the normal opening itself is unchanged.
+
+  The application never edits, truncates, renames, replaces or deletes a journal.
+- *Verification.* After the rollback, the committed `user_version` decides what is checked:
+  - the exact schema of that version, `integrity_check`, `foreign_key_check`, and that version's registered application checker (review findings allowed; corruption, violations or an incomplete check are not);
+  - a newer version than the application supports is not opened, migrated or changed further;
+  - an older version still needs its normal, separately authorized migration;
+  - backups are never restored automatically.
+- *Outcomes.*
+  - `REFUSED`: no recovery was performed.
+  - `RECOVERED`: the application's own rollback found the approved state unchanged, and every applicable check passed.
+  - `ATTEMPTED_NOT_VERIFIED`: a rollback was attempted, or the state changed during execution (for example the journal vanished before the application's rollback), and the result cannot be certified. The provenance of a change is reported as uncertain unless it is demonstrated.
+
+  A completed preservation is always kept.
+- *Limits.*
+  - SQLite cannot prove that a journal belongs to the database beside it: a foreign journal can be played back, and passing checks are not proof that the recovered data is authentic.
+  - Programs that ignore SQLite's locks are detected only through size, time and digest changes, never excluded.
+  - Between releasing the lock bytes and the application's own rollback, another SQLite connection could act; that is reported as a state change, never attributed.
 
 **Durability claims.**
 - Process-kill tests show crash consistency only. S6 ran 200 kills per configuration on local NTFS with 0 failures.
