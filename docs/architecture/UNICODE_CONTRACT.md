@@ -25,6 +25,13 @@ Research basis (V-exp unless noted):
 | `.docx` | Body text extracted in document order: paragraphs → LF-separated. Table cells → tab-separated within a row, rows LF-separated. Omitted content reported. Extractor name and version recorded | `source_format=docx`, `extractor_version` |
 The original bytes are always kept byte-exact (ADR-007). Exported REFI text is canonical text exactly: UTF-8, no BOM, no appended LF.
 
+### 2a. Unicode database version and `nfc_stable` (amended 2026-11-04, Stage 4.3e)
+- New operations use the Unicode database of the approved runtime: **Unicode 17.0.0** (CPython 3.15 `unicodedata`; ADR-001 runtime amendment). Grapheme segmentation is separate and uses the pinned `regex` library (§5).
+- `nfc_stable` is **informational**: it only drives export warnings (§7). A new import computes it once, with the runtime's Unicode database.
+- **Stored flags are historical and kept as stored.** They are never recomputed when a project is opened, read, verified, exported or migrated. A flag that a different Unicode version would compute differently is **not** corruption and is never reported as an integrity finding.
+- The Unicode version can change the flag only for text with characters assigned in a later version. Example: `a` U+1ACF U+0323 is NFC-stable under Unicode 16 (U+1ACF unassigned, combining class 0) but not under Unicode 17 (U+1ACF has combining class 230, so canonical ordering and composition apply).
+- Nothing else depends on the Unicode database version: source bytes, canonical text (never normalized), text hashes, code-point offsets, quotations and historical revisions are unchanged.
+
 ## 3. UI toolkit boundary
 - All three candidate toolkits index text in UTF-16 code units (Qt QString/QTextCursor, .NET string/AvaloniaEdit, JS strings/CodeMirror), so the boundary conversion is needed whatever the language.
 - Per revision, a sorted array of the code-point indices of astral characters (> U+FFFF) is built. `u16 → cp = u16 − (number of astral code points before)`, found by binary search; `cp → u16` is the inverse.
@@ -55,7 +62,7 @@ A derived, in-memory view per revision:
 - Normalization exists only inside this view (TR-UNI-002).
 
 ## 7. Export warnings
-- REFI export warns for documents with `nfc_stable = false`: tools with the observed import defect may misplace later quotations (FIND-069/083).
+- REFI export warns for documents with `nfc_stable = false`: tools with the observed import defect may misplace later quotations (FIND-069/083). The export uses the stored flag as it is (§2a).
 - It also warns for split-cluster quotations, which consumers with grapheme-based models cannot represent (TR-OFF-007, IR-SEL-003).
 
 ## 8. Test fixtures (from the research baseline, hash-checked)

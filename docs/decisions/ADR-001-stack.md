@@ -1,6 +1,7 @@
 # ADR-001 — Language, GUI toolkit and packaging
 
 Status: **Accepted — 2026-11-03.** Approved explicitly by the user after reviewing the M0 and M0b evidence, the historical S3 Narrator observations, the manual marginalia accessibility results and the LGPL compliance planning. This approves the technology architecture; it is **not** certification that implementation, accessibility, security or distribution requirements are satisfied (see "Carried-forward commitments"). Earlier text in this file (Context, pre-spike evidence, M0 review, conditional recommendation, draft decision text) is preserved as historical record; where it conflicts with "Decision", the Decision section wins.
+**Runtime amendment accepted (2026-11-04, by the user, Stage 4.3e):** Python 3.15 replaces Python 3.14 as the runtime; see "Runtime amendment: Python 3.15" below. Everything else in this ADR is unchanged.
 Date: 2026-11-01
 
 ## Context
@@ -118,7 +119,7 @@ Strongest argument for each alternative:
 
 ## Decision
 **Accepted by the user on 2026-11-03.**
-- **Language and GUI:** Python 3.14 + PySide6 / Qt 6 (LGPL-3.0, dynamically linked).
+- **Language and GUI:** Python 3.14 + PySide6 / Qt 6 (LGPL-3.0, dynamically linked). **Amended 2026-11-04: Python 3.15** (see "Runtime amendment: Python 3.15"); every other mention of Python 3.14 in this Decision section is to be read as Python 3.15.
 - **Persistence:** Python standard-library `sqlite3` (configuration per ADR-004).
 - **Packaging:** PyInstaller **onedir** for the initial Windows distribution.
 - Core grapheme segmentation uses the pinned `regex` module (release and Unicode version recorded and tested against the research oracle); offset kinds are distinct static types enforced by a strict type checker in CI; the document view uses block-scoped highlighting.
@@ -162,6 +163,23 @@ The future maintainers' programming skills are unknown; Python familiarity is no
 If, later, one of these turns into a failure, the decision is reconsidered with the triggers listed in `M0b_DECISION_RECOMMENDATION.md` §6.
 
 This ADR is accepted, but **M1 does not start until the user gives a separate, explicit M1 authorization**; initialising the production repository, installing dependencies and any M1 implementation are "ask first" actions (`CLAUDE.md`).
+
+## Runtime amendment: Python 3.15 (accepted 2026-11-04)
+**Reason.** The SQLite shipped with the Python 3.14.7 Windows build (3.50.4) lacks the fix for the 2026-06-24 crafted-hot-journal deletion report (ADR-004 *Crash recovery*, *SQLite runtime*). The official Python 3.15 Windows builds ship SQLite 3.53.4, which contains it. A replaced or self-built `sqlite3.dll` was rejected: it loses the PSF signature, can differ in compile options and is silently overwritten by Python updates.
+
+**Selected runtime.** CPython **3.15.2** for Windows x64 (`tags/v3.15.2:5e58eaa`, 2026-10-25, MSC v.1951), the official python.org build, used side by side with Python 3.14 (which stays installed as a fallback and is not modified):
+- obtained as the official nuget.org package `python` 3.15.2 (owners CPython / steve.dower; package SHA-256 `294f5ed7…98f0`), extracted to `%LOCALAPPDATA%\Programs\Python\Python3152`: no installer, no registry entry, no `PATH` change. The full installer was not used because it could have upgraded the existing all-users 3.15.1 in place;
+- its `python.exe`, `python315.dll`, `sqlite3.dll` and `_sqlite3.pyd` are byte-identical to those in the python.org embeddable zip, whose SHA-256 (`d012f3aa…1f62`) matches the python.org release page; every one carries a valid Authenticode signature of the Python Software Foundation;
+- `python.exe` `d4e19e9a…9fbd`, `python315.dll` `9862572f…b7c2`, `sqlite3.dll` `73530e8f…acd8` (SQLite 3.53.4), `_sqlite3.pyd` `851e8bfa…6295`;
+- `unicodedata` reports Unicode **17.0.0** (3.14.7: 16.0.0); see UNICODE_CONTRACT §2a.
+
+**Evidence (Stage 4.3d on 3.15.1, Stage 4.3e on 3.15.2; isolated copies, synthetic data only).**
+- Every pinned development and runtime dependency exists at the same version for CPython 3.15 / Windows x64; the binary wheels' SHA-256 match PyPI's published digests and the pure wheels are byte-identical to the Stage 1 wheelhouse. `pip check` clean.
+- PySide6 **6.12.0** (PySide6-Essentials 6.12.0, shiboken6 6.12.0, `cp310-abi3` wheels; Qt 6.12.0): QtCore, QtGui and QtWidgets import; an offscreen widget was built, grabbed to an image and the event loop exited cleanly; Unicode label text round-tripped. This is a smoke test, not UI acceptance; PySide6 is not yet a pinned dependency.
+- The full quality gate in isolation: every step passed except four tests that deliberately pinned the old runtime (Python 3.14, SQLite 3.50.4 twice, Unicode 16.0.0); 1146 others passed, the two symbolic-link skips unchanged, 7 import contracts kept. Two deviations, in the disposable copies only: `requires-python` and the gate's version check were widened, and the environment lived at a short path because a PySide6 wheel exceeds Windows' 260-character limit under a long folder.
+- Persistence, locking, backups, migration and recovery behave identically (ADR-004 *Runtime evidence*).
+
+**Consequences.** `requires-python` becomes `>=3.15,<3.16`; the hash-pinned requirements are rebuilt for CPython 3.15; the quality gate requires Python 3.15. Packaging must bundle and verify the SQLite of the validated runtime (ADR-004). Moving to another Python minor or patch release, or another SQLite, needs a new validation and, for recovery, an allowlist entry.
 
 ## Consequences
 - The grapheme library and Unicode version (UNICODE_CONTRACT §5) follow from this decision.

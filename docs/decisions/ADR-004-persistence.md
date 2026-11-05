@@ -5,6 +5,7 @@ Status: **Accepted.**
 - **A5b accepted** (2026-11-03, by the user, after review of the M0 S6 results and the M1 Stage 3 decision report).
 - **A5b crash-recovery amendment accepted** (2026-11-04, by the user, after the Stage 4.3 review: decisions R1–R5 and corrections A–B).
 - **A5b recovery-quarantine amendment accepted** (2026-11-04, by the user, after the Stage 4.3b review: decisions A–E).
+- **A5b runtime amendment accepted** (2026-11-04, by the user, Stage 4.3e): SQLite 3.53.4 from Python 3.15.2 replaces SQLite 3.50.4; fail-closed recovery runtime policy.
 
 ## Context
 Requirements:
@@ -43,7 +44,7 @@ Research shows the reference product uses one SQLite store per project with back
 - Extension loading is never enabled.
 
 **Triggers.**
-- With `ENABLE_TRIGGER=0`, foreign-key actions still work: `ON DELETE CASCADE` and `ON DELETE RESTRICT` were verified on SQLite 3.50.4, and the M1 tests repeat this. Schema triggers do not fire.
+- With `ENABLE_TRIGGER=0`, foreign-key actions still work: `ON DELETE CASCADE` and `ON DELETE RESTRICT` were verified on SQLite 3.50.4 and re-verified on SQLite 3.53.4 (Stage 4.3e), and the M1 tests repeat this. Schema triggers do not fire.
 - This setting does **not** necessarily disable TEMP triggers (SQLite documents that TEMP triggers remain allowed). It is therefore not a guarantee that no trigger can ever run.
 - TEMP triggers exist only within a connection, never in the project file, and the application never creates them. The schema check on open refuses any trigger stored in the file.
 
@@ -123,10 +124,16 @@ Research shows the reference product uses one SQLite store per project with back
   - Programs that ignore SQLite's locks are detected only through size, time and digest changes, never excluded.
   - Between releasing the lock bytes and the application's own rollback, another SQLite connection could act; that is reported as a state change, never attributed.
   - The marker is a companion file. Deleting it, or copying the project file elsewhere without it, outside AspicioQDA defeats it. This is documented, not prevented.
-  - *SQLite runtime (release blocker).* SQLite before 3.53.3 lacks the fix for the 2026-06-24 report that a crafted hot journal can make the rollback delete an arbitrary file (trunk check-in `6d8da8861c`, branch-3.53 `9471fa2c9c`). The shipped runtime, SQLite 3.50.4, does not contain it. Recovery of journals that may be untrusted is therefore not claimed safe, and no release may enable recovery until a fixed runtime has been selected, separately authorized and validated. Internal synthetic recovery tests do not clear this blocker.
+  - *SQLite runtime.* SQLite before 3.53.3 lacks the fix for the 2026-06-24 report that a crafted hot journal can make the rollback delete an arbitrary file (trunk check-in `6d8da8861c`, branch-3.53 `9471fa2c9c`). SQLite 3.50.4, the earlier runtime, does not contain it. The selected runtime, SQLite 3.53.4, does: the official SQLite timeline shows the path from `9471fa2c9c` through 3.53.3 (`d4c0e51e4a`) to 3.53.4 (`bf7c7f3003`). No exploit was run; the fix is established from the official sources and the exact source ID, not by testing malicious journals.
+- *Recovery runtime policy (fail-closed; amendment accepted 2026-11-04).*
+  - Recovery runs only on an explicitly validated SQLite runtime. A private allowlist in the storage layer binds each validated runtime to its exact SQLite version, its complete `sqlite_source_id()` and the SHA-256 of its sorted compile options (the source ID alone does not identify a build: a custom build of the same sources shares it). A version number alone is never accepted as evidence of the fix.
+  - The identity is read from the SQLite library actually loaded by the running process, through a private in-memory connection (one process loads one SQLite library; the project file is never touched for this).
+  - It is checked before a recovery consumes its authorization or preserves anything, and again inside the internal rollback helper before it connects. An unknown or unvalidated runtime refuses recovery (`RECOVERY_REFUSED`, reason `sqlite_runtime_unvalidated`) before anything is changed. There is no caller-controlled override. Read-only inspection, probes and the later verification, which cannot roll a journal back, stay available.
+  - Validated runtimes: SQLite **3.53.4**, `2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc`, compile options SHA-256 `5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e` (Python 3.15.2 for Windows x64). Adding an entry needs a validation like Stage 4.3e and an amendment here.
+  - The allowlist is **not** cryptographic proof that the loaded DLL is authentic. Release packaging must separately verify the bundled `sqlite3.dll` (its SHA-256 and signature) against the validated runtime.
 
 **Durability claims.**
-- Process-kill tests show crash consistency only. S6 ran 200 kills per configuration on local NTFS with 0 failures.
+- Process-kill tests show crash consistency only. S6 ran 200 kills per configuration on local NTFS with 0 failures. **That evidence was collected on the earlier runtime (Python 3.14.7, SQLite 3.50.4)**; it has not been repeated on SQLite 3.53.4 (Stage 4.4).
 - Power loss was not tested. Durability after power loss rests on SQLite's documented behaviour for `synchronous=EXTRA`, and holds only if the drive and operating system honour flush requests. Consumer drives and USB write caches may not.
 - EXTRA was chosen for consistency across platforms. **It is not claimed to add durability over FULL on Windows**: whether SQLite's Windows file layer performs the directory sync that EXTRA adds has not been verified.
 
@@ -142,7 +149,8 @@ Copying an open project file is not a supported backup method. Copying a *closed
 - That registry only contains identifiers registered voluntarily, so this is not a guarantee of global uniqueness, and it is not a formal registration. No registration request has been submitted.
 
 **Evidence status.**
-- Experimental: M0 S6 (Python 3.14.7, SQLite 3.50.4, local NTFS); the M1 scratch check of foreign-key actions with `ENABLE_TRIGGER=0`.
+- Experimental: M0 S6 (Python 3.14.7, SQLite 3.50.4, local NTFS; earlier runtime); the M1 scratch check of foreign-key actions with `ENABLE_TRIGGER=0`.
+- *Runtime evidence (Stage 4.3e; Python 3.15.2, SQLite 3.53.4, compile options as 3.50.4's plus `ENABLE_PERCENTILE`; synthetic projects, no process kills).* The complete M1 test suite passes on the selected runtime: the A5b hardening switches and pragmas applied and read back; DELETE journal, EXTRA synchronous, foreign keys with `ENABLE_TRIGGER=0`; STRICT tables, constraints and the U+0000 rule; the project lock and SQLite's Windows lock bytes (any SQLite lock makes them unavailable; holding them blocks every SQLite connection); `SQLITE_READONLY_ROLLBACK` for a hot journal; verified online backups and digests; migration evidence and version-specific source checks; controlled recovery, forensic preservation and recovery-pending markers. The lock-byte page itself is part of the SQLite file format (1073741824–1073742335).
 - Unverified:
   - whether EXTRA adds anything over FULL on Windows;
   - antivirus or sync tools holding or deleting the journal (S6 recorded no antivirus state);
@@ -153,7 +161,7 @@ Copying an open project file is not a supported backup method. Copying a *closed
 **Remaining evidence obligations (Stage 4).**
 - Repeat the S6 tests through production code: crash kill (T1), migration kill (T8), disk full (T5), read-only file (T6), hot journal (T9), second instance (T3) and stale lock (T7).
 - Include a run with antivirus real-time protection on.
-- Record the SQLite version the application ships with.
+- Record the SQLite version the application ships with: SQLite 3.53.4 (Stage 4.3e). The S6 repetitions above run on it.
 
 ### S6 assessment of A5b (2026-11-02; historical evidence, superseded by the decision above)
 Basis: `AspicioQDA_spikes/M0_RESULTS.md` §2 and `results/sqlite.json` (Python 3.14.7 stdlib `sqlite3`, SQLite 3.50.4, local NTFS, 200 kills per configuration).

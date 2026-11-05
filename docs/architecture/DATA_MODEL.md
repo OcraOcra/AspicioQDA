@@ -118,7 +118,7 @@ CREATE VIEW current_revision AS
 Conventions:
 - Every table is `STRICT`. Ids are lowercase canonical UUID text of any version (ADR-006); new ids are v4. Imported GUIDs are kept; REFI export writes them in uppercase.
 - Timestamps are UTC ISO 8601 with millisecond precision and a `Z` suffix; impossible dates (February 30, hour 24) are rejected.
-- **Every TEXT column rejects U+0000** (`nonul`). SQLite's `length()`, `GLOB` and `strftime()` stop at the first U+0000, so without it a UUID, digest or colour followed by U+0000 and other text passes its format check, and text containing U+0000 can satisfy `length(text) = cp_length` with the length of the prefix. Verified on SQLite 3.50.4. `original_bytes` is a BLOB and stays unconstrained.
+- **Every TEXT column rejects U+0000** (`nonul`). SQLite's `length()`, `GLOB` and `strftime()` stop at the first U+0000, so without it a UUID, digest or colour followed by U+0000 and other text passes its format check, and text containing U+0000 can satisfy `length(text) = cp_length` with the length of the prefix. Verified on SQLite 3.50.4 and repeated on SQLite 3.53.4, the selected runtime (Stage 4.3e; `tests/storage/test_schema.py`). `original_bytes` is a BLOB and stays unconstrained.
 - Colours are lowercase `#rrggbb`. An import that lowercases a colour reports it.
 - No sort-order columns: lists sort with locale collation in the UI.
 - Author references are `ON DELETE RESTRICT`; no command deletes authors.
