@@ -27,6 +27,13 @@ list moves the cursor to it and scrolls it into view. A document whose display i
 "create quotation and apply code" is used and the code application fails, the quotation stays saved and the message
 says it remains uncoded; retrying applies the code to that existing quotation (it is never created again).
 
+**Coded quotations and coding correction (Stage 5.7).** Each quotation in the document list shows its codes in export
+order (code name, code id, coding id) or "Sin c\u00f3digo". Activating a coded quotation (double-click or Enter, or
+"Ir a la cita") shows its own document and selects it by id, so the usual navigation checks its stored revision and
+range; only the latest navigation request counts, and a load that was overtaken is discarded. "Quitar c\u00f3digo"
+unlinks one code from the selected quotation after an explicit confirmation (choosing the code first when there are
+several); cancelling submits nothing, and a failure is reported, never retried.
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
@@ -49,6 +56,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QSplitter,
     QTextEdit,
@@ -56,7 +64,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from aspicioqda.app.commands import ImportReport, QuotationReport
+from aspicioqda.app.commands import CodingRemoval, ImportReport, QuotationReport
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
@@ -83,6 +91,7 @@ from aspicioqda.ui.worker import (
     LoadQuotations,
     OpenProject,
     ProjectOpened,
+    RemoveCoding,
     Reply,
     Request,
     SelectAuthor,
@@ -104,6 +113,7 @@ CHANGES: Final = (
     CreateQuotation,
     CreateCode,
     ApplyCode,
+    RemoveCoding,
     AddAuthor,
     SelectAuthor,
     ExportResults,
@@ -129,6 +139,14 @@ class Prompts(Protocol):
     def author_name(self, parent: QWidget) -> str | None: ...
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None: ...
+
+    def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
+        """Which of the quotation's codings to remove: an index into ``labels``, or ``None`` to cancel."""
+        ...
+
+    def confirm_removal(self, parent: QWidget, text: str) -> bool:
+        """The explicit confirmation before a coding is removed; ``False`` cancels (nothing changes)."""
+        ...
 
 
 class QtPrompts:
@@ -173,6 +191,24 @@ class QtPrompts:
             options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is refused, never replaced
         )
         return export_choice(path, selected) if path else None
+
+    def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
+        label, ok = QInputDialog.getItem(
+            parent, messages.REMOVE_CODING, messages.CHOOSE_CODING, list(labels), current, False
+        )
+        return labels.index(label) if ok and label in labels else None
+
+    def confirm_removal(self, parent: QWidget, text: str) -> bool:
+        box = QMessageBox(parent)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(messages.REMOVE_CODING)
+        box.setText(text)
+        remove = box.addButton(messages.REMOVE_CODING, QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)  # Enter alone never removes anything
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is remove
 
 
 #: The export-format selector of the save dialog: one filter per format.
@@ -220,6 +256,17 @@ def _preview(view: QuotationView) -> str:
     return f"[{view.start}\u2013{view.end}] {snippet}"
 
 
+def _codes_text(view: QuotationView) -> str:
+    """The quotation's codes in export order (code name, code id, coding id), or "Sin c\u00f3digo"."""
+    if not view.codings:
+        return messages.NO_CODES
+    return f"{messages.CODES_LABEL}: " + "; ".join(c.code_name for c in view.codings)
+
+
+def _quotation_label(view: QuotationView) -> str:
+    return f"{_preview(view)} \u2014 {_codes_text(view)}"
+
+
 class MainWindow(QMainWindow):
     def __init__(self, prompts: Prompts | None = None) -> None:
         super().__init__()
@@ -235,6 +282,12 @@ class MainWindow(QMainWindow):
         self._document_request: int | None = None
         self._quotations: dict[str, QuotationView] = {}
         self._acting_author: AuthorId | None = None
+        #: The coded quotations listed for the selected code, by quotation id (Stage 5.7).
+        self._coded: dict[str, QuotationView] = {}
+        self._document_names: dict[str, str] = {}
+        #: The quotation the user last asked to navigate to: (document id, quotation id). Only the latest request
+        #: counts; it is applied once that document is shown from its most recent load.
+        self._target: tuple[DocumentId, QuotationId] | None = None
 
         self.status_label = QLabel("Sin proyecto abierto")
         self.status_label.setObjectName("projectStatus")
@@ -303,12 +356,16 @@ class MainWindow(QMainWindow):
         self.action_quote_code = self._action(
             toolbar, "Crear cita y aplicar c\u00f3digo", self.create_quotation_and_code
         )
+        self.action_remove_coding = self._action(toolbar, f"{messages.REMOVE_CODING}\u2026", self.remove_coding)
+        self.action_go_to = self._action(toolbar, messages.GO_TO_QUOTATION, self.go_to_coded_quotation)
         self.action_add_author = self._action(toolbar, "A\u00f1adir autor\u00eda\u2026", self.add_author)
         self.action_export = self._action(toolbar, "Exportar resultados\u2026", self.export_results)
 
         self.documents.currentItemChanged.connect(self._document_selected)
         self.document_quotations.currentItemChanged.connect(self._quotation_selected)
         self.codes.currentItemChanged.connect(self._code_selected)
+        self.coded_quotations.currentItemChanged.connect(lambda *_args: self._update_actions())
+        self.coded_quotations.itemActivated.connect(self._coded_activated)  # double-click or Enter
         self.author_combo.currentIndexChanged.connect(self._author_chosen)
 
         self.worker = SessionWorker()
@@ -425,6 +482,11 @@ class MainWindow(QMainWindow):
             self.action_export,
         ):
             action.setEnabled(free and is_open)
+        selected = self._quotations.get(self._selected_id(self.document_quotations) or "")
+        self.action_remove_coding.setEnabled(free and is_open and selected is not None and bool(selected.codings))
+        self.action_go_to.setEnabled(
+            not self._closing and is_open and self._selected_id(self.coded_quotations) is not None
+        )  # a read: allowed while a change is pending
         faithful = self._binding is not None and self._binding.faithful
         self.action_quote.setEnabled(free and is_open and faithful)
         self.action_quote_code.setEnabled(free and is_open and faithful and self._selected_id(self.codes) is not None)
@@ -483,6 +545,9 @@ class MainWindow(QMainWindow):
         self._document_request = None
         self._quotations = {}
         self._acting_author = None
+        self._coded = {}
+        self._document_names = {}
+        self._target = None
         for widget in (self.documents, self.document_quotations, self.codes, self.coded_quotations):
             widget.blockSignals(True)
             widget.clear()
@@ -522,8 +587,10 @@ class MainWindow(QMainWindow):
         assert isinstance(value, tuple)
         self.documents.blockSignals(True)
         self.documents.clear()
+        self._document_names = {}
         for summary in value:
             assert isinstance(summary, DocumentSummary)
+            self._document_names[summary.document_id] = summary.name
             self.documents.addItem(_item(summary.name, summary.document_id))
         self.documents.blockSignals(False)
         if select is not None:
@@ -532,6 +599,8 @@ class MainWindow(QMainWindow):
                     self.documents.setCurrentRow(row)
 
     def _document_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
+        if self._target is not None and (current is None or current.data(ID_ROLE) != self._target[0]):
+            self._target = None  # the user chose another document: an earlier navigation request is abandoned
         self._binding = None  # any earlier selection is stale from now on
         self._document_request = None
         self._quotations = {}
@@ -559,6 +628,7 @@ class MainWindow(QMainWindow):
         if not self._binding.faithful:
             self._show("warning", messages.DISPLAY_PROBLEM)
         self._fill_document_quotations(value.quotations)
+        self._apply_target()
         return True
 
     def _fill_document_quotations(self, quotations: object, select: QuotationId | None = None) -> None:
@@ -570,13 +640,14 @@ class MainWindow(QMainWindow):
         for view in quotations:
             assert isinstance(view, QuotationView)
             self._quotations[view.quotation_id] = view
-            self.document_quotations.addItem(_item(_preview(view), view.quotation_id))
+            self.document_quotations.addItem(_item(_quotation_label(view), view.quotation_id))
         self.document_quotations.blockSignals(False)
         for row in range(self.document_quotations.count()):
             if self.document_quotations.item(row).data(ID_ROLE) == keep:
                 self.document_quotations.setCurrentRow(row)  # navigates and highlights
                 return
         self._render_highlights()
+        self._update_actions()
 
     def _reload_quotations(self, document_id: DocumentId, select: QuotationId | None = None) -> None:
         self._submit(LoadQuotations(document_id), lambda value: self._quotations_reloaded(document_id, value, select))
@@ -626,6 +697,7 @@ class MainWindow(QMainWindow):
 
     def _quotation_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         self._render_highlights()
+        self._update_actions()
         if current is None:
             return
         view = self._quotations.get(str(current.data(ID_ROLE)))
@@ -696,8 +768,16 @@ class MainWindow(QMainWindow):
             self._show("warning", f"{self._saved_text(report)} {messages.CODE_APPLIED}")
         else:
             self._show("info", messages.QUOTATION_SAVED_AND_CODED)
-        if self._selected_id(self.codes) == code_id:
-            self._reload_coded(code_id)
+        self._refresh_codings(report.document_id, report.quotation_id)
+
+    def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
+        """After a coding change: the codes shown on the document's quotations and the coded-quotation results."""
+        binding = self._binding
+        if binding is not None and binding.document_id == document_id:
+            self._reload_quotations(document_id, select=quotation_id)
+        code = self._selected_id(self.codes)
+        if code is not None:
+            self._reload_coded(CodeId(code))
 
     def _chained_code_failed(self, error: ErrorInfo) -> None:
         self._show("partial", messages.coding_failed_text(self._error_text(error)))
@@ -726,7 +806,10 @@ class MainWindow(QMainWindow):
                 self.codes.setCurrentRow(row)
 
     def _code_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
+        self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
+        self.coded_quotations.blockSignals(False)
+        self._coded = {}
         self._update_actions()
         if current is not None:
             self._reload_coded(CodeId(str(current.data(ID_ROLE))))
@@ -738,11 +821,114 @@ class MainWindow(QMainWindow):
         if self._selected_id(self.codes) != code_id:
             return False
         assert isinstance(value, tuple)
+        keep = self._selected_id(self.coded_quotations)
+        self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
+        self._coded = {}
         for view in value:
             assert isinstance(view, QuotationView)
-            self.coded_quotations.addItem(_item(_preview(view), view.quotation_id))
+            self._coded[view.quotation_id] = view
+            name = self._document_names.get(view.document_id, "")
+            self.coded_quotations.addItem(_item(f"{name} \u00b7 {_quotation_label(view)}", view.quotation_id))
+            if view.quotation_id == keep:
+                self.coded_quotations.setCurrentRow(self.coded_quotations.count() - 1)
+        self.coded_quotations.blockSignals(False)
+        self._update_actions()
         return True
+
+    # --- navigation from coded results to the source passage (Stage 5.7) ---------------------------------------------
+
+    def _coded_activated(self, item: QListWidgetItem) -> None:
+        self.coded_quotations.setCurrentItem(item)
+        self.go_to_coded_quotation()
+
+    def go_to_coded_quotation(self) -> None:
+        """Show the selected coded quotation in its own document, at its stored range (ids only, never text search)."""
+        if self._closing or not self._project_open:
+            return
+        view = self._coded.get(self._selected_id(self.coded_quotations) or "")
+        if view is None:
+            self._show("refusal", messages.NO_CODED_QUOTATION)
+            return
+        self._navigate(view.document_id, view.quotation_id)
+
+    def _navigate(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
+        row = next(
+            (r for r in range(self.documents.count()) if self.documents.item(r).data(ID_ROLE) == document_id), None
+        )
+        if row is None:
+            self._show("refusal", messages.DOCUMENT_NOT_LISTED)
+            return
+        self._target = (document_id, quotation_id)  # replaces any earlier, still unfinished navigation
+        if self.documents.currentRow() != row:
+            self.documents.setCurrentRow(row)  # loads the document; _document_loaded applies the target
+            return
+        binding = self._binding
+        if binding is not None and binding.document_id == document_id and binding.is_current(self.text_view):
+            self._apply_target()
+        elif self._document_request is None or self._document_request not in self._pending:
+            self._document_selected(self.documents.item(row), None)  # no load under way (an earlier one failed)
+
+    def _apply_target(self) -> None:
+        """Select the navigation target in the shown document; ``_quotation_selected`` then checks that its stored
+        revision is the one displayed, highlights it and scrolls it into view (or refuses, never re-anchoring)."""
+        target, binding = self._target, self._binding
+        if target is None or binding is None or binding.document_id != target[0]:
+            return
+        self._target = None
+        for row in range(self.document_quotations.count()):
+            item = self.document_quotations.item(row)
+            if item.data(ID_ROLE) == target[1]:
+                if self.document_quotations.currentRow() == row:
+                    self._quotation_selected(item, None)  # already selected: navigate again
+                else:
+                    self.document_quotations.setCurrentRow(row)
+                return
+        self._show("warning", messages.QUOTATION_NOT_FOUND)
+
+    # --- removing one coding (Stage 5.7) ------------------------------------------------------------------------------
+
+    def remove_coding(self) -> None:
+        """Unlink one code from the selected quotation after an explicit confirmation (nothing else is deleted)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        view = self._quotations.get(self._selected_id(self.document_quotations) or "")
+        if view is None:
+            self._show("refusal", messages.SELECTION["no_quotation"])
+            return
+        if not view.codings:
+            self._show("info", messages.QUOTATION_HAS_NO_CODES)
+            return
+        choice = view.codings[0]
+        if len(view.codings) > 1:
+            selected_code = self._selected_id(self.codes)
+            current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
+            labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
+            index = self.prompts.choose_coding(self, labels, current)
+            if index is None or not 0 <= index < len(view.codings):
+                self._show("info", messages.REMOVAL_CANCELLED)
+                return
+            choice = view.codings[index]
+        text = messages.remove_confirmation_text(choice.code_name, _preview(view))
+        if not self.prompts.confirm_removal(self, text):
+            self._show("info", messages.REMOVAL_CANCELLED)
+            return
+        self._submit(
+            RemoveCoding(choice.coding_id, view.quotation_id, choice.code_id),
+            lambda value: self._coding_removed(value, view.document_id),
+            lambda error: self._removal_failed(error, view.document_id, view.quotation_id),
+        )
+
+    def _coding_removed(self, value: object, document_id: DocumentId) -> None:
+        assert isinstance(value, CodingRemoval)
+        self._show("info", messages.CODING_REMOVED if value.remaining_codings else messages.CODING_REMOVED_LAST)
+        self._refresh_codings(document_id, value.quotation_id)
+
+    def _removal_failed(self, error: ErrorInfo, document_id: DocumentId, quotation_id: QuotationId) -> None:
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.removal_failed_text(error, error.reason)
+        )
+        self._refresh_codings(document_id, quotation_id)  # show what is actually stored now; never retried
 
     def apply_code(self) -> None:
         """Apply the selected code to the selected, existing quotation (also the retry after a partial success)."""
@@ -756,13 +942,18 @@ class MainWindow(QMainWindow):
         if code is None:
             self._show("refusal", messages.SELECTION["no_code"])
             return
-        code_id = CodeId(code)
-        self._submit(ApplyCode(QuotationId(quotation), code_id), lambda _value: self._code_applied(code_id))
+        view = self._quotations.get(quotation)
+        if view is None:
+            self._show("refusal", messages.SELECTION["no_quotation"])
+            return
+        quotation_id, document_id = view.quotation_id, view.document_id
+        self._submit(
+            ApplyCode(quotation_id, CodeId(code)), lambda _value: self._code_applied(document_id, quotation_id)
+        )
 
-    def _code_applied(self, code_id: CodeId) -> None:
+    def _code_applied(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
         self._show("info", messages.CODE_APPLIED)
-        if self._selected_id(self.codes) == code_id:
-            self._reload_coded(code_id)
+        self._refresh_codings(document_id, quotation_id)
 
     @staticmethod
     def _selected_id(widget: QListWidget) -> str | None:

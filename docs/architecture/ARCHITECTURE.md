@@ -24,6 +24,7 @@ Wiring: a `ProjectSession` built in one composition function owns the writer con
 - Every user-level change is one command, e.g. `ImportDocuments`, `CreateQuotation`, `ApplyCode`, `RemoveCoding`, `CreateCode`, `MoveCode`, `DeleteCode`, `CreateMemo`, `LinkMemo`, `SetAttribute`, `DeleteDocument`.
 - A command validates its input, opens `BEGIN IMMEDIATE` on the single writer, writes, and commits. Any error rolls back and returns a typed error. A command never leaves partial state (TR-INT-002).
 - Bulk or destructive commands (import, delete document, migration) take an online backup first (DATA_MODEL §5).
+- **`RemoveCoding` (Stage 5.7)** unlinks one code from one quotation: it deletes exactly the coding row named by its id, after checking it still joins the expected quotation and code (otherwise `REFERENCE_NOT_FOUND`, before any backup or write). It is destructive and there is no undo, so the UI asks for an explicit confirmation, and the command first reuses or creates a verified backup of the current state (same qualifying rule as D8-1, purpose `destructive`); if that fails, nothing changes. The quotation, the code and every other coding stay as stored; a quotation left without codes is kept and shown as "Sin código" (DATA_MODEL §4).
 - Queries run on the writer connection or on an in-process read connection. They never write.
 - There is no autosave timer. Each command commits, so "save" is implicit and the UI shows "Guardado".
 

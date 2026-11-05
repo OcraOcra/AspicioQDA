@@ -23,6 +23,7 @@ from typing import Final, Literal
 from PySide6.QtCore import QThread, Signal
 
 from aspicioqda.app.commands import (
+    CodingRemoval,
     ImportReport,
     QuotationReport,
     add_author,
@@ -30,6 +31,7 @@ from aspicioqda.app.commands import (
     create_code,
     create_quotation_for_anchor,
     import_text_document,
+    remove_coding,
 )
 from aspicioqda.app.queries import (
     CodeNode,
@@ -45,7 +47,7 @@ from aspicioqda.app.queries import (
 )
 from aspicioqda.app.session import BackupOutcome, BackupWarning, ProjectSession, SessionOpened, SessionRefusal
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
-from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
 
@@ -112,6 +114,15 @@ class ApplyCode:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoveCoding:
+    """Unlink one code from one quotation (Stage 5.7): the coding's own id plus the window's view of it."""
+
+    coding_id: CodingId
+    quotation_id: QuotationId
+    code_id: CodeId
+
+
+@dataclass(frozen=True, slots=True)
 class LoadCodedQuotations:
     code_id: CodeId
 
@@ -151,6 +162,7 @@ type Request = (
     | CreateCode
     | LoadCodes
     | ApplyCode
+    | RemoveCoding
     | LoadCodedQuotations
     | LoadAuthors
     | SelectAuthor
@@ -329,6 +341,11 @@ class SessionWorker(QThread):
                 return codes
             case ApplyCode():
                 return apply_code(self._require(), request.quotation_id, request.code_id)
+            case RemoveCoding():
+                removal: CodingRemoval = remove_coding(
+                    self._require(), request.coding_id, quotation_id=request.quotation_id, code_id=request.code_id
+                )
+                return removal
             case LoadCodedQuotations():
                 return coded_quotations(self._require(), request.code_id)
             case LoadAuthors():

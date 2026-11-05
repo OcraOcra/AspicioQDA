@@ -13,6 +13,8 @@ offsets, sizes and limits, never text, names or paths. A failed command leaves n
 - ``create_quotation``: against the document's current revision, ``[start, end)`` in code points exactly as given.
   The snapshot is the stored slice. Ranges that split a grapheme cluster are stored unchanged and reported.
 - ``create_code`` / ``apply_code``: the repository's hierarchy, sibling-name, codable and duplicate rules apply.
+- ``remove_coding``: unlinks one code from one quotation (one coding row) after the mandatory pre-change backup
+  (ADR-004, destructive commands; Stage 5.7). The quotation and the code are kept.
 """
 
 from dataclasses import dataclass
@@ -257,6 +259,44 @@ def apply_code(session: ProjectSession, quotation_id: QuotationId, code_id: Code
     with store.transaction() as tx:
         repo.insert_coding(tx, coding)
     return coding.id
+
+
+@dataclass(frozen=True, slots=True)
+class CodingRemoval:
+    """One coding removed (content-free): which one, how many codings its quotation keeps, and the backup used."""
+
+    coding_id: CodingId
+    quotation_id: QuotationId
+    code_id: CodeId
+    remaining_codings: int
+    backup: BackupOutcome
+
+
+def remove_coding(
+    session: ProjectSession, coding_id: CodingId, *, quotation_id: QuotationId, code_id: CodeId
+) -> CodingRemoval:
+    """Unlink one code from one quotation: delete exactly the coding ``coding_id`` (Stage 5.7).
+
+    ``quotation_id`` and ``code_id`` are the caller's view of that coding; a coding that no longer exists or no longer
+    joins them is refused (``REFERENCE_NOT_FOUND``) before any backup or write. Then the **mandatory** verified backup
+    of the current state is reused or created (ADR-004: destructive commands); if that fails, nothing is changed.
+    Finally one transaction re-checks and deletes that single row. The quotation (revision, offsets, snapshot,
+    comment), the code and every other coding (ids, authors, timestamps) are untouched. A quotation left without codes
+    stays stored ("sin c\u00f3digo", DATA_MODEL §4). There is no undo; the backup is the only way back.
+    """
+    store, _author = session_store(session)
+    with store.read() as read:  # refuse a stale request before taking a backup
+        coding = repo.get_coding(read, coding_id)
+        if coding is None or coding.quotation_id != quotation_id or coding.code_id != code_id:
+            raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(coding_id,), detail={"entity": "coding"})
+    try:
+        backup = session.ensure_pre_destructive_backup()  # mandatory; raises before anything is written
+    except StorageError as exc:  # same code; the reason says the backup, not the removal, failed
+        raise StorageError(exc.code, detail={"reason": "pre_change_backup"}) from None
+    with store.transaction() as tx:
+        repo.delete_coding(tx, coding_id, quotation_id=quotation_id, code_id=code_id)
+        remaining = len(repo.list_codings(tx, quotation_id))
+    return CodingRemoval(coding_id, quotation_id, code_id, remaining, backup)
 
 
 def add_author(session: ProjectSession, display_name: str) -> AuthorId:

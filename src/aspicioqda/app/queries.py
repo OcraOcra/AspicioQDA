@@ -8,10 +8,11 @@ from dataclasses import dataclass
 
 from aspicioqda.app.session import ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, ValidationError
-from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId, RevisionId
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId
 from aspicioqda.domain.offsets import CodePoint
-from aspicioqda.domain.records import Code, EolStyle, Quotation, SourceFormat
+from aspicioqda.domain.records import Code, Coding, EolStyle, Quotation, SourceFormat
 from aspicioqda.storage import repo
+from aspicioqda.storage.repo import Reader
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +42,21 @@ class RevisionText:
 
 
 @dataclass(frozen=True, slots=True)
+class CodingView:
+    """One coding of a quotation: the relationship's own id and the code it applies (Stage 5.7)."""
+
+    coding_id: CodingId
+    code_id: CodeId
+    code_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class QuotationView:
-    """A stored quotation exactly as anchored: its own revision, ``[start, end)`` in code points, its snapshot."""
+    """A stored quotation exactly as anchored: its own revision, ``[start, end)`` in code points, its snapshot.
+
+    ``codings`` (Stage 5.7) are read in the same read transaction, ordered as in the exports: code name (exact code
+    points), code id, coding id. Empty for a quotation without codes.
+    """
 
     quotation_id: QuotationId
     document_id: DocumentId
@@ -53,6 +67,7 @@ class QuotationView:
     text_snapshot: str
     comment: str
     created_by: AuthorId
+    codings: tuple[CodingView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +91,24 @@ class CodeNode:
     depth: int
 
 
-def _view(quotation: Quotation) -> QuotationView:
+def _coding_views(read: Reader, codings: list[Coding]) -> dict[QuotationId, tuple[CodingView, ...]]:
+    """The codings grouped by quotation, each group in export order (code name, code id, coding id)."""
+    names: dict[CodeId, str] = {}
+    grouped: dict[QuotationId, list[CodingView]] = {}
+    for coding in codings:
+        if coding.code_id not in names:
+            code = repo.get_code(read, coding.code_id)
+            if code is None:  # pragma: no cover - foreign keys make a coding without its code impossible
+                raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(coding.code_id,))
+            names[coding.code_id] = code.name
+        grouped.setdefault(coding.quotation_id, []).append(CodingView(coding.id, coding.code_id, names[coding.code_id]))
+    return {
+        quotation_id: tuple(sorted(views, key=lambda v: (v.code_name, v.code_id, v.coding_id)))
+        for quotation_id, views in grouped.items()
+    }
+
+
+def _view(quotation: Quotation, codings: tuple[CodingView, ...] = ()) -> QuotationView:
     anchor = quotation.anchor
     return QuotationView(
         quotation.id,
@@ -88,6 +120,7 @@ def _view(quotation: Quotation) -> QuotationView:
         quotation.text_snapshot,
         quotation.comment,
         quotation.created_by,
+        codings,
     )
 
 
@@ -130,10 +163,13 @@ def current_revision_text(session: ProjectSession, document_id: DocumentId) -> R
 
 
 def quotations_by_document(session: ProjectSession, document_id: DocumentId) -> tuple[QuotationView, ...]:
-    """The document's quotations by (start, end, id), including those anchored to an older revision."""
+    """The document's quotations by (start, end, id), including those anchored to an older revision, each with its
+    codings (Stage 5.7; one read transaction)."""
     store, _author = session_store(session)
     with store.read() as read:
-        return tuple(_view(q) for q in repo.list_quotations(read, document_id))
+        quotations = repo.list_quotations(read, document_id)
+        codings = _coding_views(read, repo.list_codings_for_document(read, document_id))
+    return tuple(_view(q, codings.get(q.id, ())) for q in quotations)
 
 
 def code_hierarchy(session: ProjectSession) -> tuple[CodeNode, ...]:
@@ -156,10 +192,13 @@ def code_hierarchy(session: ProjectSession) -> tuple[CodeNode, ...]:
 
 
 def coded_quotations(session: ProjectSession, code_id: CodeId) -> tuple[QuotationView, ...]:
-    """The quotations coded with ``code_id`` (not its descendants), by document listing order, position and id."""
+    """The quotations coded with ``code_id`` (not its descendants), by document listing order, position and id, each
+    with all of its codings (Stage 5.7; one read transaction)."""
     store, _author = session_store(session)
     with store.read() as read:
-        return tuple(_view(q) for q in repo.list_quotations_for_code(read, code_id))
+        quotations = repo.list_quotations_for_code(read, code_id)
+        codings = _coding_views(read, [c for q in quotations for c in repo.list_codings(read, q.id)])
+    return tuple(_view(q, codings.get(q.id, ())) for q in quotations)
 
 
 def codes_for_quotation(session: ProjectSession, quotation_id: QuotationId) -> tuple[CodeNode, ...]:

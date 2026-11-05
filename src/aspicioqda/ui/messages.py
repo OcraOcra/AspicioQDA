@@ -123,6 +123,7 @@ BUSY: Final = {
     "AddAuthor": "Guardando la autor\u00eda\u2026",
     "SelectAuthor": "Cambiando la autor\u00eda activa\u2026",
     "ExportResults": "Exportando resultados\u2026",
+    "RemoveCoding": "Quitando el c\u00f3digo (con copia de seguridad previa)\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -216,6 +217,53 @@ def export_error_text(error: ErrorInfoLike) -> str:
         )
     detail = EXPORT_ERRORS.get(error.code, "La exportaci\u00f3n fall\u00f3; no se cre\u00f3 el archivo de destino.")
     return f"{detail} ({error.code})"
+
+
+# --- navigation and coding correction (Stage 5.7) ------------------------------------------------------------------
+
+NO_CODES: Final = "Sin c\u00f3digo"
+CODES_LABEL: Final = "C\u00f3digos"
+GO_TO_QUOTATION: Final = "Ir a la cita"
+REMOVE_CODING: Final = "Quitar c\u00f3digo"
+NO_CODED_QUOTATION: Final = "Seleccione primero una cita en \u00abCitas codificadas\u00bb."
+DOCUMENT_NOT_LISTED: Final = "El documento de esa cita ya no est\u00e1 en la lista. Vuelva a abrir el proyecto."
+QUOTATION_NOT_FOUND: Final = "La cita ya no est\u00e1 en su documento; no se puede localizar."
+QUOTATION_HAS_NO_CODES: Final = "La cita seleccionada no tiene c\u00f3digos que quitar."
+CHOOSE_CODING: Final = "La cita tiene varios c\u00f3digos. Elija el que desea quitar de esta cita:"
+REMOVAL_CANCELLED: Final = "Cancelado: no se quit\u00f3 ning\u00fan c\u00f3digo."
+CODING_REMOVED: Final = "C\u00f3digo quitado de la cita. La cita y el c\u00f3digo se conservan."
+CODING_REMOVED_LAST: Final = (
+    "C\u00f3digo quitado. La cita se conserva y queda sin c\u00f3digo; el c\u00f3digo tambi\u00e9n se conserva."
+)
+REMOVAL_STALE: Final = (
+    "Esa relaci\u00f3n entre c\u00f3digo y cita ya no existe o cambi\u00f3. "
+    "No se quit\u00f3 nada; las listas se actualizaron."
+)
+
+
+def remove_confirmation_text(code_name: str, quotation_label: str) -> str:
+    """The explicit confirmation before unlinking (shown in the dialog only; never logged)."""
+    return (
+        f"\u00bfQuitar el c\u00f3digo \u00ab{code_name}\u00bb de la cita {quotation_label}?\n\n"
+        "Solo se elimina esta relaci\u00f3n: la cita (con su texto y posici\u00f3n) y el c\u00f3digo se conservan, "
+        "igual que las dem\u00e1s codificaciones.\n"
+        "No se puede deshacer. Antes del cambio se guarda o reutiliza una copia de seguridad verificada del proyecto."
+    )
+
+
+def removal_failed_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """A refused or failed removal: the project did not change."""
+    if error.category == "internal":
+        return f"Error interno inesperado; no se quit\u00f3 el c\u00f3digo y el proyecto no cambi\u00f3. ({error.code})"
+    if error.code == "REFERENCE_NOT_FOUND":
+        return f"{REMOVAL_STALE} ({error.code})"
+    if reason == "pre_change_backup":
+        return (
+            "No se pudo crear ni reutilizar una copia de seguridad verificada antes del cambio; no se quit\u00f3 el "
+            f"c\u00f3digo y el proyecto no cambi\u00f3. ({error.code})"
+        )
+    detail = CODES.get(error.code, "No se pudo completar la operaci\u00f3n.")
+    return f"No se quit\u00f3 el c\u00f3digo; el proyecto no cambi\u00f3. {detail} ({error.code})"
 
 
 def busy_text(running: str | None, first_queued: str | None, queued: int) -> str:

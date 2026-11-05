@@ -514,6 +514,24 @@ def insert_coding(tx: WriteTransaction, coding: Coding) -> None:
     )
 
 
+def delete_coding(tx: WriteTransaction, coding_id: CodingId, *, quotation_id: QuotationId, code_id: CodeId) -> None:
+    """Remove exactly one coding (unlink one code from one quotation; Stage 5.7).
+
+    The coding must still exist and still join ``quotation_id`` to ``code_id`` (the caller's view of it); otherwise
+    ``REFERENCE_NOT_FOUND`` (``entity=coding``) and nothing changes. The quotation, its revision, snapshot and offsets,
+    the code and every other coding are left untouched. This is not a code or quotation deletion.
+    """
+    tx = _writer(tx)
+    rows = tx.query("SELECT quotation_id, code_id FROM coding WHERE id = ?", (coding_id,))
+    if not rows or rows[0][0] != quotation_id or rows[0][1] != code_id:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(coding_id), detail={"entity": "coding"})
+    deleted = tx.execute(
+        "DELETE FROM coding WHERE id = ? AND quotation_id = ? AND code_id = ?", (coding_id, quotation_id, code_id)
+    )
+    if deleted != 1:  # pragma: no cover - the row was read just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "coding_not_deleted"})
+
+
 def get_coding(q: Reader, coding_id: CodingId) -> Coding | None:
     rows = _reader(q).query(f"SELECT {_CODING_COLUMNS} FROM coding WHERE id = ?", (coding_id,))
     return _one(rows, "coding", _coding)

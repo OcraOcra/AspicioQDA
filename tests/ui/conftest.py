@@ -39,6 +39,12 @@ class FakePrompts:
     code_names: list[str] = field(default_factory=list)
     author_names: list[str] = field(default_factory=list)
     exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
+    #: Stage 5.7: answers to "which coding?" (an index, or None to cancel) and to the removal confirmation.
+    coding_choices: list[int | None] = field(default_factory=list)
+    confirmations: list[bool] = field(default_factory=list)
+    #: What the window asked: the offered labels and preselected index, and each confirmation text.
+    offered: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
+    confirmation_texts: list[str] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -57,6 +63,14 @@ class FakePrompts:
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
         return self.exports.pop(0) if self.exports else None
+
+    def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
+        self.offered.append((labels, current))
+        return self.coding_choices.pop(0) if self.coding_choices else None
+
+    def confirm_removal(self, parent: QWidget, text: str) -> bool:
+        self.confirmation_texts.append(text)
+        return self.confirmations.pop(0) if self.confirmations else False
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

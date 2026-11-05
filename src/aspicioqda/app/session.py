@@ -268,10 +268,23 @@ class ProjectSession:
 
         Raises the storage error when neither is possible; the caller then writes nothing.
         """
+        return self._ensure_current_backup(BackupPurpose.IMPORT)
+
+    def ensure_pre_destructive_backup(self) -> BackupOutcome:
+        """The mandatory verified backup of the current state before a destructive command (ADR-004 A5a; Stage 5.7).
+
+        The same qualifying rule as before an import (D8-1): an existing recorded, verified backup of the project *as it
+        is now* is reused; otherwise a new one is created with purpose ``destructive``. Raises the storage error when
+        neither is possible; the caller then changes nothing. The session is the only writer, so no change can commit
+        between this backup and the caller's transaction.
+        """
+        return self._ensure_current_backup(BackupPurpose.DESTRUCTIVE)
+
+    def _ensure_current_backup(self, purpose: BackupPurpose) -> BackupOutcome:
         store, _author = self._require_open()
         if find_current_backup(store, lock=self._lock, verify_digest=True) is not None:
             return BackupOutcome.REUSED
-        create_verified_backup(store, lock=self._lock, purpose=BackupPurpose.IMPORT)
+        create_verified_backup(store, lock=self._lock, purpose=purpose)
         return BackupOutcome.CREATED
 
     # --- internal access for the app layer ---------------------------------------------------------------------------
