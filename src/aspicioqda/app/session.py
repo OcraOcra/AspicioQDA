@@ -13,7 +13,9 @@ unsupported location, a damaged or foreign file...). Programming errors (``Inter
   the current state is reused (``backup.find_current_backup`` with digest verification); otherwise a new verified backup
   is taken (purpose ``open``). If neither works, the project still opens and the result carries a ``BackupWarning``:
   ``backup`` is then ``FAILED``, never reported as protected. Creation takes no backup (``NOT_ATTEMPTED``).
-- The acting author is the project's creator (``project_info.created_by``) until author selection exists.
+- **Acting author** (Stage 5.2): every write records it. It starts as the project's creator and can be switched to any
+  recorded author with ``select_author`` for the rest of this session only (it is not persisted). An author is a
+  display name with an id, a provenance label, never an authenticated or verified identity.
 
 Results, refusals and warnings hold codes and content-free reasons only: no names, paths or text.
 """
@@ -24,7 +26,14 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
-from aspicioqda.domain.errors import AppError, ErrorCode, IntegrityError, InternalError, UnsupportedContent
+from aspicioqda.domain.errors import (
+    AppError,
+    ErrorCode,
+    IntegrityError,
+    InternalError,
+    UnsupportedContent,
+    ValidationError,
+)
 from aspicioqda.domain.ids import AuthorId, ProjectId, new_id
 from aspicioqda.domain.records import Author, ProjectInfo, utc_now
 from aspicioqda.storage import repo
@@ -230,6 +239,15 @@ class ProjectSession:
     def author_id(self) -> AuthorId:
         self._require_open()
         return self._author_id
+
+    def select_author(self, author_id: AuthorId) -> None:
+        """Make an existing author the acting author of this session (``REFERENCE_NOT_FOUND`` if unknown)."""
+        store, _current = self._require_open()
+        with store.read() as read:
+            author = repo.get_author(read, author_id)
+        if author is None:
+            raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(author_id,), detail={"entity": "author"})
+        self._author_id = author.id
 
     # --- backups ----------------------------------------------------------------------------------------------------
 

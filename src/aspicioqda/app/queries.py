@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from aspicioqda.app.session import ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, ValidationError
-from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId, RevisionId
+from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId, RevisionId
 from aspicioqda.domain.offsets import CodePoint
 from aspicioqda.domain.records import Code, EolStyle, Quotation, SourceFormat
 from aspicioqda.storage import repo
@@ -52,6 +52,16 @@ class QuotationView:
     end: CodePoint
     text_snapshot: str
     comment: str
+    created_by: AuthorId
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorView:
+    """A recorded author: an id and a display name (a provenance label, not a verified identity)."""
+
+    author_id: AuthorId
+    display_name: str
+    acting: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +87,7 @@ def _view(quotation: Quotation) -> QuotationView:
         anchor.end,
         quotation.text_snapshot,
         quotation.comment,
+        quotation.created_by,
     )
 
 
@@ -149,3 +160,24 @@ def coded_quotations(session: ProjectSession, code_id: CodeId) -> tuple[Quotatio
     store, _author = session_store(session)
     with store.read() as read:
         return tuple(_view(q) for q in repo.list_quotations_for_code(read, code_id))
+
+
+def codes_for_quotation(session: ProjectSession, quotation_id: QuotationId) -> tuple[CodeNode, ...]:
+    """The codes applied to one quotation, by exact code-point name, then id (``depth`` is 0: a flat list)."""
+    store, _author = session_store(session)
+    with store.read() as read:
+        if repo.get_quotation(read, quotation_id) is None:
+            raise ValidationError(
+                ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(quotation_id,), detail={"entity": "quotation"}
+            )
+        codes = [repo.get_code(read, coding.code_id) for coding in repo.list_codings(read, quotation_id)]
+    found = sorted((c for c in codes if c is not None), key=lambda c: (c.name, c.id))
+    return tuple(CodeNode(c.id, c.parent_id, c.name, c.color, c.is_codable, 0) for c in found)
+
+
+def list_authors(session: ProjectSession) -> tuple[AuthorView, ...]:
+    """Every recorded author by display name, then id, marking the session's acting author."""
+    store, acting = session_store(session)
+    with store.read() as read:
+        authors = repo.list_authors(read)
+    return tuple(AuthorView(a.id, a.display_name, a.id == acting) for a in authors)

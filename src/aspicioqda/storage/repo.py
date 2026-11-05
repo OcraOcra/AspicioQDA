@@ -254,6 +254,12 @@ def get_author(q: Reader, author_id: AuthorId) -> Author | None:
     return _one(rows, "author", _author)
 
 
+def list_authors(q: Reader) -> list[Author]:
+    """Every recorded author by display name (exact code points), then id; read-only (Stage 5.2)."""
+    rows = _reader(q).query(f"SELECT {_AUTHOR_COLUMNS} FROM author ORDER BY display_name, id")
+    return [_load("author", row, _author) for row in rows]
+
+
 def get_project_info(q: Reader) -> ProjectInfo:
     """The one project row. Any other number of rows is a damaged project."""
     rows = _reader(q).query(f"SELECT {_PROJECT_COLUMNS} FROM project_info")

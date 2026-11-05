@@ -36,7 +36,16 @@ def test_probe_contracts_are_all_reported_broken() -> None:
         "Probe has no network modules",
         "Probe app uses only the public storage API",
         "Probe app never uses storage file-system internals",  # mirrors the Stage 5.1 fsops/marker/location contract
+        # Direct imports stay forbidden under the direct-only (allow_indirect_imports) sqlite3 and regex contracts:
+        "Probe UI importing sqlite3 directly",
+        "Probe UI importing regex directly",
+        # ...and the permitted indirect paths really exist (a strict contract sees them):
+        "Probe app reaching sqlite3 through storage breaks a strict contract",
+        "Probe app reaching regex through text breaks a strict contract",
     ):
         assert f"{contract} BROKEN" in output, output
+    # The designed paths app -> storage -> sqlite3 and app -> text -> regex are permitted (Stage 5.1 decision).
+    assert "Probe app may reach sqlite3 through storage KEPT" in output, output
+    assert "Probe app may reach regex through text KEPT" in output, output
     # A public storage module may use the private ones; only direct imports from app or UI are violations.
     assert "Probe UI may use storage internals indirectly KEPT" in output, output

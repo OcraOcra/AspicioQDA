@@ -5,7 +5,8 @@ Errors are typed (``ValidationError``, ``UnsupportedContent``, ``StorageError``.
 offsets, sizes and limits, never text, names or paths. A failed command leaves no partial state.
 
 - ``import_text_document``: ``.txt`` and ``.md`` as plain text (UNICODE_CONTRACT §2): strict UTF-8 and the ADR-003
-  canonicalization with caller-supplied ``TextLimits`` (there is no product default yet). The original bytes and their
+  canonicalization within ``PRODUCT_TEXT_LIMITS`` (8 MiB raw, 4,000,000 code points; provisional) or stricter caller
+  limits, never looser ones; oversized input is refused, never truncated. The original bytes and their
   SHA-256 are kept; the document and its first, immutable revision are inserted together. The input is checked first,
   then the **mandatory** pre-import backup (ADR-004 D8-1/D8-3) is reused or created; if that fails, nothing is
   written. The report states what canonicalization changed (BOM, line endings) and the informational ``nfc_stable``.
@@ -19,15 +20,25 @@ from pathlib import Path
 from typing import Final
 
 from aspicioqda.app.session import BackupOutcome, ProjectSession, session_store
-from aspicioqda.domain.errors import ErrorCode, StorageError, UnsupportedContent, ValidationError
-from aspicioqda.domain.ids import CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
+from aspicioqda.domain.errors import ErrorCode, InternalError, StorageError, UnsupportedContent, ValidationError
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
 from aspicioqda.domain.offsets import CodePoint, CpRange, InvalidRangeError
-from aspicioqda.domain.records import Code, Coding, Document, EolStyle, Quotation, SourceFormat, SourceRevision, utc_now
+from aspicioqda.domain.records import (
+    Author,
+    Code,
+    Coding,
+    Document,
+    EolStyle,
+    Quotation,
+    SourceFormat,
+    SourceRevision,
+    utc_now,
+)
 from aspicioqda.storage import repo
 from aspicioqda.text.canonical import canonicalize
 from aspicioqda.text.errors import InputTooLargeError, InvalidUtf8Error, NulCharacterError, UnsupportedTextError
 from aspicioqda.text.graphemes import GraphemeBoundaries, SplitBoundary
-from aspicioqda.text.limits import TextLimits
+from aspicioqda.text.limits import PRODUCT_TEXT_LIMITS, TextLimits, within_product_limits
 
 _FORMATS: Final[dict[str, SourceFormat]] = {".txt": "txt", ".md": "md"}
 
@@ -85,10 +96,16 @@ def _read_limited(source: Path, limit: int) -> bytes:
 
 
 def import_text_document(
-    session: ProjectSession, source: Path, *, limits: TextLimits, name: str | None = None
+    session: ProjectSession, source: Path, *, name: str | None = None, limits: TextLimits = PRODUCT_TEXT_LIMITS
 ) -> ImportReport:
-    """Import one ``.txt`` or ``.md`` file as a new document (see the module docstring)."""
+    """Import one ``.txt`` or ``.md`` file as a new document (see the module docstring).
+
+    ``limits`` defaults to the product limits; stricter limits are allowed, looser ones are a programming error
+    (``InternalError(INTERNAL, reason=limits_exceed_product_defaults)``), so no caller bypasses them by accident.
+    """
     store, author = session_store(session)
+    if type(limits) is not TextLimits or not within_product_limits(limits):
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "limits_exceed_product_defaults"})
     source_format = _FORMATS.get(source.suffix.lower())
     if source_format is None:
         raise UnsupportedContent(ErrorCode.UNSUPPORTED_FILE_FORMAT, detail={"reason": "extension"})
@@ -96,8 +113,9 @@ def import_text_document(
     try:
         canonical = canonicalize(raw, limits)
     except InputTooLargeError as exc:
+        unit = "code_points" if exc.unit == "code points" else "bytes"  # error details take identifier tokens only
         raise ValidationError(
-            ErrorCode.VALUE_TOO_LARGE, detail={"unit": exc.unit, "limit": exc.limit, "reason": "import_limit"}
+            ErrorCode.VALUE_TOO_LARGE, detail={"unit": unit, "limit": exc.limit, "reason": "import_limit"}
         ) from None
     except InvalidUtf8Error as exc:
         raise UnsupportedContent(
@@ -210,3 +228,13 @@ def apply_code(session: ProjectSession, quotation_id: QuotationId, code_id: Code
     with store.transaction() as tx:
         repo.insert_coding(tx, coding)
     return coding.id
+
+
+def add_author(session: ProjectSession, display_name: str) -> AuthorId:
+    """Record another author (a display name with a new id). A label for provenance, **not** a verified identity:
+    there is no authentication, and the name can be any text the user types."""
+    store, _author = session_store(session)
+    author = Author(AuthorId(new_id()), display_name)
+    with store.transaction() as tx:
+        repo.insert_author(tx, author)
+    return author.id
