@@ -1,5 +1,7 @@
 # Generated environments and downloads: never committed.
 .venv/
+# The Python 3.14 environment kept as a fallback during the runtime migration (Stage 4.3e).
+.venv-py314/
 .wheelhouse/
 
 # Tool caches and build output.

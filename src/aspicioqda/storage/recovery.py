@@ -70,20 +70,15 @@ project whose journal is gone can be finalized later:
    companion files, the same project file and digest, the same marker, the preservation re-hashed and unchanged) and
    removes exactly that marker. Any difference refuses (``RECOVERY_REFUSED``) and leaves the marker.
 
-**SQLite runtime (release blocker).** SQLite before 3.53.3 lacks the fix for the 2026-06-24 report that a crafted hot
-journal can make the rollback delete an arbitrary file (check-ins ``6d8da8861c`` / ``9471fa2c9c``). The shipped
-3.50.4 does not contain it; ``runtime_has_superjournal_fix`` reports this (version-based; a fixed runtime may report
-``False`` if it backports the fix under an older number, never the reverse) and every inspection carries it. This
-module does not refuse on it: release enablement of recovery stays blocked until a fixed runtime is selected and
-validated (ADR-004 *Limits*). Synthetic tests do not clear that blocker.
-
-**Preserved pairs are forensic evidence, not backups**: never a restore point, never migration evidence, outside any
-retention, never deleted automatically, as confidential as the project. They prove neither historical authenticity
-nor power-loss durability. **Limits:** SQLite cannot prove that a journal belongs to the database beside it, so a
-foreign journal can be played back and passing checks are not proof of authenticity; programs that ignore SQLite's
-locks are detected only through size, time and digest changes. Backups are never restored automatically.
-
-Errors, inspections, outcomes and manifests hold codes, counts, sizes, digests and generated names only.
+**SQLite runtime (fail-closed; ADR-004 *Recovery runtime policy*).** SQLite before 3.53.3 lacks the fix for the
+2026-06-24 report that a crafted hot journal can make the rollback delete an arbitrary file (check-ins ``6d8da8861c``
+/ ``9471fa2c9c``). Recovery therefore runs only on a validated runtime: ``recover_project`` calls
+``connection.require_validated_recovery_runtime`` before it consumes its authorization or preserves anything, and
+``connection.run_recovery_rollback`` checks again before it connects. The check compares the loaded library's exact
+version, ``sqlite_source_id()`` and compile-options digest with a private allowlist; a version number alone never
+counts. An unvalidated runtime refuses (``RECOVERY_REFUSED(sqlite_runtime_unvalidated)``) with nothing changed. There
+is no override. Inspections report ``runtime_validated``. The allowlist is not proof that the DLL is authentic:
+release packaging verifies the bundled library separately.
 """
 
 import json
@@ -105,7 +100,13 @@ from aspicioqda.domain.digests import sha256_chunks
 from aspicioqda.domain.errors import AppError, DetailValue, ErrorCode, InternalError, StorageError
 from aspicioqda.domain.records import utc_now
 from aspicioqda.storage import schema
-from aspicioqda.storage.connection import open_pending_for_verification, probe_hot_journal, run_recovery_rollback
+from aspicioqda.storage.connection import (
+    open_pending_for_verification,
+    probe_hot_journal,
+    recovery_runtime_validated,
+    require_validated_recovery_runtime,
+    run_recovery_rollback,
+)
 from aspicioqda.storage.fsops import (
     FileIdentity,
     identity_of,
@@ -131,8 +132,6 @@ from aspicioqda.storage.recovery_marker import (
 )
 
 RECOVERY_SUFFIX: Final = ".recovery"
-#: The first SQLite release containing the super-journal deletion fix (branch-3.53 check-in 9471fa2c9c).
-SUPERJOURNAL_FIX_FIRST_RELEASE: Final = (3, 53, 3)
 DATABASE_COPY: Final = "database.bin"
 JOURNAL_COPY: Final = "journal.bin"
 MANIFEST: Final = "manifest.json"
@@ -165,11 +164,6 @@ class PendingStatus(StrEnum):
 type MarkerDisposition = Literal["removed", "retained"]
 
 
-def runtime_has_superjournal_fix() -> bool:
-    """Whether the SQLite runtime is at least the first release with the super-journal deletion fix (by version)."""
-    return sqlite3.sqlite_version_info >= SUPERJOURNAL_FIX_FIRST_RELEASE
-
-
 @dataclass(frozen=True, slots=True)
 class FileState:
     """A file as inspected: identity, size, modification time and SHA-256 (no path, no content)."""
@@ -193,7 +187,7 @@ class JournalInspection:
     project_path: Path = field(repr=False)
     serial: str = field(repr=False)
     _lock: ProjectLock = field(repr=False)
-    runtime_superjournal_fix: bool = field(default_factory=runtime_has_superjournal_fix)
+    runtime_validated: bool = field(default_factory=recovery_runtime_validated)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
@@ -456,6 +450,7 @@ def recover_project(
     """Preserve, let SQLite roll back, and verify (see the module docstring). Refusals raise ``RECOVERY_REFUSED``."""
     project = canonical_project_path(path)
     require_lock(lock, project)
+    require_validated_recovery_runtime()  # fail closed before anything is consumed, preserved or rolled back
     approved = _consume(authorization)
     if not same_project_path(approved.project_path, project) or approved._lock is not lock:
         raise _invalid("other_project_or_lock")

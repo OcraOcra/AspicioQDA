@@ -2,7 +2,7 @@
 
     .venv\\Scripts\\python.exe -I tools\\check.py
 
-Standard library only. Refuses to run outside the repository's Python 3.14 venv or without isolated mode,
+Standard library only. Refuses to run outside the repository's Python 3.15 venv or without isolated mode,
 then runs, in order: a source scan for forbidden calls, the research-baseline manifest check, ruff format --check,
 ruff check, mypy (strict), import-linter and pytest. Exit status 0 only if every step passes.
 """
@@ -70,8 +70,8 @@ _IMPORT_LINTER = (
 
 def _environment_problems() -> list[str]:
     problems = []
-    if sys.version_info[:2] != (3, 14):
-        problems.append(f"Python 3.14 required, running {sys.version.split()[0]}")
+    if sys.version_info[:2] != (3, 15):  # ADR-001 runtime amendment (Stage 4.3e)
+        problems.append(f"Python 3.15 required, running {sys.version.split()[0]}")
     if Path(sys.prefix).resolve() != (REPO / ".venv").resolve():
         problems.append(f"run with the repository venv ({REPO / '.venv'}), not {sys.prefix}")
     if not sys.flags.isolated:

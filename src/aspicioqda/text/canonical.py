@@ -24,7 +24,8 @@ from aspicioqda.text.limits import TextLimits
 type EolStyle = Literal["LF", "CRLF", "CR", "mixed", "none"]
 
 BOM = "\ufeff"
-#: Unicode data version used for ``nfc_stable`` (informational: it only drives export warnings).
+#: Unicode data version of the runtime, used for ``nfc_stable`` of new imports only (UNICODE_CONTRACT 2a: the flag is
+#: informational, drives export warnings, and a stored flag is never recomputed). Unicode 17.0.0 on Python 3.15.
 UNICODE_DATA_VERSION: str = unicodedata.unidata_version
 
 

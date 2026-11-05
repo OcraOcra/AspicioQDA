@@ -1,11 +1,12 @@
-# Development tools (never shipped). Exact closure for CPython 3.14 / Windows x64.
-# Generated from the wheels downloaded from https://pypi.org/simple on 2026-11-03 (Stage 1 P3a: 22 wheels;
-# Stage 2B: types-regex); each SHA-256 was computed locally and matched against PyPI's published digest. Install offline:
+# Development tools (never shipped). Exact closure for CPython 3.15 / Windows x64.
+# Versions unchanged since Stage 1 P3a / Stage 2B (wheels from https://pypi.org/simple, 2026-11-03). Rebuilt for
+# CPython 3.15 on 2026-11-04 (Stage 4.3e): pure wheels are byte-identical to the earlier ones; the cp315 wheels'
+# SHA-256 were computed locally and matched against PyPI's published digests. Install offline:
 #   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links .wheelhouse -r requirements\dev.txt
 
 # via mypy
 ast_serialize==0.13.1 \
-    --hash=sha256:ddf7cbc9c8abf70102c4a088efe154bb86bfb825b0a10e556d2b15972cf99bd7
+    --hash=sha256:032b09d86c785c3984e975378b7861f2a68ac44e22ba7b07b93a536b2524eeb8
 # via import-linter
 click==8.5.0 \
     --hash=sha256:255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360
@@ -14,10 +15,10 @@ colorama==0.4.6 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
 # via import-linter
 grimp==3.18 \
-    --hash=sha256:103aa8031f3e08353716618f47f16ae9e91e7add2f64fff77d02cada62f04728
+    --hash=sha256:9172763b79dfc1880a2833594d7b008b7afeff3236b2fa3c33ffd8f6cc6b3eae
 # requested
 hypothesis==6.170.14 \
-    --hash=sha256:31c6a4015c02c45ba0285ff48538f4eb2c2de7e836f313bb8832fd8d86f71d62
+    --hash=sha256:a725b854c5df088c5a579f1c323657258abe5d8e32e16cd07beb48960f31c070
 # requested
 import-linter==2.15 \
     --hash=sha256:9aaf16a88ac1e99d5a464cd7f66b6a05f7060bfa761162e0ed441773a267ed3b
@@ -26,7 +27,7 @@ iniconfig==2.3.1 \
     --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
 # via mypy
 librt==0.16.0 \
-    --hash=sha256:3f0b8114c44b2ac06ff5dacd08e07e8e807ff4f46083f2a1602685122559be41
+    --hash=sha256:bc02954b1295de798bbdb0b4e2d8a28c2117de8b5c73dcbeb27dc32572dfb971
 # via rich
 markdown-it-py==4.2.0 \
     --hash=sha256:9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a
@@ -35,7 +36,7 @@ mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
 # requested
 mypy==2.4.1 \
-    --hash=sha256:51f742d4154824837ca6e92aa81f00eec222700a3c337bd258e5562a3880d75a
+    --hash=sha256:080cf64a60b90a73435542feecf4171904cc5710658165b40c6869115d4aa100
 # via mypy
 mypy_extensions==1.2.0 \
     --hash=sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768

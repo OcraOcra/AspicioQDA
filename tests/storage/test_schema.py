@@ -129,7 +129,8 @@ def rejected(store: ProjectStore, table: str, row: Row) -> str:
     name = caught.value.detail["sqlite_error"]
     assert isinstance(name, str)
     if caught.value.detail["sqlite_code"] == SQLITE_CONSTRAINT_DATATYPE:
-        # Python 3.14's sqlite3 has no name for this SQLite 3.37+ code and reports "unknown"; the code is exact.
+        # Python's sqlite3 (3.14 and 3.15) has no name for this SQLite 3.37+ code and reports "unknown";
+        # the code is exact.
         return "SQLITE_CONSTRAINT_DATATYPE"
     return name
 

@@ -1003,3 +1003,13 @@ def test_errors_hold_no_content_or_paths(project: Path, secret_strings: tuple[st
         rendered = f"{error} {error!r} {dict(error.detail)!r}"
         for secret in (SECRET_TEXT, SECRET_CODE, str(project.parent), *secret_strings):
             assert secret not in rendered
+
+
+def test_a_migration_never_recomputes_nfc_stable(project: Path) -> None:
+    """UNICODE_CONTRACT 2a: stored flags are historical. One that today's Unicode database would compute differently
+    stays exactly as stored through a migration, and no check reports it."""
+    tamper(project, "UPDATE source_revision SET nfc_stable = 1 - nfc_stable")
+    before = data(project)["revisions"]
+    assert run(project, TEST_V2).to_version == 2
+    after = data(project)["revisions"]
+    assert after == before and [r.nfc_stable for r in after] == [r.nfc_stable for r in before]

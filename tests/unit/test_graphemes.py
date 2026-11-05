@@ -46,7 +46,7 @@ def test_declared_versions_are_tied_to_the_installed_library() -> None:
     assert regex.__version__ == GRAPHEME_LIBRARY_VERSION == "2026.9.29"
     assert GRAPHEME_LIBRARY == "regex 2026.9.29"
     assert GRAPHEME_UNICODE_VERSION == "18.0.0"
-    assert UNICODE_DATA_VERSION == "16.0.0"  # CPython unicodedata: a different, older Unicode version
+    assert UNICODE_DATA_VERSION == "17.0.0"  # CPython 3.15 unicodedata (UNICODE_CONTRACT 2a): older than regex
 
 
 # --- boundaries by UAX #29 rule --------------------------------------------------------------------------------------

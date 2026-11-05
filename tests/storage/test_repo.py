@@ -23,6 +23,7 @@ from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import Author, Code, Coding, Document, Quotation, SourceRevision, Timestamp
 from aspicioqda.storage import repo
 from aspicioqda.storage.connection import ProjectStore
+from aspicioqda.storage.integrity import check_full
 from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.project_file import open_project
 from aspicioqda.storage.transaction import WriteTransaction
@@ -626,3 +627,39 @@ def test_errors_never_contain_text_bytes_or_paths(
         rendered = f"{error} {error!r} {dict(error.detail)!r} {error.entity_ids!r}"
         for secret in secrets:
             assert secret not in rendered
+
+
+# --- Stage 4.3e: Unicode 17 and the informational nfc_stable flag (UNICODE_CONTRACT 2a) ---------------------------
+
+#: UNICODE_CONTRACT 2a example: U+1ACF is new in Unicode 17 (combining class 230) and precedes U+0323 (class 220).
+#: Measured in Stage 4.3e: CPython 3.14.7 (Unicode 16.0.0) reports the text NFC-stable (U+1ACF unassigned, class 0);
+#: CPython 3.15 (Unicode 17.0.0) does not (canonical reordering, then a + U+0323 composes to U+1EA1).
+UNICODE_17_SENSITIVE = "a\u1acf\u0323"
+
+
+def test_a_historical_nfc_stable_flag_is_kept_as_stored(
+    created_project: Callable[..., Path], lock_for: Callable[[Path], ProjectLock]
+) -> None:
+    path = created_project("unicode-16.aspicio")
+    raw = UNICODE_17_SENSITIVE.encode("utf-8")
+    canonical = canonicalize(raw, TextLimits(max_input_bytes=64, max_code_points=64))
+    assert canonical.nfc_stable is False  # what a new import computes today (Unicode 17)
+    doc = document()
+    historical = revision(doc, canonical.text, raw=raw, nfc_stable=True)  # what a Unicode 16 runtime stored
+    store = open_project(path, lock=lock_for(path))
+    try:
+        with store.transaction() as tx:
+            repo.insert_document(tx, doc, historical)
+    finally:
+        store.close()
+    lock_for(path).__exit__(None, None, None)
+    store = open_project(path, lock=lock_for(path))  # a new session: nothing is recomputed on opening or reading
+    try:
+        with store.read() as read:
+            stored = repo.get_current_revision(read, doc.id)
+        report = check_full(store)
+    finally:
+        store.close()
+    assert stored == historical and stored.nfc_stable is True
+    assert stored.text == UNICODE_17_SENSITIVE and stored.text_sha256 == sha256_text(UNICODE_17_SENSITIVE)
+    assert report.complete and report.is_sound and not report.violations  # a different flag is not corruption

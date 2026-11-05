@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
+from aspicioqda.domain.digests import sha256_text
 from aspicioqda.domain.errors import (
     ErrorCode,
     IntegrityError,
@@ -525,6 +526,61 @@ def probe_hot_journal(path: Path, *, busy_timeout_ms: int = 100) -> tuple[ProbeV
         conn.close()
 
 
+@dataclass(frozen=True, slots=True)
+class SqliteRuntime:
+    """The identity of a SQLite library: version, complete source ID and SHA-256 of its sorted compile options."""
+
+    version: str
+    source_id: str
+    compile_options_sha256: str
+
+
+#: The SQLite runtimes validated for crash recovery (ADR-004 *Recovery runtime policy*). Private and fixed: no API
+#: adds an entry. Each one needs a validation like Stage 4.3e and an ADR-004 amendment. Not proof of DLL authenticity:
+#: release packaging verifies the bundled ``sqlite3.dll`` separately.
+_VALIDATED_RECOVERY_RUNTIMES: Final = frozenset(
+    {
+        SqliteRuntime(  # Python 3.15.2 for Windows x64; contains the 2026-06-24 super-journal fix (branch-3.53)
+            "3.53.4",
+            "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+            "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+        ),
+    }
+)
+
+
+def loaded_sqlite_runtime() -> SqliteRuntime:
+    """The identity of the SQLite library this process actually loaded, read through a private in-memory connection
+    (one process loads one SQLite library; no project file is opened)."""
+    conn = sqlite3.connect(":memory:", autocommit=True, check_same_thread=True, detect_types=0)
+    try:
+        version, source_id = conn.execute("SELECT sqlite_version(), sqlite_source_id()").fetchone()
+        options = sorted(str(row[0]) for row in conn.execute("SELECT * FROM pragma_compile_options"))
+    finally:
+        conn.close()
+    digest = sha256_text("\n".join(options))
+    return SqliteRuntime(str(version), str(source_id), digest)
+
+
+def recovery_runtime_validated() -> bool:
+    """Whether the loaded SQLite is one of the validated recovery runtimes (exact version, source ID and options)."""
+    try:
+        runtime = _runtime_identity()
+    except sqlite3.Error:
+        return False
+    return runtime in _VALIDATED_RECOVERY_RUNTIMES and runtime.version == sqlite3.sqlite_version
+
+
+def require_validated_recovery_runtime() -> None:
+    """Fail closed: ``StorageError(RECOVERY_REFUSED, reason=sqlite_runtime_unvalidated)`` unless validated."""
+    if not recovery_runtime_validated():
+        raise StorageError(ErrorCode.RECOVERY_REFUSED, detail={"reason": "sqlite_runtime_unvalidated"})
+
+
+#: The lookup ``recovery_runtime_validated`` uses (tests replace it to present other runtimes; there is no parameter).
+_runtime_identity = loaded_sqlite_runtime
+
+
 def run_recovery_rollback(path: Path, *, policy: ConnectionPolicy = PROJECT_POLICY) -> None:
     """Let SQLite roll back the hot journal of ``path``: the one narrow exception to the A5b connection procedure.
 
@@ -532,7 +588,11 @@ def run_recovery_rollback(path: Path, *, policy: ConnectionPolicy = PROJECT_POLI
     the rollback before it is wanted), then runs ``BEGIN IMMEDIATE; COMMIT``: acquiring the lock makes SQLite play back
     and delete the hot journal itself. The connection is closed; the caller verifies the file through the normal
     ``open_existing``, which applies and reads back the complete policy. SQLite errors are mapped, content-free.
+
+    The SQLite runtime is checked first (``require_validated_recovery_runtime``): an unvalidated one refuses before
+    any connection to the project exists.
     """
+    require_validated_recovery_runtime()
     local = validate_local_path(path)
     conn = _connect(project_uri(local, create=False), policy)
     try:

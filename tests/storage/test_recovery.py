@@ -127,7 +127,8 @@ def refused(action: Callable[[], object], code: ErrorCode, reason: str | None = 
 
 
 def test_lock_byte_constants_match_the_shipped_sqlite_on_windows() -> None:
-    assert sqlite3.sqlite_version == "3.50.4"  # the version these positions were verified against
+    # Verified on SQLite 3.50.4 and again on 3.53.4 (Stage 4.3e); the lock-byte page is part of the file format.
+    assert sqlite3.sqlite_version == "3.53.4"  # the version shipped with the validated runtime
     assert (SQLITE_PENDING_BYTE, SQLITE_SHARED_SIZE, SQLITE_LOCK_REGION) == (0x4000_0000, 510, 512)
 
 
@@ -1073,11 +1074,79 @@ def test_a_change_between_verification_and_finalization_refuses(
     refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED)
 
 
-def test_the_shipped_sqlite_lacks_the_superjournal_fix_and_says_so(hot: Path, lock_for: LockFor) -> None:
-    """Release blocker (ADR-004 *Limits*): this test documents it; passing it does not clear it."""
-    assert sqlite3.sqlite_version == "3.50.4" and recovery.SUPERJOURNAL_FIX_FIRST_RELEASE == (3, 53, 3)
-    assert recovery.runtime_has_superjournal_fix() is False
-    assert inspect_journal(hot, lock=lock_for(hot)).runtime_superjournal_fix is False
+# --- Stage 4.3e: fail-closed SQLite runtime guard (ADR-004 *Recovery runtime policy*) ------------------------------
+
+VALIDATED: Final = connection.SqliteRuntime(
+    "3.53.4",
+    "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+    "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+)
+#: The earlier runtime: Python 3.14.7's SQLite 3.50.4, without the 2026-06-24 super-journal fix.
+SQLITE_3_50_4: Final = connection.SqliteRuntime(
+    "3.50.4",
+    "2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3",
+    "637f91ad09bf05d47993aa7f5ca61fc8d6886b9fe74a01127c64295d717cd09e",
+)
+UNVALIDATED: Final = {
+    "sqlite_3_50_4": SQLITE_3_50_4,
+    "unknown_source_id": replace(VALIDATED, source_id="2026-07-24 19:02:57 " + "0" * 64),
+    "altered_compile_options": replace(VALIDATED, compile_options_sha256="f" * 64),
+    "version_only": replace(SQLITE_3_50_4, version="3.53.4"),
+}
+
+
+def test_the_running_sqlite_is_the_validated_runtime(hot: Path, lock_for: LockFor) -> None:
+    """Positive path on the actual runtime: the identity is read from the loaded library, not from a constant."""
+    runtime = connection.loaded_sqlite_runtime()
+    assert runtime == VALIDATED and runtime.version == sqlite3.sqlite_version
+    assert connection.recovery_runtime_validated()
+    connection.require_validated_recovery_runtime()  # does not raise
+    assert inspect_journal(hot, lock=lock_for(hot)).runtime_validated is True
+
+
+@pytest.mark.parametrize("runtime", sorted(UNVALIDATED))
+def test_an_unvalidated_runtime_refuses_recovery_before_any_change(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, runtime: str
+) -> None:
+    lock = lock_for(hot)
+    authorization = approved(hot, lock)
+    before = (pair(hot), hot.stat().st_mtime_ns, journal_of(hot).stat().st_mtime_ns)
+    monkeypatch.setattr(connection, "_runtime_identity", lambda: UNVALIDATED[runtime])
+    assert inspect_journal(hot, lock=lock).runtime_validated is False  # inspection stays read-only and available
+    refused(
+        lambda: recover_project(hot, lock=lock, authorization=authorization),
+        ErrorCode.RECOVERY_REFUSED,
+        "sqlite_runtime_unvalidated",
+    )
+    refused(lambda: connection.run_recovery_rollback(hot), ErrorCode.RECOVERY_REFUSED, "sqlite_runtime_unvalidated")
+    assert (pair(hot), hot.stat().st_mtime_ns, journal_of(hot).stat().st_mtime_ns) == before
+    assert not Path(f"{hot}.recovery").exists() and not marker_of(hot).exists()
+    monkeypatch.undo()
+    # Nothing was consumed: on the validated runtime the same authorization still recovers.
+    assert recover_project(hot, lock=lock, authorization=authorization).status is RecoveryStatus.RECOVERED
+
+
+def test_an_unreadable_runtime_identity_refuses(hot: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> connection.SqliteRuntime:
+        raise sqlite3.OperationalError("injected")
+
+    monkeypatch.setattr(connection, "_runtime_identity", broken)
+    assert connection.recovery_runtime_validated() is False
+    before = pair(hot)
+    refused(lambda: connection.run_recovery_rollback(hot), ErrorCode.RECOVERY_REFUSED, "sqlite_runtime_unvalidated")
+    assert pair(hot) == before
+
+
+def test_the_allowlist_is_private_and_matches_adr_004() -> None:
+    adr = (Path(__file__).resolve().parents[2] / "docs/decisions/ADR-004-persistence.md").read_text(encoding="utf-8")
+    entries = connection._VALIDATED_RECOVERY_RUNTIMES
+    assert isinstance(entries, frozenset) and entries == {VALIDATED}
+    for entry in entries:
+        assert entry.version in adr and entry.source_id in adr and entry.compile_options_sha256 in adr
+    import inspect as _inspect
+
+    for function in (recover_project, connection.run_recovery_rollback, connection.require_validated_recovery_runtime):
+        assert not any("runtime" in name for name in _inspect.signature(function).parameters)  # no override
 
 
 def test_markers_errors_and_verifications_hold_no_content_or_paths(

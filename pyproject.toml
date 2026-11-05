@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "aspicioqda"
 version = "0.0.0"
 description = "Independent, local-first desktop application for qualitative analysis of text corpora (provisional name)."
-requires-python = ">=3.14,<3.15"
+requires-python = ">=3.15,<3.16"
 # Every runtime dependency needs the user's approval (CLAUDE.md); exact pins and hashes in requirements/runtime.txt.
 dependencies = ["regex==2026.9.29"]
 

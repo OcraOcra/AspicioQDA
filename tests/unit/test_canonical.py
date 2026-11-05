@@ -315,3 +315,19 @@ def test_arbitrary_bytes_either_canonicalize_or_raise_a_reported_error(data: byt
 def test_eol_style_helper_matches_canonicalize() -> None:
     assert eol_style("a\r\nb\rc") == "mixed"
     assert eol_style("") == "none"
+
+
+#: UNICODE_CONTRACT 2a example: U+1ACF is new in Unicode 17 (combining class 230) and precedes U+0323 (class 220).
+#: Measured in Stage 4.3e: CPython 3.14.7 (Unicode 16.0.0) reports the text NFC-stable (U+1ACF unassigned, class 0);
+#: CPython 3.15 (Unicode 17.0.0) does not (canonical reordering, then a + U+0323 composes to U+1EA1).
+UNICODE_17_SENSITIVE = "a\u1acf\u0323"
+
+
+def test_new_imports_use_unicode_17_for_the_informational_flag_only() -> None:
+    raw = UNICODE_17_SENSITIVE.encode("utf-8")
+    c = canonicalize(raw, TextLimits(max_input_bytes=64, max_code_points=64))
+    assert unicodedata.unidata_version == "17.0.0"
+    assert c.nfc_stable is False  # Unicode 17: not NFC-stable (Unicode 16 said True)
+    assert c.text == UNICODE_17_SENSITIVE  # never normalized: same code points, same order
+    assert c.cp_length == 3 and c.text.encode("utf-8") == raw
+    assert hashlib.sha256(c.text.encode("utf-8")).hexdigest() == hashlib.sha256(raw).hexdigest()
