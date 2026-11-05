@@ -140,3 +140,15 @@ def test_journal_relocation_is_confined_to_the_inert_resolution() -> None:
         ("storage", "fsops.py"),
         ("storage", "recovery.py"),
     }
+
+
+def test_only_the_allowed_qt_modules_are_imported() -> None:
+    check = _load_check()
+    assert check.qt_modules("from PySide6.QtWidgets import QPlainTextEdit") == {"QtWidgets"}
+    assert check.qt_modules("from PySide6 import QtCore, QtGui") == {"QtCore", "QtGui"}
+    assert check.qt_modules("import PySide6.QtNetwork") == {"QtNetwork"}
+    assert check.qt_modules("from PySide6.QtWebEngineCore import X") == {"QtWebEngineCore"}
+    assert check.qt_modules("import PySide6") == {""}
+    assert check.qt_modules("from aspicioqda.ui import messages") is None
+    assert {"QtCore", "QtGui", "QtWidgets"} == check.QT_ALLOWED_SRC
+    assert check.QT_ALLOWED_SRC | {"QtTest"} == check.QT_ALLOWED_TESTS

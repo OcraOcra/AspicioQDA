@@ -8,7 +8,7 @@ version = "0.0.0"
 description = "Independent, local-first desktop application for qualitative analysis of text corpora (provisional name)."
 requires-python = ">=3.15,<3.16"
 # Every runtime dependency needs the user's approval (CLAUDE.md); exact pins and hashes in requirements/runtime.txt.
-dependencies = ["regex==2026.9.29"]
+dependencies = ["regex==2026.9.29", "PySide6-Essentials==6.12.0", "shiboken6==6.12.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

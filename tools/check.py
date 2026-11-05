@@ -68,6 +68,28 @@ RELOCATION_INTERNALS_ALLOWED = frozenset(
     {SRC / "aspicioqda" / "storage" / "fsops.py", SRC / "aspicioqda" / "storage" / "recovery.py"}
 )
 
+# Stage 5.3: Qt modules in use (ADR-001 module policy; LGPL_COMPLIANCE_CHECKLIST allowlist). The application may
+# import only QtCore, QtGui and QtWidgets; tests may also use QtTest. Any other PySide6 module is refused.
+QT_IMPORT = re.compile(
+    r"^\s*(?:from\s+PySide6(?:\.(?P<sub>\w+))?\s+import\s+(?P<names>.+)|import\s+PySide6(?:\.(?P<mod>\w+))?)"
+)
+QT_ALLOWED_SRC = frozenset({"QtCore", "QtGui", "QtWidgets"})
+QT_ALLOWED_TESTS = QT_ALLOWED_SRC | {"QtTest"}
+
+
+def qt_modules(line: str) -> set[str] | None:
+    """The PySide6 modules a line imports (``None`` if it imports none; ``{""}`` for bare ``PySide6``)."""
+    match = QT_IMPORT.match(line)
+    if match is None:
+        return None
+    if match.group("mod") is not None or (match.group("sub") is None and match.group("names") is None):
+        return {match.group("mod") or ""}
+    if match.group("sub") is not None:
+        return {match.group("sub")}
+    names = match.group("names").strip("() ").split(",")
+    return {name.strip().split(" ")[0] for name in names if name.strip()}
+
+
 _IMPORT_LINTER = (
     "import sys; from importlinter.cli import lint_imports; "
     "sys.exit(lint_imports(config_filename=sys.argv[1], no_cache=True, no_logo=True))"
@@ -145,6 +167,14 @@ def _scan_sources() -> list[str]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if RELOCATION_INTERNALS.search(line):
                 hits.append(f"{path.relative_to(REPO)}:{number}: journals are moved only by storage/recovery.py")
+    for root, allowed in ((SRC, QT_ALLOWED_SRC), (REPO / "tests", QT_ALLOWED_TESTS)):
+        for path in sorted(root.rglob("*.py")):
+            if "probe" in path.parts or "typing_negative" in path.parts:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                modules = qt_modules(line)
+                if modules is not None and not modules <= allowed:
+                    hits.append(f"{path.relative_to(REPO)}:{number}: Qt module outside the allowed set")
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

@@ -171,6 +171,31 @@ def create_quotation(
     session: ProjectSession, document_id: DocumentId, start: int, end: int, *, comment: str = ""
 ) -> QuotationReport:
     """A quotation ``[start, end)`` (code points) on the document's current revision, stored exactly as given."""
+    return _create_quotation(session, document_id, start, end, comment, expected=None)
+
+
+def create_quotation_for_anchor(
+    session: ProjectSession, document_id: DocumentId, anchor: CpRange, *, comment: str = ""
+) -> QuotationReport:
+    """For user-interface selections (Stage 5.3): ``anchor`` was built by ``text.positions.PositionMap`` for the
+    displayed revision. It must belong to the document's current revision (same revision id and text hash);
+    otherwise the selection is stale and is refused with ``REVISION_MISMATCH`` (``reason=stale_selection``)."""
+    if type(anchor) is not CpRange:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_an_anchor"})
+    return _create_quotation(
+        session, document_id, anchor.start, anchor.end, comment, expected=(anchor.revision_id, anchor.text_sha256)
+    )
+
+
+def _create_quotation(
+    session: ProjectSession,
+    document_id: DocumentId,
+    start: int,
+    end: int,
+    comment: str,
+    *,
+    expected: tuple[RevisionId, str] | None,
+) -> QuotationReport:
     store, author = session_store(session)
     now = utc_now()
     with store.transaction() as tx:
@@ -178,6 +203,10 @@ def create_quotation(
         if revision is None:
             raise ValidationError(
                 ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(document_id,), detail={"entity": "document"}
+            )
+        if expected is not None and expected != (revision.id, revision.text_sha256):
+            raise ValidationError(
+                ErrorCode.REVISION_MISMATCH, entity_ids=(document_id,), detail={"reason": "stale_selection"}
             )
         try:
             anchor = CpRange(revision.id, revision.text_sha256, CodePoint(start), CodePoint(end))

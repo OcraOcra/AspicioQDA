@@ -6,3 +6,11 @@
 
 regex==2026.9.29 \
     --hash=sha256:b3e445b66c80b4eb4234e855ce94d9adc183eedbd632816228d89930b91b2c5b
+
+# Qt for the user interface (Stage 5.3, authorized by the user; ADR-001). Official Windows x64 cp310-abi3 wheels from
+# PyPI; SHA-256 computed locally and matched against PyPI's published digests on 2026-11-05. Licence
+# LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (LGPL obligations: docs/roadmap/LGPL_COMPLIANCE_CHECKLIST.md). No
+# network I/O by this project's use (QtCore, QtGui, QtWidgets; QtTest in tests only). PySide6-Addons is not installed.
+PySide6-Essentials==6.12.0     --hash=sha256:c9a95102aa23c1f86516a30d5a9be37552d324eee7e567eb7508973f1218cb42
+# via PySide6-Essentials
+shiboken6==6.12.0     --hash=sha256:a1906cb8116869178c64b6bab52623bbc8b4ceed7b30bfc3c9aa0f6e67f6438e

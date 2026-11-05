@@ -1,0 +1,85 @@
+"""Headless Qt fixtures (Stage 5.3). ``QT_QPA_PLATFORM=offscreen`` is set before any QApplication exists.
+
+Synthetic projects and texts only, under pytest's ``tmp_path``. Every window is closed after its test, which shuts
+its session worker down cooperatively (the worker thread is never terminated).
+"""
+
+import os
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from aspicioqda.ui.main_window import MainWindow
+
+
+@pytest.fixture(scope="session")
+def qapp() -> QApplication:
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+@dataclass
+class FakePrompts:
+    """Scripted answers instead of dialogs."""
+
+    new: tuple[Path, str, str] | None = None
+    open: Path | None = None
+    imports: list[Path] = field(default_factory=list)
+    code_names: list[str] = field(default_factory=list)
+
+    def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
+        return self.new
+
+    def open_project(self, parent: QWidget) -> Path | None:
+        return self.open
+
+    def import_document(self, parent: QWidget) -> Path | None:
+        return self.imports.pop(0) if self.imports else None
+
+    def code_name(self, parent: QWidget) -> str | None:
+        return self.code_names.pop(0) if self.code_names else None
+
+
+def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not reached in time")
+        app.processEvents()
+        time.sleep(0.005)
+    app.processEvents()
+
+
+@pytest.fixture
+def prompts() -> FakePrompts:
+    return FakePrompts()
+
+
+@pytest.fixture
+def window(qapp: QApplication, prompts: FakePrompts) -> Iterator[MainWindow]:
+    win = MainWindow(prompts=prompts)
+    yield win
+    win.close()  # closeEvent: the worker closes any open project on its own thread and ends
+    assert win.worker.isFinished()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+@pytest.fixture
+def wait(qapp: QApplication) -> Callable[[Callable[[], bool]], None]:
+    """Process Qt events until ``predicate()`` holds (bounded)."""
+
+    def run(predicate: Callable[[], bool]) -> None:
+        wait_until(qapp, predicate)
+
+    return run

@@ -1,0 +1,107 @@
+"""Spanish user-facing texts for refusals, warnings and errors (Stage 5.3).
+
+Texts never contain paths, SQL, file names or research content: only fixed sentences, plus the stable error code in
+parentheses for support. Storage and application refusals (expected, the user can act on them) are kept apart from
+internal errors (unexpected; reported as such).
+"""
+
+from typing import Final
+
+from aspicioqda.app.session import BackupWarning
+
+REFUSALS: Final = {
+    "locked": "El proyecto est\u00e1 abierto en otra sesi\u00f3n o en otro equipo.",
+    "recovery_required": "El proyecto necesita una recuperaci\u00f3n tras un cierre inesperado. No se abri\u00f3.",
+    "recovery_pending": "El proyecto tiene una recuperaci\u00f3n pendiente. No se abri\u00f3.",
+    "migration_required": (
+        "El proyecto usa una versi\u00f3n anterior del formato y necesita una migraci\u00f3n. No se abri\u00f3."
+    ),
+    "future_version": (
+        "El proyecto se cre\u00f3 con una versi\u00f3n m\u00e1s reciente de AspicioQDA. No se abri\u00f3."
+    ),
+    "unsupported_location": (
+        "La ubicaci\u00f3n no es compatible (unidad de red, extra\u00edble o carpeta sincronizada)."
+    ),
+    "not_found": "No se encontr\u00f3 el archivo o la carpeta.",
+    "already_exists": "Ya existe un archivo con ese nombre. No se reemplaz\u00f3.",
+    "read_only": "El archivo es de solo lectura.",
+    "access_denied": "No hay permiso para usar ese archivo o carpeta.",
+    "not_a_project": "El archivo no es un proyecto de AspicioQDA.",
+    "damaged": "El proyecto no super\u00f3 la verificaci\u00f3n de integridad. No se abri\u00f3.",
+    "invalid_input": "Los datos indicados no son v\u00e1lidos.",
+    "storage_failure": "No se pudo completar la operaci\u00f3n de almacenamiento.",
+}
+
+CODES: Final = {
+    "VALUE_TOO_LARGE": (
+        "El documento supera el l\u00edmite de tama\u00f1o (8 MiB o 4 000 000 caracteres). No se import\u00f3."
+    ),
+    "UNSUPPORTED_FILE_FORMAT": "El archivo no es un texto UTF-8 v\u00e1lido de tipo .txt o .md. No se import\u00f3.",
+    "INSUFFICIENT_SPACE": "No hay espacio suficiente para la copia de seguridad previa. No se import\u00f3.",
+    "DUPLICATE_NAME": "Ya existe un c\u00f3digo con ese nombre en el mismo nivel.",
+    "DUPLICATE_CODING": "La cita ya tiene ese c\u00f3digo.",
+    "CODE_NOT_CODABLE": "Ese c\u00f3digo no se puede aplicar.",
+    "RANGE_OUT_OF_BOUNDS": "La selecci\u00f3n no es v\u00e1lida para este documento.",
+    "REVISION_MISMATCH": "La selecci\u00f3n ya no corresponde al documento mostrado. Selecci\u00f3nela de nuevo.",
+    "REFERENCE_NOT_FOUND": "El elemento ya no existe.",
+    "NOT_FOUND": "No se encontr\u00f3 el archivo.",
+    "ACCESS_DENIED": "No hay permiso para leer ese archivo.",
+    "CONSTRAINT_VIOLATION": "Los datos indicados no son v\u00e1lidos.",
+    "INVALID_TEXT_VALUE": "El texto indicado no es v\u00e1lido.",
+    "LOCK_LOST": "Se perdi\u00f3 el bloqueo del proyecto. Ci\u00e9rrelo y vuelva a abrirlo.",
+    "PROJECT_BUSY": "Otro programa est\u00e1 usando el proyecto. Int\u00e9ntelo de nuevo.",
+    "DISK_FULL": "El disco est\u00e1 lleno. No se guard\u00f3 el cambio.",
+}
+
+UNSUPPORTED_REASONS: Final = {
+    "invalid_utf8": "El archivo no es UTF-8 v\u00e1lido. No se import\u00f3.",
+    "nul_character": "El archivo contiene un car\u00e1cter nulo (U+0000). No se import\u00f3.",
+    "extension": "Solo se pueden importar archivos .txt y .md.",
+}
+
+SELECTION: Final = {
+    "empty_selection": "Seleccione primero un fragmento del texto.",
+    "stale_binding": "El documento cambi\u00f3; seleccione el fragmento de nuevo.",
+    "display_differs_from_canonical_text": (
+        "El texto mostrado no coincide exactamente con el texto guardado; no se pueden crear citas en este documento."
+    ),
+    "SurrogateInteriorError": "La selecci\u00f3n corta un car\u00e1cter por la mitad. Ajuste la selecci\u00f3n.",
+    "PositionOutOfRangeError": "La selecci\u00f3n queda fuera del texto.",
+    "invalid_range": "La selecci\u00f3n no es v\u00e1lida.",
+    "no_document": "Abra un documento primero.",
+    "no_quotation": "Seleccione primero una cita del documento.",
+    "no_code": "Seleccione primero un c\u00f3digo.",
+}
+
+BACKUP_FAILED: Final = (
+    "Atenci\u00f3n: no se pudo crear ni reutilizar una copia de seguridad verificada al abrir. "
+    "El proyecto est\u00e1 abierto, pero sin esa protecci\u00f3n"
+)
+DISPLAY_PROBLEM: Final = SELECTION["display_differs_from_canonical_text"]
+
+
+def refusal_text(code: str, reason: str | None, refusal_kind: str | None) -> str:
+    """A Spanish sentence for an expected refusal, with the stable code for support."""
+    if refusal_kind is not None and refusal_kind in REFUSALS:
+        text = REFUSALS[refusal_kind]
+    elif code == "UNSUPPORTED_FILE_FORMAT" and reason in UNSUPPORTED_REASONS:
+        text = UNSUPPORTED_REASONS[reason]
+    else:
+        text = CODES.get(code, "No se pudo completar la operaci\u00f3n.")
+    return f"{text} ({code})"
+
+
+def internal_text(code: str) -> str:
+    return f"Error interno inesperado; la operaci\u00f3n no se complet\u00f3. ({code})"
+
+
+def backup_warning_text(warning: BackupWarning) -> str:
+    return f"{BACKUP_FAILED} ({warning.code})."
+
+
+def split_warning_text(start: bool, end: bool) -> str:
+    where = " y ".join(part for part, flag in (("el inicio", start), ("el final", end)) if flag)
+    return (
+        f"Cita creada. Atenci\u00f3n: {where} de la selecci\u00f3n divide un car\u00e1cter compuesto (grafema); "
+        "se guard\u00f3 exactamente como se seleccion\u00f3."
+    )

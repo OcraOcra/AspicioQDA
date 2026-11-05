@@ -18,8 +18,9 @@ def test_no_ignore_missing_imports_anywhere() -> None:
 
 def test_runtime_dependencies_match_runtime_requirements() -> None:
     project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["regex==2026.9.29"]
-    assert _requirement_names(REPO / "requirements" / "runtime.txt") == {"regex"}
+    # Each runtime dependency was approved by the user: regex (Stage 2B), PySide6-Essentials, shiboken6 (5.3).
+    assert project["dependencies"] == ["regex==2026.9.29", "PySide6-Essentials==6.12.0", "shiboken6==6.12.0"]
+    assert _requirement_names(REPO / "requirements" / "runtime.txt") == {"regex", "pyside6-essentials", "shiboken6"}
 
 
 def test_type_stubs_are_development_only() -> None:
