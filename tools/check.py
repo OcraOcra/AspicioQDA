@@ -62,6 +62,12 @@ MARKER_INTERNALS_ALLOWED = frozenset(
     {SRC / "aspicioqda" / "storage" / "recovery_marker.py", SRC / "aspicioqda" / "storage" / "recovery.py"}
 )
 
+# Stage 4.4a-R2: only the inert-journal resolution may open a journal for relocation or move it.
+RELOCATION_INTERNALS = re.compile(r"\b(open_for_relocation|rename_open_file_no_replace)\b")
+RELOCATION_INTERNALS_ALLOWED = frozenset(
+    {SRC / "aspicioqda" / "storage" / "fsops.py", SRC / "aspicioqda" / "storage" / "recovery.py"}
+)
+
 _IMPORT_LINTER = (
     "import sys; from importlinter.cli import lint_imports; "
     "sys.exit(lint_imports(config_filename=sys.argv[1], no_cache=True, no_logo=True))"
@@ -133,6 +139,12 @@ def _scan_sources() -> list[str]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if MARKER_INTERNALS.search(line):
                 hits.append(f"{path.relative_to(REPO)}:{number}: recovery markers change in storage/recovery.py only")
+    for path in sorted(SRC.rglob("*.py")):
+        if path in RELOCATION_INTERNALS_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if RELOCATION_INTERNALS.search(line):
+                hits.append(f"{path.relative_to(REPO)}:{number}: journals are moved only by storage/recovery.py")
     # Invisible or look-alike characters (BOM, ZWJ, line separators, combining marks) must be written as escapes in
     # Python source so reviewers can see them. The section sign used in document references is the only exception.
     for path in sorted(p for d in ("src", "tests", "tools") for p in (REPO / d).rglob("*.py")):

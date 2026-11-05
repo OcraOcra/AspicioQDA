@@ -129,3 +129,14 @@ def test_recovery_markers_change_only_in_the_recovery_procedure() -> None:
         ("storage", "recovery_marker.py"),
         ("storage", "recovery.py"),
     }
+
+
+def test_journal_relocation_is_confined_to_the_inert_resolution() -> None:
+    check = _load_check()
+    for line in ("fd = open_for_relocation(journal_path)", "rename_open_file_no_replace(fd, target)"):
+        assert check.RELOCATION_INTERNALS.search(line), line
+    assert not check.RELOCATION_INTERNALS.search("fd = open_held_reader(journal_path)")
+    assert {p.parts[-2:] for p in check.RELOCATION_INTERNALS_ALLOWED} == {
+        ("storage", "fsops.py"),
+        ("storage", "recovery.py"),
+    }

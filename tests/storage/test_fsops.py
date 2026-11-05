@@ -1,5 +1,6 @@
 """The shared file-system helpers (Stage 4, Step 4.1a): behaviour moved unchanged out of ``storage.project_file``."""
 
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -87,3 +88,40 @@ def test_reparse_points_are_recognized(tmp_path: Path) -> None:
     junction = tmp_path / "junction"
     _winapi.CreateJunction(str(target), str(junction))
     assert is_reparse_point(os.lstat(junction))
+
+
+# --- Stage 4.4a-R2: moving a held file through its own handle ----------------------------------------------------
+
+
+def test_a_file_held_for_relocation_is_moved_through_its_handle_without_replacing(tmp_path: Path) -> None:
+    source = tmp_path / "p-journal"
+    source.write_bytes(b"\x00" * 512 + b"datos")
+    (tmp_path / "aside").mkdir()
+    taken = tmp_path / "aside" / "taken"
+    taken.write_bytes(b"x")
+    fd = fsops.open_for_relocation(source)
+    try:
+        identity = os.fstat(fd).st_ino
+        with pytest.raises(PermissionError):  # nobody else may write, rename or delete it meanwhile
+            open(source, "r+b").close()
+        with pytest.raises(PermissionError):
+            os.rename(source, tmp_path / "x")
+        with pytest.raises(PermissionError):
+            os.remove(source)
+        with pytest.raises(FileExistsError):
+            fsops.rename_open_file_no_replace(fd, taken)
+        assert taken.read_bytes() == b"x"
+        target = tmp_path / "aside" / "journal.inert"
+        fsops.rename_open_file_no_replace(fd, target)
+        assert os.fstat(fd).st_ino == identity == os.lstat(target).st_ino and not source.exists()
+        assert fsops.sha256_of_descriptor(fd)[1] == hashlib.sha256(b"\x00" * 512 + b"datos").hexdigest()
+    finally:
+        os.close(fd)
+
+
+def test_relocation_is_refused_while_another_handle_lacks_delete_sharing(tmp_path: Path) -> None:
+    source = tmp_path / "p-journal"
+    source.write_bytes(b"y")
+    with open(source, "rb"), pytest.raises(PermissionError):
+        fsops.open_for_relocation(source)
+    os.close(fsops.open_for_relocation(source))  # once released, it can be held

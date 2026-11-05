@@ -4,6 +4,8 @@
   ``storage.project_file``, where project creation uses it).
 - ``remove_own_files``: best-effort removal of files the caller itself created; it never raises and never hides the
   caller's original error.
+- ``open_for_relocation`` / ``rename_open_file_no_replace``: hold a file against writers, renames and deletes and
+  move that very handle without replacing anything (Stage 4.4a-R2 inert-journal resolution only).
 - ``FileIdentity`` / ``identity_of`` / ``is_reparse_point``: the volume and file index of a ``stat`` result and its
   reparse-point flag, used to prove that a path and an open handle refer to the same file object.
 
@@ -13,6 +15,7 @@ Nothing here decides policy. Errors are typed and content-free (no paths).
 import errno
 import os
 import stat
+import struct
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
@@ -81,6 +84,12 @@ _ERROR_FILE_NOT_FOUND: Final = 2
 _ERROR_PATH_NOT_FOUND: Final = 3
 _ERROR_ACCESS_DENIED: Final = 5
 _ERROR_SHARING_VIOLATION: Final = 32
+_ERROR_FILE_EXISTS: Final = 80
+_ERROR_ALREADY_EXISTS: Final = 183
+_GENERIC_READ: Final = 0x8000_0000
+_DELETE: Final = 0x0001_0000
+_FILE_RENAME_INFO: Final = 3
+_RENAME_HEADER: Final = 20
 
 
 def open_held_reader(path: Path) -> int:
@@ -91,6 +100,19 @@ def open_held_reader(path: Path) -> int:
     stand in for the file. Raises ``FileNotFoundError``, ``PermissionError`` (access denied, or another handle
     already has write, rename or delete access: ``errno`` is ``EBUSY`` then) or ``OSError``. Close with ``os.close``.
     """
+    return _open_shared_read(path, _GENERIC_READ)
+
+
+def open_for_relocation(path: Path) -> int:
+    """Like ``open_held_reader``, with delete access as well, so ``rename_open_file_no_replace`` can move the file.
+
+    While the descriptor is open no other handle may write, rename or delete the file; and the open itself fails
+    (``PermissionError``, ``EBUSY``) if any other handle already holds the file without sharing delete access.
+    """
+    return _open_shared_read(path, _GENERIC_READ | _DELETE)
+
+
+def _open_shared_read(path: Path, access: int) -> int:
     if sys.platform == "win32":
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         create = kernel32.CreateFileW
@@ -104,8 +126,8 @@ def open_held_reader(path: Path) -> int:
             wintypes.HANDLE,
         )
         create.restype = wintypes.HANDLE
-        generic_read, share_read, open_existing, open_reparse_point = 0x8000_0000, 0x1, 3, 0x0020_0000
-        handle = create(os.fspath(path), generic_read, share_read, None, open_existing, open_reparse_point, None)
+        share_read, open_existing, open_reparse_point = 0x1, 3, 0x0020_0000
+        handle = create(os.fspath(path), access, share_read, None, open_existing, open_reparse_point, None)
         if handle is None or handle == wintypes.HANDLE(-1).value:
             error = ctypes.get_last_error()
             if error in (_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND):
@@ -121,6 +143,34 @@ def open_held_reader(path: Path) -> int:
             kernel32.CloseHandle(wintypes.HANDLE(handle))
             raise
     raise OSError(errno.ENOSYS, "held readers need Windows share modes")  # pragma: no cover
+
+
+def rename_open_file_no_replace(fd: int, target: Path) -> None:
+    """Move the file open as ``fd`` (from ``open_for_relocation``) to ``target`` through that same handle.
+
+    ``SetFileInformationByHandle(FileRenameInfo)`` with ``ReplaceIfExists`` false: the very file that was opened and
+    checked is moved, nothing at ``target`` is replaced (``FileExistsError``), and its identity and bytes are
+    unchanged. ``target`` must be an absolute path on the same volume. Raises ``OSError`` on any failure.
+    """
+    if sys.platform == "win32":
+        name = os.fspath(target).encode("utf-16-le")
+        info = ctypes.create_string_buffer(_RENAME_HEADER + len(name) + 2)
+        # FILE_RENAME_INFO on x64: ReplaceIfExists/Flags (4) + padding (4), RootDirectory (8), FileNameLength (4).
+        struct.pack_into("<IIQI", info, 0, 0, 0, 0, len(name))
+        ctypes.memmove(ctypes.addressof(info) + _RENAME_HEADER, name, len(name))
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        set_info = kernel32.SetFileInformationByHandle
+        set_info.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+        set_info.restype = wintypes.BOOL
+        if not set_info(msvcrt.get_osfhandle(fd), _FILE_RENAME_INFO, info, len(info)):
+            error = ctypes.get_last_error()
+            if error in (_ERROR_ALREADY_EXISTS, _ERROR_FILE_EXISTS):
+                raise FileExistsError(errno.EEXIST, "target exists")
+            if error in (_ERROR_ACCESS_DENIED, _ERROR_SHARING_VIOLATION):
+                raise PermissionError(errno.EACCES, "rename refused")
+            raise OSError(errno.EIO, "rename failed")
+        return
+    raise OSError(errno.ENOSYS, "handle renames are Windows-specific")  # pragma: no cover
 
 
 def sha256_of_descriptor(fd: int) -> tuple[int, str]:

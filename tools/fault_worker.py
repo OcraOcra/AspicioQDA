@@ -192,12 +192,32 @@ def recover(project: Path, variant: str) -> None:
     say("DONE ok")
 
 
+def resolve(project: Path, variant: str) -> None:
+    """The explicit inert-journal resolution, stopped at one of its phases."""
+    lock = lock_for(project)
+    inspection = recovery.inspect_journal(project, lock=lock)
+    if inspection.state is not recovery.JournalState.INERT_JOURNAL:
+        say(f"DONE not_inert_{inspection.state.value}")
+        return
+    authorization = recovery.approve_inert_resolution(inspection, lock=lock)
+    target = {
+        "after_preservation": "_publish_marker",
+        "after_marker": "rename_open_file_no_replace",
+        "after_move": "open_pending_for_verification",
+        "before_finalize": "_finalize_marker",
+    }[variant]
+    wrap(recovery, target, before=variant)
+    recovery.resolve_inert_journal(project, lock=lock, authorization=authorization)
+    say("DONE ok")
+
+
 SCENARIOS: dict[str, Callable[[Path, str], None]] = {
     "write": write,
     "create": create,
     "backup": make_backup,
     "migrate": migrate,
     "recover": recover,
+    "resolve": resolve,
     "disk_full": lambda project, variant: disk_full(project),
 }
 

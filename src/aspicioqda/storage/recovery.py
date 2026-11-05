@@ -70,6 +70,20 @@ project whose journal is gone can be finalized later:
    companion files, the same project file and digest, the same marker, the preservation re-hashed and unchanged) and
    removes exactly that marker. Any difference refuses (``RECOVERY_REFUSED``) and leaves the marker.
 
+**Inert-journal resolution (ADR-004 inert-journal amendment; Stage 4.4a-R2).** A journal SQLite does not report hot
+(typically a writer killed before COMMIT with no page written to the project file) is never touched automatically. It
+may be set aside only by ``inspect_journal`` (``INERT_JOURNAL``) -> ``approve_inert_resolution`` (its own single-use
+authorization) -> ``resolve_inert_journal``: on the validated runtime, a fresh classification; then, while SQLite's
+lock bytes are held **and** the journal is held by one handle with read and delete access that shares only reading,
+revalidation of identities, sizes, times and digests, the mandatory forensic preservation, the marker (kind
+``inert_resolution_pending``), and the move of that same handle into an exclusively created
+``<project>.recovery/set-aside-<preservation>/journal.inert`` without replacement; its identity and digest are checked
+again. Then the full verification of ``recover_project`` step f, the evidence and the set-aside journal, and only then
+the marker's removal: ``INERT_JOURNAL_SET_ASIDE``. Any failure after the marker's publication is
+``SET_ASIDE_NOT_VERIFIED`` with the marker, the preservation and the journal kept; the later verification and its
+separate approval finalize such a project, and also require the set-aside journal to equal the preserved one. The
+journal's bytes are never edited, it is never deleted and SQLite's rollback is never simulated.
+
 **SQLite runtime (fail-closed; ADR-004 *Recovery runtime policy*).** SQLite before 3.53.3 lacks the fix for the
 2026-06-24 report that a crafted hot journal can make the rollback delete an arbitrary file (check-ins ``6d8da8861c``
 / ``9471fa2c9c``). Recovery therefore runs only on a validated runtime: ``recover_project`` calls
@@ -90,7 +104,7 @@ import threading
 import uuid
 import weakref
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -111,9 +125,11 @@ from aspicioqda.storage.fsops import (
     FileIdentity,
     identity_of,
     is_reparse_point,
+    open_for_relocation,
     open_held_reader,
     release_sqlite_lock_bytes,
     rename_no_replace,
+    rename_open_file_no_replace,
     sha256_of_descriptor,
     try_hold_sqlite_lock_bytes,
 )
@@ -123,6 +139,8 @@ from aspicioqda.storage.location import canonical_project_path, require_supporte
 from aspicioqda.storage.locking import ProjectLock, require_lock
 from aspicioqda.storage.migrations import PRODUCTION_MIGRATIONS, MigrationRegistry
 from aspicioqda.storage.recovery_marker import (
+    INERT_MARKER_KIND,
+    MARKER_KIND,
     MarkerState,
     inspect_marker,
     is_preservation_name,
@@ -245,6 +263,8 @@ class Evidence:
     manifest: FileState
     database: FileState
     journal: FileState
+    #: For an inert-journal resolution: the set-aside journal (identity, time, digest), else ``None``.
+    set_aside: FileState | None = None
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
@@ -268,6 +288,8 @@ class PendingVerification:
     project_path: Path = field(repr=False)
     serial: str = field(repr=False)
     _lock: ProjectLock = field(repr=False)
+    #: ``recovery_pending`` (a hot-journal rollback) or ``inert_resolution_pending`` (an inert journal set aside).
+    marker_kind: str = MARKER_KIND
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
@@ -518,9 +540,9 @@ def recover_project(
     )
 
 
-def _publish_marker(project: Path, preservation: Preservation) -> MarkerState:
+def _publish_marker(project: Path, preservation: Preservation, kind: str = MARKER_KIND) -> MarkerState:
     try:
-        return publish_marker(project, preservation.folder_name, utc_now())
+        return publish_marker(project, preservation.folder_name, utc_now(), kind)
     except AppError as exc:
         raise _refuse("marker_publication_failed", cause=exc.code.value) from None
 
@@ -702,9 +724,6 @@ def _preserve(
 ) -> Preservation:
     """Copy the approved pair under SQLite's lock bytes, verify it and publish it (see the module docstring)."""
     journal_path = companion_path(project, _JOURNAL)
-    created: list[tuple[Path, FileIdentity]] = []
-    folder_identity: FileIdentity | None = None
-    published = False
     try:
         fd = os.open(project, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except OSError:
@@ -720,25 +739,59 @@ def _preserve(
         if not (_stat_matches(project, approved.database) and _stat_matches(journal_path, approved.journal)):
             raise _refuse("state_changed")
         try:
+            journal_fd = open_held_reader(journal_path)  # nobody may write, rename or delete it meanwhile
+        except OSError:
+            raise _refuse("preservation_failed") from None
+        try:
+            return _preserve_pair(
+                project, fd, journal_fd, approved.database, approved.journal, partial, final, provisional, _PROBE_HOT
+            )
+        finally:
+            os.close(journal_fd)
+    finally:
+        try:
+            if held:
+                release_sqlite_lock_bytes(fd)
+        finally:
+            os.close(fd)
+
+
+_PROBE_HOT: Final = "SQLITE_READONLY_ROLLBACK"
+_PROBE_INERT: Final = "SQLITE_OK"
+
+
+def _preserve_pair(
+    project: Path,
+    fd: int,
+    journal_fd: int,
+    database: FileState,
+    journal: FileState,
+    partial: Path,
+    final: Path,
+    provisional: int | None,
+    probe: str,
+) -> Preservation:
+    """Copy both files from the caller's held handles, compare everything with the approved state, write the manifest
+    and publish the folder. The caller holds SQLite's lock bytes and the journal handle; own files are removed on
+    failure."""
+    journal_path = companion_path(project, _JOURNAL)
+    created: list[tuple[Path, FileIdentity]] = []
+    folder_identity: FileIdentity | None = None
+    published = False
+    try:
+        try:
             os.mkdir(partial)
             folder_identity = identity_of(os.lstat(partial))
             database_copy = _copy(fd, partial / DATABASE_COPY, created)
-            journal_fd = open_held_reader(journal_path)  # nobody may write, rename or delete it meanwhile
-            try:
-                journal_copy = _copy(journal_fd, partial / JOURNAL_COPY, created)
-                live = (sha256_of_descriptor(fd), sha256_of_descriptor(journal_fd))
-            finally:
-                os.close(journal_fd)
+            journal_copy = _copy(journal_fd, partial / JOURNAL_COPY, created)
+            live = (sha256_of_descriptor(fd), sha256_of_descriptor(journal_fd))
             copies = (_digest_file(partial / DATABASE_COPY), _digest_file(partial / JOURNAL_COPY))
         except OSError:
             raise _refuse("preservation_failed") from None
-        expected = (
-            (approved.database.size, approved.database.sha256),
-            (approved.journal.size, approved.journal.sha256),
-        )
+        expected = ((database.size, database.sha256), (journal.size, journal.sha256))
         if (database_copy, journal_copy) != expected or live != expected or copies != expected:
             raise _refuse("state_changed")
-        if not (_stat_matches(project, approved.database) and _stat_matches(journal_path, approved.journal)):
+        if not (_stat_matches(project, database) and _stat_matches(journal_path, journal)):
             raise _refuse("state_changed")
         created_at = utc_now()
         manifest = {
@@ -746,11 +799,11 @@ def _preserve(
             "kind": "forensic_preservation",
             "not_a_backup": True,
             "created_at": created_at,
-            "database": {"file": DATABASE_COPY, "size": approved.database.size, "sha256": approved.database.sha256},
-            "journal": {"file": JOURNAL_COPY, "size": approved.journal.size, "sha256": approved.journal.sha256},
+            "database": {"file": DATABASE_COPY, "size": database.size, "sha256": database.sha256},
+            "journal": {"file": JOURNAL_COPY, "size": journal.size, "sha256": journal.sha256},
             "provisional_user_version": provisional,
             "sqlite_version": sqlite3.sqlite_version,
-            "probe": "SQLITE_READONLY_ROLLBACK",
+            "probe": probe,
         }
         data = json.dumps(manifest, sort_keys=True, indent=1, ensure_ascii=True).encode("ascii") + b"\n"
         try:
@@ -761,25 +814,11 @@ def _preserve(
         except StorageError as exc:
             raise _refuse("preservation_failed", cause=exc.code.value) from None
         published = True
-        return Preservation(
-            final.name,
-            approved.database.size,
-            approved.database.sha256,
-            approved.journal.size,
-            approved.journal.sha256,
-            created_at,
-            final,
-        )
+        return Preservation(final.name, database.size, database.sha256, journal.size, journal.sha256, created_at, final)
     except BaseException as exc:
         if not published and _remove_own(partial, created, folder_identity) and isinstance(exc, AppError):
             raise type(exc)(exc.code, entity_ids=exc.entity_ids, detail={**exc.detail, "orphan_left": True}) from None
         raise
-    finally:
-        try:
-            if held:
-                release_sqlite_lock_bytes(fd)
-        finally:
-            os.close(fd)
 
 
 # --- verification ---------------------------------------------------------------------------------------------------
@@ -926,7 +965,7 @@ def _manifest_record(path: Path) -> tuple[tuple[int, str], tuple[int, str]]:
         or manifest["not_a_backup"] is not True
         or type(manifest["created_at"]) is not str
         or type(manifest["sqlite_version"]) is not str
-        or manifest["probe"] != "SQLITE_READONLY_ROLLBACK"
+        or manifest["probe"] not in {_PROBE_HOT, _PROBE_INERT}
         or not (manifest["provisional_user_version"] is None or type(manifest["provisional_user_version"]) is int)
     ):
         raise _refuse("preservation_manifest_invalid")
@@ -998,10 +1037,23 @@ def _pending_preconditions(project: Path) -> tuple[MarkerState, Evidence]:
         raise _refuse("journal_present")  # a remaining journal needs a separately authorized restart procedure
     if not marker.recognized or marker.preservation is None:
         raise _refuse("marker_unrecognized")
-    evidence = _check_preservation(project, marker.preservation)
+    evidence = _pending_evidence(project, marker)
     if _plain(project) is None:
         raise _refuse("project_file")
     return marker, evidence
+
+
+def _pending_evidence(project: Path, marker: MarkerState) -> Evidence:
+    """The preservation named by ``marker``, fully verified; for an inert-journal resolution also the set-aside
+    journal, which must be the preserved journal byte for byte."""
+    assert marker.preservation is not None
+    evidence = _check_preservation(project, marker.preservation)
+    if marker.kind == INERT_MARKER_KIND:
+        aside = _set_aside_state(project, marker.preservation)
+        if (aside.size, aside.sha256) != (evidence.journal.size, evidence.journal.sha256):
+            raise _refuse("set_aside_journal_mismatch")
+        evidence = replace(evidence, set_aside=aside)
+    return evidence
 
 
 def verify_pending_recovery(
@@ -1043,6 +1095,7 @@ def verify_pending_recovery(
         project,
         uuid.uuid4().hex,
         lock,
+        marker.kind or MARKER_KIND,
     )
     with _GUARD:
         _VERIFICATIONS[verification.serial] = verification
@@ -1123,6 +1176,269 @@ def _same_evidence(project: Path, marker: MarkerState, expected: Evidence) -> bo
     if marker.preservation is None:
         return False
     try:
-        return _check_preservation(project, marker.preservation) == expected
+        return _pending_evidence(project, marker) == expected
     except AppError:
         return False
+
+
+# --- inert-journal resolution (ADR-004 A5b inert-journal amendment; Stage 4.4a-R2) ------------------------------
+
+SET_ASIDE_PREFIX: Final = "set-aside-"
+SET_ASIDE_JOURNAL: Final = "journal.inert"
+
+
+class InertResolutionStatus(StrEnum):
+    #: The inert journal was moved aside unchanged, every check passed and the marker was removed.
+    SET_ASIDE = "inert_journal_set_aside"
+    #: Something after the marker's publication failed or could not be verified: the project stays blocked.
+    NOT_VERIFIED = "set_aside_not_verified"
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
+class InertResolutionAuthorization:
+    """Approval of one inspected ``INERT_JOURNAL`` state. Single-use; never valid for a hot-journal recovery."""
+
+    serial: str
+    inspection_serial: str
+    database: FileState
+    journal: FileState
+    project_path: Path = field(repr=False)
+    _lock: ProjectLock = field(repr=False)
+    _key: object = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self._key is not _AUTHORIZATION_KEY:
+            raise InternalError(ErrorCode.RECOVERY_AUTHORIZATION_INVALID, detail={"reason": "not_issued"})
+
+
+@dataclass(frozen=True, slots=True)
+class InertResolutionOutcome:
+    """The result of an executed inert-journal resolution (refusals raise ``RECOVERY_REFUSED`` instead).
+
+    ``journal_set_aside`` says whether the journal was moved; it is never inferred from its original path being empty.
+    Setting an inert journal aside is not a SQLite rollback, and neither outcome proves historical authenticity.
+    """
+
+    status: InertResolutionStatus
+    reason: str | None
+    cause: str | None
+    preservation: Preservation
+    journal_set_aside: bool
+    committed_version: int | None
+    migration_required: bool
+    review_findings: int
+    marker: MarkerDisposition
+
+
+_INERT_AUTHORIZATIONS: Final[weakref.WeakValueDictionary[str, InertResolutionAuthorization]] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def set_aside_path(project: Path, preservation_name: str) -> Path:
+    """Where a resolution moves the inert journal: ``<project>.recovery/set-aside-<preservation>/journal.inert``."""
+    return companion_path(project, RECOVERY_SUFFIX) / f"{SET_ASIDE_PREFIX}{preservation_name}" / SET_ASIDE_JOURNAL
+
+
+def approve_inert_resolution(inspection: JournalInspection, *, lock: ProjectLock) -> InertResolutionAuthorization:
+    """Bind one ``INERT_JOURNAL`` inspection into a single-use authorization (Stage 5 puts the user's confirmation
+    first). A hot inspection is refused here, as an inert one is refused by ``approve_recovery``."""
+    if type(inspection) is not JournalInspection:
+        raise _invalid("not_an_inspection")
+    with _GUARD:
+        if _INSPECTIONS.get(getattr(inspection, "serial", "")) is not inspection:
+            raise _invalid("not_an_inspection")
+    require_lock(lock, inspection.project_path)
+    if inspection._lock is not lock:
+        raise _invalid("other_lock")
+    if inspection.state is not JournalState.INERT_JOURNAL or inspection.database is None or inspection.journal is None:
+        raise _refuse("not_inert", state=inspection.state.value)
+    with _GUARD:
+        if inspection.serial in _APPROVED:
+            raise _invalid("already_approved")
+        _APPROVED.add(inspection.serial)
+        authorization = InertResolutionAuthorization(
+            uuid.uuid4().hex,
+            inspection.serial,
+            inspection.database,
+            inspection.journal,
+            inspection.project_path,
+            lock,
+            _key=_AUTHORIZATION_KEY,
+        )
+        _INERT_AUTHORIZATIONS[authorization.serial] = authorization
+    return authorization
+
+
+def _consume_inert(authorization: InertResolutionAuthorization) -> InertResolutionAuthorization:
+    if (
+        type(authorization) is not InertResolutionAuthorization
+        or getattr(authorization, "_key", None) is not _AUTHORIZATION_KEY
+    ):
+        raise _invalid("not_issued")
+    with _GUARD:
+        if _INERT_AUTHORIZATIONS.get(getattr(authorization, "serial", "")) is not authorization:
+            raise _invalid("not_issued")
+        if authorization.serial in _USED:
+            raise _invalid("already_used")
+        _USED.add(authorization.serial)
+    return authorization
+
+
+def resolve_inert_journal(
+    path: Path,
+    *,
+    lock: ProjectLock,
+    authorization: InertResolutionAuthorization,
+    registry: MigrationRegistry = PRODUCTION_MIGRATIONS,
+) -> InertResolutionOutcome:
+    """Preserve, set the inert journal aside through its held handle, verify, finalize (see the module docstring).
+
+    Refusals before the marker's publication raise ``StorageError(RECOVERY_REFUSED)`` with nothing moved. From the
+    marker's publication on, every failure returns ``NOT_VERIFIED`` and leaves the marker, the preservation and the
+    journal (in place or set aside): the project stays blocked.
+    """
+    project = canonical_project_path(path)
+    require_lock(lock, project)
+    require_validated_recovery_runtime()  # the classification relies on the validated SQLite
+    approved = _consume_inert(authorization)
+    if not same_project_path(approved.project_path, project) or approved._lock is not lock:
+        raise _invalid("other_project_or_lock")
+    current = _inspect(project, lock)  # a fresh read-only classification
+    if current.state is not JournalState.INERT_JOURNAL:
+        raise _refuse("not_inert", state=current.state.value)
+    if (current.database, current.journal) != (approved.database, approved.journal):
+        raise _refuse("state_changed")
+    if not os.access(project, os.W_OK):
+        raise _refuse("read_only")
+    folder = companion_path(project, RECOVERY_SUFFIX)
+    now = datetime.now(UTC)
+    stamp = f"{now:%Y%m%dT%H%M%S}{now.microsecond // 1000:03d}Z-{uuid.uuid4().hex[:8]}"
+    partial, final = folder / f".partial-{stamp}", folder / stamp
+    _check_lengths(partial, final)
+    if _utf16(set_aside_path(project, stamp)) > MAX_PATH_UTF16:
+        raise _refuse("path_too_long")
+    _prepare_folder(folder)
+    _check_space(folder, approved.database.size + approved.journal.size)
+    return _resolve_under_locks(project, lock, approved, registry, partial, final, current.provisional_version)
+
+
+def _resolve_under_locks(
+    project: Path,
+    lock: ProjectLock,
+    approved: InertResolutionAuthorization,
+    registry: MigrationRegistry,
+    partial: Path,
+    final: Path,
+    provisional: int | None,
+) -> InertResolutionOutcome:
+    journal_path = companion_path(project, _JOURNAL)
+    target = set_aside_path(project, final.name)
+    preservation: Preservation | None = None
+    marker: MarkerState | None = None
+    moved = False
+
+    def not_verified(reason: str, *, cause: str | None = None, committed: int | None = None) -> InertResolutionOutcome:
+        assert preservation is not None
+        return InertResolutionOutcome(
+            InertResolutionStatus.NOT_VERIFIED, reason, cause, preservation, moved, committed, False, 0, "retained"
+        )
+
+    try:
+        fd = os.open(project, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except OSError:
+        raise _refuse("preservation_failed") from None
+    held = False
+    journal_fd: int | None = None
+    try:
+        try:
+            held = try_hold_sqlite_lock_bytes(fd)  # no SQLite connection can read, write or create a journal now
+        except OSError:
+            raise _refuse("preservation_failed") from None
+        if not held:
+            raise _refuse("sqlite_lock_held")
+        try:
+            journal_fd = open_for_relocation(journal_path)  # no writer, rename or delete by anyone else from here
+        except PermissionError:
+            raise _refuse("journal_in_use") from None
+        except OSError:
+            raise _refuse("state_changed") from None
+        opened = os.fstat(journal_fd)
+        if (identity_of(opened), opened.st_size, opened.st_mtime_ns) != (
+            approved.journal.identity,
+            approved.journal.size,
+            approved.journal.mtime_ns,
+        ) or not _stat_matches(project, approved.database):
+            raise _refuse("state_changed")
+        preservation = _preserve_pair(
+            project, fd, journal_fd, approved.database, approved.journal, partial, final, provisional, _PROBE_INERT
+        )
+        marker = _publish_marker(project, preservation, INERT_MARKER_KIND)  # before the journal's location changes
+        # --- from here on the marker blocks the project; nothing is reported as a refusal any more ---
+        try:
+            os.mkdir(target.parent)  # exclusive: never an existing folder
+            rename_open_file_no_replace(journal_fd, target)  # the very handle that was verified and preserved
+        except OSError:
+            return not_verified("relocation_failed")
+        moved = True
+        size, digest = sha256_of_descriptor(journal_fd)
+        info = _plain(target)
+        if (
+            identity_of(os.fstat(journal_fd)) != approved.journal.identity
+            or (size, digest) != (approved.journal.size, approved.journal.sha256)
+            or info is None
+            or identity_of(info) != approved.journal.identity
+            or os.path.lexists(journal_path)
+        ):
+            return not_verified("set_aside_check_failed")
+    finally:
+        try:
+            if journal_fd is not None:
+                os.close(journal_fd)
+        finally:
+            try:
+                if held:
+                    release_sqlite_lock_bytes(fd)
+            finally:
+                os.close(fd)
+    assert preservation is not None and marker is not None  # every earlier path returned or raised
+    checked = _verify(project, lock, registry, marker)
+    if checked.reason is not None:
+        return not_verified(checked.reason, cause=checked.cause, committed=checked.committed_version)
+    if not _evidence_matches(project, preservation) or not _set_aside_matches(project, final.name, approved.journal):
+        return not_verified("preservation_unverified", committed=checked.committed_version)
+    if not _finalize_marker(project, marker):
+        return not_verified("marker_removal_failed", committed=checked.committed_version)
+    return InertResolutionOutcome(
+        InertResolutionStatus.SET_ASIDE,
+        None,
+        None,
+        preservation,
+        True,
+        checked.committed_version,
+        checked.migration_required,
+        checked.review_findings,
+        "removed",
+    )
+
+
+def _set_aside_state(project: Path, preservation_name: str) -> FileState:
+    """The set-aside journal, verified as one plain file and re-hashed while held (refuses otherwise)."""
+    folder = set_aside_path(project, preservation_name).parent
+    if not os.path.lexists(folder):
+        raise _refuse("set_aside_journal_missing")
+    if not _real_directory(folder):
+        raise _refuse("set_aside_unsafe")
+    try:
+        return _held_state(folder / SET_ASIDE_JOURNAL)
+    except StorageError as exc:
+        reason = exc.detail.get("reason")
+        raise _refuse("set_aside_journal_missing" if reason == "preservation_missing" else "set_aside_unsafe") from None
+
+
+def _set_aside_matches(project: Path, preservation_name: str, journal: FileState) -> bool:
+    try:
+        state = _set_aside_state(project, preservation_name)
+    except AppError:
+        return False
+    return (state.identity, state.size, state.sha256) == (journal.identity, journal.size, journal.sha256)

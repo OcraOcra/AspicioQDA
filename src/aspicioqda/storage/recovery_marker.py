@@ -12,7 +12,9 @@ may roll a journal back. It is **not** a backup and not part of the forensic pre
   replacing anything. If anything fails, only that temporary file (still the same file object) is removed and the
   error is raised; an existing object is never overwritten or removed. The directory entry itself is not flushed
   separately: power-loss durability is not claimed beyond the storage stack's flush requests.
-- **Content**: a format version, a creation time and the generated name of the preservation folder. No research data,
+- **Content**: a format version, the kind (``recovery_pending`` for a hot-journal rollback,
+  ``inert_resolution_pending`` for an inert-journal resolution), a creation time and the generated name of the
+  preservation folder. No research data,
   project or author name, path or account name. The content never authorizes a recovery or a finalization by itself.
 - **Removal** (``remove_marker``) only of the exact expected file (identity, size, modification time and SHA-256),
   and only when the recovery procedure asks for it (ADR-004 *Removal*). Nothing else here removes a marker.
@@ -40,7 +42,11 @@ from aspicioqda.storage.header import companion_path
 
 MARKER_SUFFIX: Final = ".recovery-pending"
 MARKER_FORMAT: Final = 1
+#: A pending hot-journal rollback (Stage 4.3b).
 MARKER_KIND: Final = "recovery_pending"
+#: A pending inert-journal resolution (Stage 4.4a-R2): never mistaken for a pending rollback.
+INERT_MARKER_KIND: Final = "inert_resolution_pending"
+MARKER_KINDS: Final = frozenset({MARKER_KIND, INERT_MARKER_KIND})
 _PARTIAL: Final = ".partial-"
 _MAX_MARKER_BYTES: Final = 4096
 _KEYS: Final = frozenset({"format", "kind", "created_at", "preservation"})
@@ -62,6 +68,8 @@ class MarkerState:
     size: int
     mtime_ns: int
     sha256: str | None
+    #: ``recovery_pending`` or ``inert_resolution_pending`` for a recognized marker, else ``None``.
+    kind: str | None = None
 
 
 def marker_path(project: Path) -> Path:
@@ -101,12 +109,12 @@ def is_preservation_name(name: object) -> bool:
     )
 
 
-def encode_marker(preservation: str, created_at: str) -> bytes:
-    content = {"format": MARKER_FORMAT, "kind": MARKER_KIND, "created_at": created_at, "preservation": preservation}
+def encode_marker(preservation: str, created_at: str, kind: str = MARKER_KIND) -> bytes:
+    content = {"format": MARKER_FORMAT, "kind": kind, "created_at": created_at, "preservation": preservation}
     return json.dumps(content, sort_keys=True, indent=1, ensure_ascii=True).encode("ascii") + b"\n"
 
 
-def _decode(data: bytes) -> tuple[str, str] | None:
+def _decode(data: bytes) -> tuple[str, str, str] | None:
     if len(data) > _MAX_MARKER_BYTES:
         return None
     try:
@@ -118,13 +126,13 @@ def _decode(data: bytes) -> tuple[str, str] | None:
         or set(content) != _KEYS
         or content["format"] != MARKER_FORMAT
         or type(content["format"]) is not int
-        or content["kind"] != MARKER_KIND
+        or content["kind"] not in MARKER_KINDS
         or type(content["created_at"]) is not str
         or not 0 < len(content["created_at"]) <= 40
         or not is_preservation_name(content["preservation"])
     ):
         return None
-    return content["preservation"], content["created_at"]
+    return content["preservation"], content["created_at"], content["kind"]
 
 
 def inspect_marker(project: Path) -> MarkerState | None:
@@ -156,23 +164,23 @@ def inspect_marker(project: Path) -> MarkerState | None:
     if identity_of(opened) != identity_of(info):
         return MarkerState(False, None, None, identity_of(info), info.st_size, info.st_mtime_ns, None)
     decoded = _decode(data) if size <= _MAX_MARKER_BYTES else None
-    preservation, created_at = decoded if decoded is not None else (None, None)
+    preservation, created_at, kind = decoded if decoded is not None else (None, None, None)
     return MarkerState(
-        decoded is not None, preservation, created_at, identity_of(opened), size, opened.st_mtime_ns, digest
+        decoded is not None, preservation, created_at, identity_of(opened), size, opened.st_mtime_ns, digest, kind
     )
 
 
-def publish_marker(project: Path, preservation: str, created_at: str) -> MarkerState:
+def publish_marker(project: Path, preservation: str, created_at: str, kind: str = MARKER_KIND) -> MarkerState:
     """Publish a new marker (see the module docstring). Never replaces anything; returns the published state.
 
     Raises ``StorageError`` (``ALREADY_EXISTS``, ``ACCESS_DENIED``, ``IO_FAILURE``): the marker was not published by
     this call (an object that already existed at its path is left alone and still blocks).
     """
-    if not is_preservation_name(preservation):
+    if not is_preservation_name(preservation) or kind not in MARKER_KINDS:
         raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "marker_content"})
     final = marker_path(project)
     temporary = companion_path(project, f"{MARKER_SUFFIX}{_PARTIAL}{uuid.uuid4().hex[:16]}")
-    data = encode_marker(preservation, created_at)
+    data = encode_marker(preservation, created_at, kind)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
     try:
         fd = os.open(temporary, flags, 0o600)
@@ -201,7 +209,7 @@ def publish_marker(project: Path, preservation: str, created_at: str) -> MarkerS
         if not published and identity is not None:
             _remove_exact(temporary, identity)
     state = inspect_marker(project)
-    if state is None or not state.recognized or state.identity != identity:
+    if state is None or not state.recognized or state.identity != identity or state.kind != kind:
         raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "marker_not_as_published"})
     return state
 

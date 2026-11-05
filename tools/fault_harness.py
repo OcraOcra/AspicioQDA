@@ -577,10 +577,11 @@ def content(path: Path, max_user_version: int = 1) -> dict[str, Any]:
 
 def files(path: Path) -> dict[str, Any]:
     from aspicioqda.storage.header import companion_path
+    from aspicioqda.storage.recovery_marker import is_preservation_name
 
     recovery_folder = companion_path(path, ".recovery")
     preservations = (
-        sorted(p for p in recovery_folder.iterdir() if p.is_dir() and not p.name.startswith(".")) if
+        sorted(p for p in recovery_folder.iterdir() if p.is_dir() and is_preservation_name(p.name)) if
         recovery_folder.is_dir() else []
     )  # fmt: skip
     return {
@@ -588,6 +589,9 @@ def files(path: Path) -> dict[str, Any]:
         "journal": companion_path(path, "-journal").exists(),
         "marker": companion_path(path, ".recovery-pending").exists(),
         "preservations": len(preservations),
+        "set_aside_journals": len(list(recovery_folder.glob("set-aside-*/journal.inert")))
+        if recovery_folder.is_dir()
+        else 0,
         "preservations_complete": all(
             sorted(f.name for f in p.iterdir()) == ["database.bin", "journal.bin", "manifest.json"]
             for p in preservations
@@ -666,6 +670,35 @@ def authorized_recovery(path: Path, registry: Any = None) -> dict[str, Any]:
     }
 
 
+def authorized_inert_resolution(path: Path, registry: Any = None) -> dict[str, Any]:
+    """The explicit inert-journal resolution with controlled internal authorization (synthetic fixtures only)."""
+    from aspicioqda.storage import recovery
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        inspection = recovery.inspect_journal(path, lock=lock)
+        if inspection.state is not recovery.JournalState.INERT_JOURNAL:
+            return {"inspection": inspection.state.value, "reason": inspection.reason}
+        authorization = recovery.approve_inert_resolution(inspection, lock=lock)
+        kwargs = {} if registry is None else {"registry": registry}
+        outcome = recovery.resolve_inert_journal(path, lock=lock, authorization=authorization, **kwargs)
+    return {
+        "inspection": "inert",
+        "outcome": outcome.status.value,
+        "reason": outcome.reason,
+        "marker": outcome.marker,
+        "journal_set_aside": outcome.journal_set_aside,
+        "committed_version": outcome.committed_version,
+    }
+
+
+def set_aside_digest(path: Path) -> str | None:
+    from aspicioqda.storage.header import companion_path
+
+    found = sorted(companion_path(path, ".recovery").glob("set-aside-*/journal.inert"))
+    return _sha(found[0].read_bytes()) if len(found) == 1 else None
+
+
 def pending_finalization(path: Path) -> dict[str, Any]:
     from aspicioqda.domain.errors import AppError
     from aspicioqda.storage import recovery
@@ -680,7 +713,12 @@ def pending_finalization(path: Path) -> dict[str, Any]:
             return {"verification": verification.status.value, "reason": verification.reason}
         authorization = recovery.approve_finalization(verification, lock=lock)
         recovery.finalize_recovery(path, lock=lock, authorization=authorization)
-    return {"verification": "verified", "finalized": True, "provenance": verification.provenance}
+    return {
+        "verification": "verified",
+        "finalized": True,
+        "provenance": verification.provenance,
+        "marker_kind": verification.marker_kind,
+    }
 
 
 def backups(path: Path) -> dict[str, Any]:
@@ -758,7 +796,10 @@ def _kill_at(
         worker.send("GO")
         worker.expect(f"AT {checkpoint}")
         pre: dict[str, Any] = {"lock_refused_while_alive": lock_is_refused(project)}
-        pre["journal_before_kill"] = _journal_digest(project)
+        try:
+            pre["journal_before_kill"] = _journal_digest(project)
+        except PermissionError:  # held by the worker for relocation: it shares only reading, not delete access
+            pre["journal_before_kill"] = "held_by_worker"
         pre["database_before_kill"] = _sha(project.read_bytes()) if project.exists() else None
         pre["backups_before_kill"] = published_backup_digests(project) if project.exists() else []
         termination = worker.terminate_and_verify()
@@ -796,9 +837,9 @@ INERT_FINDING: Final = "inert_journal_blocks_project"
 
 
 def inert_journal_checks(result: Result, project: Path, pre: dict[str, Any]) -> None:
-    """A killed writer whose journal header was never synced: SQLite reports the journal not hot, so ADR-004 R2 keeps
-    the project refused with no in-app resolution. Checked: safety (nothing reached the project file, the journal is
-    kept, the refusal persists across sessions) and the classification; the availability gap is a recorded finding."""
+    """A killed writer whose journal header was never synced: SQLite reports the journal not hot. Before any
+    resolution: nothing reached the project file, the journal is kept, the normal opening refuses (Stage 4.4a finding;
+    resolved since Stage 4.4a-R2 only by the explicitly authorized inert-journal resolution, checked afterwards)."""
     from aspicioqda.storage import recovery
     from aspicioqda.storage.locking import acquire_project_lock
 
@@ -811,8 +852,28 @@ def inert_journal_checks(result: Result, project: Path, pre: dict[str, Any]) -> 
     result.observed["open_again"] = try_open(project)
     result.check(result.observed["open_again"] == ("RECOVERY_REQUIRED", "rollback_journal_present"), "not_refused")
     result.check(files(project)["preservations"] == 0 and not files(project)["marker"], "unexpected_recovery_files")
-    result.recovery_authorization = "required_but_unavailable_adr004_r2"
+    result.recovery_authorization = "required"
     result.observed["finding"] = INERT_FINDING
+
+
+def inert_resolution_checks(
+    result: Result, project: Path, pre: dict[str, Any], registry: Any = None, version: int = 1
+) -> None:
+    """The explicit inert-journal resolution (controlled internal authorization) and everything after it."""
+    resolved = authorized_inert_resolution(project, registry)
+    result.observed["resolution"] = resolved
+    result.check(
+        resolved.get("outcome") == "inert_journal_set_aside" and resolved.get("marker") == "removed",
+        "inert_resolution_failed",
+    )
+    result.check(resolved.get("committed_version") == version, "wrong_committed_version")
+    state = files(project)
+    result.observed["files_after_resolution"] = state
+    result.check(not state["journal"] and not state["marker"], "journal_or_marker_left")
+    result.check(state["preservations"] == 1 and state["preservations_complete"], "preservation_missing")
+    result.check(state["set_aside_journals"] == 1, "journal_not_set_aside")
+    result.check(_sha(project.read_bytes()) == pre["database_before_kill"], "project_file_changed")
+    result.check(set_aside_digest(project) == pre["journal_before_kill"], "set_aside_journal_changed")
 
 
 def scenario_write(run: ScratchRun, rep: int, variant: str) -> Result:
@@ -848,7 +909,14 @@ def scenario_write(run: ScratchRun, rep: int, variant: str) -> Result:
     result.check(state["journal"], "no_journal_after_killed_writer")
     result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
     if variant == "before_commit":  # a small transaction: no page spilled, journal header never synced
+        result.expected = "inert_journal_set_aside_after_authorized_resolution"
         inert_journal_checks(result, project, pre)
+        inert_resolution_checks(result, project, pre)
+        result.observed["open_after_resolution"] = try_open(project)
+        result.check(result.observed["open_after_resolution"] == ("opened", "full_check_sound"), "resolved_unsound")
+        after = content(project)
+        result.check(after["authors"] == before["authors"] and not after["description_changed"], "partial_tx_visible")
+        result.check(after["quotations"] == before["quotations"], "quotation_changed")
         return result
     result.recovery_authorization = "required"
     recovered = authorized_recovery(project)
@@ -892,7 +960,7 @@ def scenario_backup(run: ScratchRun, rep: int, variant: str) -> Result:
 
 def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
     checkpoint = "between_steps" if variant == "between_steps" else "step_two_before_commit"
-    expected = "committed_version_2" if variant == "between_steps" else "version_2_kept_blocked_inert_journal_adr004_r2"
+    expected = "committed_version_2" if variant == "between_steps" else "version_2_kept_set_aside_after_resolution"
     result = Result(f"migrate_{variant}", rep, checkpoint, expected)
     project = run.new_dir("migrate") / "proyecto.aspicio"
     before = make_project(project)
@@ -916,10 +984,9 @@ def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
         # Step 1 committed and stays: the header (no page of step 2 reached the file) says version 2.
         result.observed["header_version"] = read_header(project).user_version
         result.check(result.observed["header_version"] == 2, "step_one_not_kept")
-        inventory = backups(project)
-        result.observed["backups"] = inventory
-        result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
-        return result
+        inert_resolution_checks(result, project, killed["pre"], _worker_module().TEST_CHAIN, version=2)
+        result.observed["open_after_resolution"] = try_open(project)
+        result.check(result.observed["open_after_resolution"] == ("FUTURE_SCHEMA_VERSION", "-"), "implicit_migration")
     schema_now = schema_state(project, 2)
     result.observed["schema"] = schema_now
     result.check(schema_now == {"header_version": 2, "schema_exact": True, "integrity": True}, "not_at_version_2")
@@ -988,6 +1055,68 @@ def scenario_recover(run: ScratchRun, rep: int, variant: str) -> Result:
     return result
 
 
+def scenario_resolve(run: ScratchRun, rep: int, variant: str) -> Result:
+    expected = {
+        "after_preservation": "journal_in_place_resolvable_again",
+        "after_marker": "blocked_journal_in_place_restart_deferred",
+        "after_move": "blocked_until_verified_finalization",
+        "before_finalize": "blocked_until_verified_finalization",
+    }
+    result = Result(f"resolve_{variant}", rep, variant, expected[variant])
+    project = run.new_dir("resolve") / "proyecto.aspicio"
+    before = make_project(project)
+    # A real killed small writer first: its inert journal is the fixture.
+    writer, first = _kill_at(run, "write", project, "before_commit", "before_commit")
+    result.termination = {"writer": first["termination"]}
+    result.check(lock_taken_over(project, writer.pid), "stale_lock_not_taken_over")
+    worker, killed = _kill_at(run, "resolve", project, variant, variant)
+    result.termination["resolution"] = killed["termination"]
+    result.recovery_authorization = "required"
+    result.check(killed["pre"]["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    state = files(project)
+    result.observed["files_after_kill"] = state
+    result.check(state["preservations"] == 1 and state["preservations_complete"], "preservation_not_kept")
+    result.check(_sha(project.read_bytes()) == first["pre"]["database_before_kill"], "project_file_changed")
+    opened = try_open(project)
+    result.observed["open_after_kill"] = opened
+    if variant in {"after_preservation", "after_marker"}:
+        result.check(state["journal"] and state["set_aside_journals"] == 0, "journal_moved_too_early")
+        result.check(_journal_digest(project) == first["pre"]["journal_before_kill"], "journal_changed")
+    if variant == "after_preservation":
+        result.check(not state["marker"], "unexpected_marker")
+        result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
+        resolved = authorized_inert_resolution(project)  # a fresh, separately authorized resolution
+        result.observed["resolution"] = resolved
+        result.check(resolved.get("outcome") == "inert_journal_set_aside", "fresh_resolution_failed")
+        result.check(files(project)["preservations"] == 2, "earlier_preservation_lost")
+    elif variant == "after_marker":
+        result.check(state["marker"], "marker_missing")
+        result.check(opened == ("RECOVERY_REQUIRED", "recovery_pending"), "marker_not_blocking")
+        result.observed["verification"] = pending_finalization(project)
+        result.check(
+            result.observed["verification"] == {"verification": "refused", "reason": "journal_present"}, "unblocked"
+        )
+        result.check(try_open(project) == ("RECOVERY_REQUIRED", "recovery_pending"), "marker_not_blocking")
+        return result
+    else:
+        result.check(not state["journal"] and state["marker"] and state["set_aside_journals"] == 1, "unexpected_files")
+        result.check(set_aside_digest(project) == first["pre"]["journal_before_kill"], "set_aside_journal_changed")
+        result.check(opened == ("RECOVERY_REQUIRED", "recovery_pending"), "marker_not_blocking")
+        finalized = pending_finalization(project)
+        result.observed["finalization"] = finalized
+        result.check(
+            finalized.get("finalized") is True and finalized.get("marker_kind") == "inert_resolution_pending",
+            "verified_finalization_failed",
+        )
+    result.observed["open_final"] = try_open(project)
+    result.check(result.observed["open_final"] == ("opened", "full_check_sound"), "final_open_failed")
+    after = content(project)
+    result.check(after["authors"] == before["authors"] and not after["description_changed"], "partial_tx_visible")
+    result.check(after["quotations"] == before["quotations"], "quotation_changed")
+    return result
+
+
 def scenario_disk_full(run: ScratchRun, rep: int, variant: str) -> Result:
     result = Result("disk_full_in_transaction", rep, "none", "refused_and_rolled_back")
     project = run.new_dir("diskfull") / "proyecto.aspicio"
@@ -1041,6 +1170,10 @@ SCENARIOS: Final[dict[str, tuple[Callable[[ScratchRun, int, str], Result], str, 
     "recover_after_marker": (scenario_recover, "after_marker", True),
     "recover_after_rollback": (scenario_recover, "after_rollback", True),
     "recover_before_finalize": (scenario_recover, "before_finalize", True),
+    "resolve_after_preservation": (scenario_resolve, "after_preservation", True),
+    "resolve_after_marker": (scenario_resolve, "after_marker", True),
+    "resolve_after_move": (scenario_resolve, "after_move", True),
+    "resolve_before_finalize": (scenario_resolve, "before_finalize", True),
     "disk_full_in_transaction": (scenario_disk_full, "-", False),
     "read_only_project_file": (scenario_read_only, "-", False),
 }
@@ -1131,10 +1264,17 @@ def run(parent: Path, repetitions: int, names: list[str], keep: bool) -> dict[st
         "findings": {
             INERT_FINDING: {
                 "occurrences": sum(1 for r in results if r.observed.get("finding") == INERT_FINDING),
+                "resolved_by_authorized_resolution": sum(
+                    1
+                    for r in results
+                    if r.observed.get("finding") == INERT_FINDING
+                    and r.observed.get("resolution", {}).get("outcome") == "inert_journal_set_aside"
+                ),
                 "summary": (
                     "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small"
-                    " command) leaves a journal SQLite reports not hot. The project file is untouched and safe, but"
-                    " ADR-004 R2 refuses it permanently with no in-app resolution. Needs an ADR-004 decision."
+                    " command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since"
+                    " Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after"
+                    " preservation and full verification (ADR-004 inert-journal amendment)."
                 ),
             }
         },
