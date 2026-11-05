@@ -1,0 +1,151 @@
+"""Application queries: typed, read-only views with deterministic order (Stage 5.1).
+
+Each query runs in one read transaction of the session's store (SQLite enforces read-only). Identifiers of documents,
+revisions, quotations and codes are always included, so the UI never has to guess what a row refers to.
+"""
+
+from dataclasses import dataclass
+
+from aspicioqda.app.session import ProjectSession, session_store
+from aspicioqda.domain.errors import ErrorCode, ValidationError
+from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId, RevisionId
+from aspicioqda.domain.offsets import CodePoint
+from aspicioqda.domain.records import Code, EolStyle, Quotation, SourceFormat
+from aspicioqda.storage import repo
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentSummary:
+    document_id: DocumentId
+    name: str
+    current_revision_id: RevisionId
+    current_seq: int
+    source_format: SourceFormat
+    cp_length: int
+
+
+@dataclass(frozen=True, slots=True)
+class RevisionText:
+    """The current revision's canonical text and the facts recorded at import (``nfc_stable`` is informational)."""
+
+    document_id: DocumentId
+    revision_id: RevisionId
+    seq: int
+    text: str
+    text_sha256: str
+    cp_length: int
+    original_sha256: str
+    had_bom: bool
+    eol_style: EolStyle
+    nfc_stable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationView:
+    """A stored quotation exactly as anchored: its own revision, ``[start, end)`` in code points, its snapshot."""
+
+    quotation_id: QuotationId
+    document_id: DocumentId
+    revision_id: RevisionId
+    revision_text_sha256: str
+    start: CodePoint
+    end: CodePoint
+    text_snapshot: str
+    comment: str
+
+
+@dataclass(frozen=True, slots=True)
+class CodeNode:
+    """One code in pre-order: parents before children; siblings by name (code points), then id."""
+
+    code_id: CodeId
+    parent_id: CodeId | None
+    name: str
+    color: str | None
+    is_codable: bool
+    depth: int
+
+
+def _view(quotation: Quotation) -> QuotationView:
+    anchor = quotation.anchor
+    return QuotationView(
+        quotation.id,
+        quotation.document_id,
+        anchor.revision_id,
+        anchor.text_sha256,
+        anchor.start,
+        anchor.end,
+        quotation.text_snapshot,
+        quotation.comment,
+    )
+
+
+def list_documents(session: ProjectSession) -> tuple[DocumentSummary, ...]:
+    """Every document with its current revision, in creation order (then id)."""
+    store, _author = session_store(session)
+    summaries: list[DocumentSummary] = []
+    with store.read() as read:
+        for document in repo.list_documents(read):
+            revision = repo.get_current_revision(read, document.id)
+            if revision is None:  # pragma: no cover - insert_document always stores revision 1 with the document
+                raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(document.id,))
+            summaries.append(
+                DocumentSummary(
+                    document.id, document.name, revision.id, revision.seq, revision.source_format, revision.cp_length
+                )
+            )
+    return tuple(summaries)
+
+
+def current_revision_text(session: ProjectSession, document_id: DocumentId) -> RevisionText:
+    """The document's current revision. ``REFERENCE_NOT_FOUND`` for an unknown document."""
+    store, _author = session_store(session)
+    with store.read() as read:
+        revision = repo.get_current_revision(read, document_id)
+    if revision is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(document_id,), detail={"entity": "document"})
+    return RevisionText(
+        revision.document_id,
+        revision.id,
+        revision.seq,
+        revision.text,
+        revision.text_sha256,
+        revision.cp_length,
+        revision.original_sha256,
+        revision.had_bom,
+        revision.eol_style,
+        revision.nfc_stable,
+    )
+
+
+def quotations_by_document(session: ProjectSession, document_id: DocumentId) -> tuple[QuotationView, ...]:
+    """The document's quotations by (start, end, id), including those anchored to an older revision."""
+    store, _author = session_store(session)
+    with store.read() as read:
+        return tuple(_view(q) for q in repo.list_quotations(read, document_id))
+
+
+def code_hierarchy(session: ProjectSession) -> tuple[CodeNode, ...]:
+    """Every code in deterministic pre-order (parents first; siblings by exact code-point name, then id)."""
+    store, _author = session_store(session)
+    with store.read() as read:
+        codes = repo.list_codes(read)
+    children: dict[CodeId | None, list[Code]] = {}
+    for code in codes:
+        children.setdefault(code.parent_id, []).append(code)
+    nodes: list[CodeNode] = []
+
+    def visit(parent: CodeId | None, depth: int) -> None:
+        for code in sorted(children.get(parent, []), key=lambda c: (c.name, c.id)):
+            nodes.append(CodeNode(code.id, code.parent_id, code.name, code.color, code.is_codable, depth))
+            visit(code.id, depth + 1)
+
+    visit(None, 0)
+    return tuple(nodes)
+
+
+def coded_quotations(session: ProjectSession, code_id: CodeId) -> tuple[QuotationView, ...]:
+    """The quotations coded with ``code_id`` (not its descendants), by document listing order, position and id."""
+    store, _author = session_store(session)
+    with store.read() as read:
+        return tuple(_view(q) for q in repo.list_quotations_for_code(read, code_id))

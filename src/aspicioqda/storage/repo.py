@@ -430,6 +430,22 @@ def list_quotations(q: Reader, document_id: DocumentId) -> list[Quotation]:
     return [_load("quotation", row, _quotation) for row in rows]
 
 
+def list_quotations_for_code(q: Reader, code_id: CodeId) -> list[Quotation]:
+    """The quotations coded with ``code_id`` (this code only, not its descendants), read-only (Stage 5.1).
+
+    Deterministic order: documents in their listing order (creation time, id), then position (start, end) and id.
+    Quotations bound to an older revision are included as stored: nothing is re-anchored or filtered.
+    """
+    rows = _reader(q).query(
+        f"SELECT {_QUOTATION_COLUMNS} FROM quotation"
+        " WHERE id IN (SELECT quotation_id FROM coding WHERE code_id = ?)"
+        " ORDER BY (SELECT created_at FROM document d WHERE d.id = quotation.document_id), document_id,"
+        " start_cp, end_cp, id",
+        (code_id,),
+    )
+    return [_load("quotation", row, _quotation) for row in rows]
+
+
 # --- codes and codings ----------------------------------------------------------------------------------------------
 
 

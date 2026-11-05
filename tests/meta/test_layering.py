@@ -35,6 +35,7 @@ def test_probe_contracts_are_all_reported_broken() -> None:
         "Probe sqlite3 is storage-only",
         "Probe has no network modules",
         "Probe app uses only the public storage API",
+        "Probe app never uses storage file-system internals",  # mirrors the Stage 5.1 fsops/marker/location contract
     ):
         assert f"{contract} BROKEN" in output, output
     # A public storage module may use the private ones; only direct imports from app or UI are violations.

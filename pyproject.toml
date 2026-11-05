@@ -67,16 +67,22 @@ source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.storage", 
 forbidden_modules = ["PySide6", "shiboken6"]
 
 [[tool.importlinter.contracts]]
+# Direct imports only (Stage 5.1): app reaches regex through aspicioqda.text by design (ui -> app -> text); the layers
+# contract still keeps domain and storage from reaching it through any path.
 name = "Only the text module uses regex (grapheme segmentation, ADR-001)"
 type = "forbidden"
 source_modules = ["aspicioqda.domain", "aspicioqda.storage", "aspicioqda.app", "aspicioqda.ui"]
 forbidden_modules = ["regex"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+# Direct imports only (Stage 5.1): app reaches sqlite3 through aspicioqda.storage by design (ui -> app -> storage); the
+# layers contract still keeps domain and text from reaching it through any path.
 name = "Only the storage module uses sqlite3 (ADR-004, ARCHITECTURE section 2)"
 type = "forbidden"
 source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.app", "aspicioqda.ui"]
 forbidden_modules = ["sqlite3", "_sqlite3"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 # The app and UI reach SQLite only through storage.project_file, storage.repo and storage.integrity, so they cannot
@@ -90,6 +96,19 @@ forbidden_modules = [
     "aspicioqda.storage.schema",
     "aspicioqda.storage.sqlite_errors",
     "aspicioqda.storage.transaction",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+# Stage 5.1: the application layer never touches the storage layer's file-system primitives, recovery markers or
+# location heuristics; storage uses them on its behalf (lock, backup, recovery).
+name = "App and UI never use storage file-system internals (fsops, recovery_marker, location)"
+type = "forbidden"
+source_modules = ["aspicioqda.app", "aspicioqda.ui"]
+forbidden_modules = [
+    "aspicioqda.storage.fsops",
+    "aspicioqda.storage.recovery_marker",
+    "aspicioqda.storage.location",
 ]
 allow_indirect_imports = true
 

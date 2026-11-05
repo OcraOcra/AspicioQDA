@@ -1,0 +1,212 @@
+"""Application commands: each validates its input, then writes in exactly one transaction (ARCHITECTURE §3; Stage 5.1).
+
+All writes go through ``storage.repo``, which re-checks every reference, digest and range inside the transaction.
+Errors are typed (``ValidationError``, ``UnsupportedContent``, ``StorageError``...) and content-free: they carry codes,
+offsets, sizes and limits, never text, names or paths. A failed command leaves no partial state.
+
+- ``import_text_document``: ``.txt`` and ``.md`` as plain text (UNICODE_CONTRACT §2): strict UTF-8 and the ADR-003
+  canonicalization with caller-supplied ``TextLimits`` (there is no product default yet). The original bytes and their
+  SHA-256 are kept; the document and its first, immutable revision are inserted together. The input is checked first,
+  then the **mandatory** pre-import backup (ADR-004 D8-1/D8-3) is reused or created; if that fails, nothing is
+  written. The report states what canonicalization changed (BOM, line endings) and the informational ``nfc_stable``.
+- ``create_quotation``: against the document's current revision, ``[start, end)`` in code points exactly as given.
+  The snapshot is the stored slice. Ranges that split a grapheme cluster are stored unchanged and reported.
+- ``create_code`` / ``apply_code``: the repository's hierarchy, sibling-name, codable and duplicate rules apply.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from aspicioqda.app.session import BackupOutcome, ProjectSession, session_store
+from aspicioqda.domain.errors import ErrorCode, StorageError, UnsupportedContent, ValidationError
+from aspicioqda.domain.ids import CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
+from aspicioqda.domain.offsets import CodePoint, CpRange, InvalidRangeError
+from aspicioqda.domain.records import Code, Coding, Document, EolStyle, Quotation, SourceFormat, SourceRevision, utc_now
+from aspicioqda.storage import repo
+from aspicioqda.text.canonical import canonicalize
+from aspicioqda.text.errors import InputTooLargeError, InvalidUtf8Error, NulCharacterError, UnsupportedTextError
+from aspicioqda.text.graphemes import GraphemeBoundaries, SplitBoundary
+from aspicioqda.text.limits import TextLimits
+
+_FORMATS: Final[dict[str, SourceFormat]] = {".txt": "txt", ".md": "md"}
+
+
+@dataclass(frozen=True, slots=True)
+class ImportReport:
+    """What an import stored and what canonicalization changed (content-free)."""
+
+    document_id: DocumentId
+    revision_id: RevisionId
+    source_format: SourceFormat
+    original_size: int
+    original_sha256: str
+    text_sha256: str
+    cp_length: int
+    bom_removed: bool
+    #: The canonical text itself starts with U+FEFF (two BOMs in the input; only one removed).
+    leading_feff_risk: bool
+    eol_style: EolStyle
+    line_endings_normalized: bool
+    nfc_stable: bool
+    backup: BackupOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationReport:
+    """The stored quotation, and which of its ends (if any) split a grapheme cluster. The range is never snapped."""
+
+    quotation_id: QuotationId
+    document_id: DocumentId
+    revision_id: RevisionId
+    start: CodePoint
+    end: CodePoint
+    split_start: SplitBoundary | None
+    split_end: SplitBoundary | None
+
+    @property
+    def splits_cluster(self) -> bool:
+        return self.split_start is not None or self.split_end is not None
+
+
+def _read_limited(source: Path, limit: int) -> bytes:
+    """Read at most ``limit + 1`` bytes, so an oversized file is refused without reading it whole."""
+    try:
+        with open(source, "rb") as handle:
+            return handle.read(limit + 1)
+    except FileNotFoundError:
+        raise StorageError(ErrorCode.NOT_FOUND, detail={"reason": "import_source"}) from None
+    except PermissionError:
+        raise StorageError(ErrorCode.ACCESS_DENIED, detail={"reason": "import_source"}) from None
+    except IsADirectoryError:
+        raise StorageError(ErrorCode.NOT_A_FILE, detail={"reason": "import_source"}) from None
+    except OSError:
+        raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "import_source"}) from None
+
+
+def import_text_document(
+    session: ProjectSession, source: Path, *, limits: TextLimits, name: str | None = None
+) -> ImportReport:
+    """Import one ``.txt`` or ``.md`` file as a new document (see the module docstring)."""
+    store, author = session_store(session)
+    source_format = _FORMATS.get(source.suffix.lower())
+    if source_format is None:
+        raise UnsupportedContent(ErrorCode.UNSUPPORTED_FILE_FORMAT, detail={"reason": "extension"})
+    raw = _read_limited(source, limits.max_input_bytes)
+    try:
+        canonical = canonicalize(raw, limits)
+    except InputTooLargeError as exc:
+        raise ValidationError(
+            ErrorCode.VALUE_TOO_LARGE, detail={"unit": exc.unit, "limit": exc.limit, "reason": "import_limit"}
+        ) from None
+    except InvalidUtf8Error as exc:
+        raise UnsupportedContent(
+            ErrorCode.UNSUPPORTED_FILE_FORMAT, detail={"reason": "invalid_utf8", "byte_offset": exc.byte_offset}
+        ) from None
+    except NulCharacterError as exc:
+        raise UnsupportedContent(
+            ErrorCode.UNSUPPORTED_FILE_FORMAT, detail={"reason": "nul_character", "byte_offset": exc.byte_offset}
+        ) from None
+    except UnsupportedTextError:
+        raise UnsupportedContent(ErrorCode.UNSUPPORTED_FILE_FORMAT, detail={"reason": "text_unsupported"}) from None
+    now = utc_now()
+    document = Document(DocumentId(new_id()), name if name is not None else source.stem, "", now, author, now, author)
+    revision = SourceRevision(
+        id=RevisionId(new_id()),
+        document_id=document.id,
+        seq=1,
+        original_bytes=raw,
+        original_sha256=canonical.original_sha256,
+        original_filename=source.name,
+        source_format=source_format,
+        extractor_version=None,
+        encoding="utf-8",
+        had_bom=canonical.had_bom,
+        eol_style=canonical.eol_style,
+        text=canonical.text,
+        text_sha256=canonical.text_sha256,
+        cp_length=canonical.cp_length,
+        nfc_stable=canonical.nfc_stable,
+        created_at=now,
+    )
+    backup = session.ensure_pre_import_backup()  # mandatory; raises before anything is written
+    with store.transaction() as tx:
+        repo.insert_document(tx, document, revision)
+    return ImportReport(
+        document.id,
+        revision.id,
+        source_format,
+        len(raw),
+        revision.original_sha256,
+        revision.text_sha256,
+        revision.cp_length,
+        revision.had_bom,
+        canonical.leading_feff_risk,
+        revision.eol_style,
+        revision.eol_style in {"CRLF", "CR", "mixed"},
+        revision.nfc_stable,
+        backup,
+    )
+
+
+def create_quotation(
+    session: ProjectSession, document_id: DocumentId, start: int, end: int, *, comment: str = ""
+) -> QuotationReport:
+    """A quotation ``[start, end)`` (code points) on the document's current revision, stored exactly as given."""
+    store, author = session_store(session)
+    now = utc_now()
+    with store.transaction() as tx:
+        revision = repo.get_current_revision(tx, document_id)
+        if revision is None:
+            raise ValidationError(
+                ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(document_id,), detail={"entity": "document"}
+            )
+        try:
+            anchor = CpRange(revision.id, revision.text_sha256, CodePoint(start), CodePoint(end))
+        except InvalidRangeError:
+            raise ValidationError(ErrorCode.RANGE_OUT_OF_BOUNDS, detail={"start": start, "end": end}) from None
+        if anchor.end > revision.cp_length:
+            raise ValidationError(
+                ErrorCode.RANGE_OUT_OF_BOUNDS, detail={"end": anchor.end, "cp_length": revision.cp_length}
+            )
+        quotation = Quotation(
+            QuotationId(new_id()),
+            document_id,
+            anchor,
+            revision.text[anchor.start : anchor.end],
+            comment,
+            now,
+            author,
+            now,
+            author,
+        )
+        repo.insert_quotation(tx, quotation)
+    split = GraphemeBoundaries(revision.text, revision.id).check_split(anchor)
+    return QuotationReport(quotation.id, document_id, revision.id, anchor.start, anchor.end, split.start, split.end)
+
+
+def create_code(
+    session: ProjectSession,
+    name: str,
+    *,
+    parent_id: CodeId | None = None,
+    color: str | None = None,
+    description: str = "",
+    is_codable: bool = True,
+) -> CodeId:
+    """A new code (optionally under ``parent_id``); sibling names are unique by exact code points."""
+    store, author = session_store(session)
+    now = utc_now()
+    code = Code(CodeId(new_id()), parent_id, name, color, description, is_codable, now, author, now, author)
+    with store.transaction() as tx:
+        repo.insert_code(tx, code)
+    return code.id
+
+
+def apply_code(session: ProjectSession, quotation_id: QuotationId, code_id: CodeId) -> CodingId:
+    """Code a quotation. The code must exist and be codable; a quotation carries each code at most once."""
+    store, author = session_store(session)
+    coding = Coding(CodingId(new_id()), quotation_id, code_id, utc_now(), author)
+    with store.transaction() as tx:
+        repo.insert_coding(tx, coding)
+    return coding.id
