@@ -42,10 +42,12 @@ held ``ProjectLock``:
       ``foreign_key_check``, one project row, then that version's registered application checker (complete; no
       corruption, no violation; review findings allowed). ``RECOVERED`` only if all pass; an older version reports
       ``migration_required``;
-   g. only after ``RECOVERED``, and only if the preservation verifies completely and equals what this call preserved
-      (``preservation_unverified`` otherwise), the marker is removed as the final step, and only if it is still
-      exactly the file published in c' (``marker="removed"``). Every other outcome, and a removal that fails, keeps it
-      (``marker="retained"``): the project stays blocked.
+   g. after every check of f passed, the preservation must verify completely and equal what this call preserved, and
+      the marker is then removed as the final step, only if it is still exactly the file published in c'.
+      ``RECOVERED`` (with ``marker="removed"``) only if all of this succeeded. A failed evidence check
+      (``ATTEMPTED_NOT_VERIFIED(preservation_unverified)``) or a removal that fails
+      (``ATTEMPTED_NOT_VERIFIED(marker_removal_failed)``), like every other outcome, keeps the marker
+      (``marker="retained"``) and the preservation: the project stays blocked.
 
 **Pending recoveries (ADR-004 recovery-quarantine amendment).** While a marker exists, the normal opening, project
 creation, migration and backups are refused, and a new recovery is refused too (``inspect_journal`` reports
@@ -500,17 +502,16 @@ def recover_project(
     checked = _verify(project, lock, registry, marker)
     if checked.reason is not None:
         return unverified(checked.reason, cause=checked.cause, committed=checked.committed_version)
-    # The final step: verify the evidence against what this call preserved, then remove this recovery's own marker,
-    # only if it is still exactly the published file.
-    reason: str | None = None
+    # The final steps: verify the evidence against what this call preserved, then remove this recovery's own marker,
+    # only if it is still exactly the published file. RECOVERED only if both succeed (Stage 4.3d): otherwise the
+    # recovery is not certified as complete, and the marker and the preservation stay.
     if not _evidence_matches(project, preservation):
-        reason = "preservation_unverified"
-    elif not _finalize_marker(project, marker):
-        reason = "marker_removal_failed"
-    disposition: MarkerDisposition = "removed" if reason is None else "retained"
+        return unverified("preservation_unverified", committed=checked.committed_version)
+    if not _finalize_marker(project, marker):
+        return unverified("marker_removal_failed", committed=checked.committed_version)
     return RecoveryOutcome(
         RecoveryStatus.RECOVERED,
-        reason,
+        None,
         None,
         "this_recovery",
         preservation,
@@ -518,7 +519,7 @@ def recover_project(
         checked.committed_version,
         checked.migration_required,
         checked.review_findings,
-        disposition,
+        "removed",
     )
 
 

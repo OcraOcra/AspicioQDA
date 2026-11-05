@@ -878,11 +878,12 @@ def test_a_marker_that_cannot_be_removed_safely_stays(
 
         monkeypatch.setattr(recovery, "run_recovery_rollback", rollback_then_marker_changes)
     outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
-    if how == "refused":
-        assert (outcome.status, outcome.reason, outcome.marker) == (
-            RecoveryStatus.RECOVERED,
+    if how == "refused":  # Stage 4.3d: never RECOVERED while the marker stays
+        assert (outcome.status, outcome.reason, outcome.marker, outcome.committed_version) == (
+            RecoveryStatus.ATTEMPTED_NOT_VERIFIED,
             "marker_removal_failed",
             "retained",
+            1,
         )
     else:  # the verification opening itself refuses a marker that is not the published one
         assert (outcome.status, outcome.reason, outcome.marker) == (
@@ -1259,11 +1260,48 @@ def test_recovery_keeps_its_marker_if_its_own_evidence_changed(
 
     monkeypatch.setattr(recovery, "run_recovery_rollback", rollback_then_evidence_changes)
     outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
-    assert (outcome.status, outcome.reason, outcome.marker) == (
-        RecoveryStatus.RECOVERED,
+    assert (outcome.status, outcome.reason, outcome.marker, outcome.provenance) == (
+        RecoveryStatus.ATTEMPTED_NOT_VERIFIED,  # Stage 4.3d: never RECOVERED with unverified evidence
         "preservation_unverified",
         "retained",
+        "this_recovery",
     )
     refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
     monkeypatch.undo()
     refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, "preservation_mismatch")
+
+
+# --- Stage 4.3d: RECOVERED means every verification and finalization step succeeded ------------------------------
+
+
+@pytest.mark.parametrize("failure", ["none", "evidence", "evidence_raises", "removal"])
+def test_recovered_only_when_evidence_and_finalization_succeed(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    lock = lock_for(hot)
+    database_before, journal_before = pair(hot)
+    if failure == "evidence":
+        monkeypatch.setattr(recovery, "_evidence_matches", lambda project, preservation: False)
+    elif failure == "evidence_raises":
+        monkeypatch.setattr(
+            recovery, "_check_preservation", lambda project, name: _raise(StorageError(ErrorCode.IO_FAILURE))
+        )
+    elif failure == "removal":
+        monkeypatch.setattr(recovery, "remove_marker", lambda project, expected: False)
+    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
+    folder = outcome.preservation.path
+    assert sorted(p.name for p in folder.iterdir()) == ["database.bin", "journal.bin", "manifest.json"]
+    assert (sha(folder / "database.bin"), sha(folder / "journal.bin")) == (database_before, journal_before)
+    if failure == "none":
+        assert (outcome.status, outcome.reason, outcome.marker) == (RecoveryStatus.RECOVERED, None, "removed")
+        assert not marker_of(hot).exists()
+        open_project(hot, lock=lock).close()
+        return
+    expected = "marker_removal_failed" if failure == "removal" else "preservation_unverified"
+    assert (outcome.status, outcome.reason, outcome.marker) == (
+        RecoveryStatus.ATTEMPTED_NOT_VERIFIED,
+        expected,
+        "retained",
+    )
+    assert marker_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
