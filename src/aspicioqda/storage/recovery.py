@@ -42,8 +42,9 @@ held ``ProjectLock``:
       ``foreign_key_check``, one project row, then that version's registered application checker (complete; no
       corruption, no violation; review findings allowed). ``RECOVERED`` only if all pass; an older version reports
       ``migration_required``;
-   g. only after ``RECOVERED``, the marker is removed as the final step, and only if it is still exactly the file
-      published in c' (``marker="removed"``). Every other outcome, and a removal that fails, keeps it
+   g. only after ``RECOVERED``, and only if the preservation verifies completely and equals what this call preserved
+      (``preservation_unverified`` otherwise), the marker is removed as the final step, and only if it is still
+      exactly the file published in c' (``marker="removed"``). Every other outcome, and a removal that fails, keeps it
       (``marker="retained"``): the project stays blocked.
 
 **Pending recoveries (ADR-004 recovery-quarantine amendment).** While a marker exists, the normal opening, project
@@ -52,17 +53,20 @@ creation, migration and backups are refused, and a new recovery is refused too (
 a pending recovery whose journal remains needs a separately authorized procedure (not in Stage 4.3b). A pending
 project whose journal is gone can be finalized later:
 
-4. ``verify_pending_recovery(path, *, lock, registry)`` -- requires a recognized marker naming an existing, completed
-   preservation and no companion files; runs the checks of step f again through the verification opening and binds
-   the result to the project file's identity, size, time and SHA-256 and to the marker's exact state. ``VERIFIED``
+4. ``verify_pending_recovery(path, *, lock, registry)`` -- requires a recognized marker naming a completed
+   preservation that verifies completely (Stage 4.3c: real unaliased folders holding exactly the strictly valid
+   manifest and both copies, each a plain file hashed while held, recomputed sizes and SHA-256 equal to the manifest)
+   and no companion files; runs the checks of step f again through the verification opening and binds
+   the result to the project file's identity, size, time and SHA-256, to the marker's exact state and to the verified
+   evidence (identity, time and digest of the manifest and both copies). ``VERIFIED``
    or ``NOT_VERIFIED(reason)``; provenance is always ``uncertain`` (who rolled back cannot be known).
 5. ``approve_finalization(verification, *, lock)`` -- a separate, single-use ``FinalizationAuthorization`` for one
    ``VERIFIED`` result. Like ``approve_recovery`` it is a safeguard against accidental execution, **not** proof of
    consent: the application must put a real user confirmation in front of it (Stage 5), disclosing the uncertain
-   provenance.
+   provenance. The evidence is verified again first; any change refuses (``preservation_changed``).
 6. ``finalize_recovery(path, *, lock, authorization)`` -- consumes the authorization, revalidates everything (no
-   companion files, the same project file and digest, the same marker, the preservation still there) and removes
-   exactly that marker. Any difference refuses (``RECOVERY_REFUSED``) and leaves the marker.
+   companion files, the same project file and digest, the same marker, the preservation re-hashed and unchanged) and
+   removes exactly that marker. Any difference refuses (``RECOVERY_REFUSED``) and leaves the marker.
 
 **SQLite runtime (release blocker).** SQLite before 3.53.3 lacks the fix for the 2026-06-24 report that a crafted hot
 journal can make the rollback delete an arbitrary file (check-ins ``6d8da8861c`` / ``9471fa2c9c``). The shipped
@@ -236,6 +240,17 @@ class RecoveryOutcome:
     marker: MarkerDisposition
 
 
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    """A completed forensic preservation as verified: the folder name and, for the manifest and both copies, the
+    identity, size, modification time and recomputed SHA-256 (no path, no content)."""
+
+    folder_name: str
+    manifest: FileState
+    database: FileState
+    journal: FileState
+
+
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
 class PendingVerification:
     """What ``verify_pending_recovery`` found. Only a ``VERIFIED`` result can be approved for finalization.
@@ -253,6 +268,7 @@ class PendingVerification:
     preservation_name: str
     database: FileState = field(repr=False)
     marker: MarkerState = field(repr=False)
+    evidence: Evidence = field(repr=False)
     project_path: Path = field(repr=False)
     serial: str = field(repr=False)
     _lock: ProjectLock = field(repr=False)
@@ -267,6 +283,7 @@ class FinalizationAuthorization:
     database: FileState
     marker: MarkerState
     preservation_name: str
+    evidence: Evidence
     project_path: Path = field(repr=False)
     _lock: ProjectLock = field(repr=False)
     _key: object = field(default=None, repr=False)
@@ -483,11 +500,17 @@ def recover_project(
     checked = _verify(project, lock, registry, marker)
     if checked.reason is not None:
         return unverified(checked.reason, cause=checked.cause, committed=checked.committed_version)
-    # The final step: remove this recovery's own marker, only if it is still exactly the published file.
-    disposition: MarkerDisposition = "removed" if _finalize_marker(project, marker) else "retained"
+    # The final step: verify the evidence against what this call preserved, then remove this recovery's own marker,
+    # only if it is still exactly the published file.
+    reason: str | None = None
+    if not _evidence_matches(project, preservation):
+        reason = "preservation_unverified"
+    elif not _finalize_marker(project, marker):
+        reason = "marker_removal_failed"
+    disposition: MarkerDisposition = "removed" if reason is None else "retained"
     return RecoveryOutcome(
         RecoveryStatus.RECOVERED,
-        None if disposition == "removed" else "marker_removal_failed",
+        reason,
         None,
         "this_recovery",
         preservation,
@@ -831,36 +854,147 @@ def _verify(project: Path, lock: ProjectLock, registry: MigrationRegistry, marke
 # --- pending recoveries: later verification and finalization ---------------------------------------------------
 
 
-def _preservation_complete(project: Path, name: str) -> bool:
-    """The named preservation exists as published by ``_preserve``: a plain folder with its three plain files and a
-    forensic manifest whose sizes match the copies. Content is not re-hashed here (the copies may be large)."""
-    if not is_preservation_name(name):
-        return False
-    folder = companion_path(project, RECOVERY_SUFFIX) / name
+_MAX_MANIFEST_BYTES: Final = 64 * 1024
+_MANIFEST_KEYS: Final = frozenset(
+    {"format", "kind", "not_a_backup", "created_at", "database", "journal", "provisional_user_version",
+     "sqlite_version", "probe"}
+)  # fmt: skip
+_HEX: Final = frozenset("0123456789abcdef")
+
+
+def _real_directory(path: Path) -> bool:
+    """One real directory, no reparse point, no alias (the resolved path is the path itself)."""
     try:
-        info = os.lstat(folder)
+        info = os.lstat(path)
+        real = Path(os.path.realpath(path, strict=True))
     except OSError:
         return False
-    if is_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
-        return False
-    files = {n: _plain(folder / n) for n in (DATABASE_COPY, JOURNAL_COPY, MANIFEST)}
-    if any(f is None for f in files.values()):
-        return False
+    return not is_reparse_point(info) and stat.S_ISDIR(info.st_mode) and same_project_path(real, path)
+
+
+def _held_state(path: Path) -> FileState:
+    """Hash one plain file while holding it (no writer, rename or delete meanwhile); refuses anything else."""
     try:
-        manifest = json.loads((folder / MANIFEST).read_bytes().decode("ascii"))
-        return (
-            type(manifest) is dict
-            and manifest.get("kind") == "forensic_preservation"
-            and manifest.get("not_a_backup") is True
-            and manifest["database"]["size"] == files[DATABASE_COPY].st_size  # type: ignore[union-attr]
-            and manifest["journal"]["size"] == files[JOURNAL_COPY].st_size  # type: ignore[union-attr]
-        )
-    except OSError, ValueError, UnicodeDecodeError, KeyError, TypeError:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        raise _refuse("preservation_missing") from None
+    except OSError:
+        raise _refuse("preservation_unreadable") from None
+    if is_reparse_point(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise _refuse("preservation_unsafe")
+    try:
+        fd = open_held_reader(path)
+    except FileNotFoundError:
+        raise _refuse("preservation_missing") from None
+    except OSError:
+        raise _refuse("preservation_unreadable") from None
+    try:
+        opened = os.fstat(fd)
+        size, digest = sha256_of_descriptor(fd)
+    except OSError:
+        raise _refuse("preservation_unreadable") from None
+    finally:
+        os.close(fd)
+    if identity_of(opened) != identity_of(info) or size != opened.st_size:
+        raise _refuse("preservation_unsafe")
+    return FileState(identity_of(opened), size, opened.st_mtime_ns, digest)
+
+
+def _recorded(entry: object, file_name: str) -> tuple[int, str] | None:
+    if type(entry) is not dict or set(entry) != {"file", "size", "sha256"} or entry["file"] != file_name:
+        return None
+    size, digest = entry["size"], entry["sha256"]
+    if type(size) is not int or size < 0 or type(digest) is not str or len(digest) != 64 or not set(digest) <= _HEX:
+        return None
+    return size, digest
+
+
+def _manifest_record(path: Path) -> tuple[tuple[int, str], tuple[int, str]]:
+    """The recorded (size, SHA-256) of both copies from a strictly valid manifest; refuses anything else."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(_MAX_MANIFEST_BYTES + 1)
+    except OSError:
+        raise _refuse("preservation_unreadable") from None
+    try:
+        manifest = json.loads(data.decode("ascii"))
+    except UnicodeDecodeError, ValueError:
+        raise _refuse("preservation_manifest_invalid") from None
+    if (
+        len(data) > _MAX_MANIFEST_BYTES
+        or type(manifest) is not dict
+        or set(manifest) != _MANIFEST_KEYS
+        or type(manifest["format"]) is not int
+        or manifest["format"] != 1
+        or manifest["kind"] != "forensic_preservation"
+        or manifest["not_a_backup"] is not True
+        or type(manifest["created_at"]) is not str
+        or type(manifest["sqlite_version"]) is not str
+        or manifest["probe"] != "SQLITE_READONLY_ROLLBACK"
+        or not (manifest["provisional_user_version"] is None or type(manifest["provisional_user_version"]) is int)
+    ):
+        raise _refuse("preservation_manifest_invalid")
+    database = _recorded(manifest["database"], DATABASE_COPY)
+    journal = _recorded(manifest["journal"], JOURNAL_COPY)
+    if database is None or journal is None:
+        raise _refuse("preservation_manifest_invalid")
+    return database, journal
+
+
+def _check_preservation(project: Path, name: str) -> Evidence:
+    """Verify a completed preservation completely; refuses (``RECOVERY_REFUSED``) on any doubt. Never changes it.
+
+    The recovery folder and the preservation folder must be real, unaliased directories holding exactly the
+    manifest and the two copies, each one plain file that is hashed while held. The manifest must be strictly valid,
+    and the recomputed size and SHA-256 of each copy must equal its record. Reasons: ``preservation_missing``,
+    ``preservation_unsafe``, ``preservation_unreadable``, ``preservation_inconsistent``,
+    ``preservation_manifest_invalid``, ``preservation_mismatch``.
+
+    Limit: the manifest is the only persistent record. A preservation rewritten consistently (copies and manifest)
+    before a verification cannot be told from the original; any change after it is caught by the bound ``Evidence``.
+    """
+    if not is_preservation_name(name):
+        raise _refuse("preservation_missing")
+    recovery_folder = companion_path(project, RECOVERY_SUFFIX)
+    folder = recovery_folder / name
+    for directory in (recovery_folder, folder):
+        if not os.path.lexists(directory):
+            raise _refuse("preservation_missing")
+        if not _real_directory(directory):
+            raise _refuse("preservation_unsafe")
+    manifest = _held_state(folder / MANIFEST)
+    database = _held_state(folder / DATABASE_COPY)
+    journal = _held_state(folder / JOURNAL_COPY)
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        raise _refuse("preservation_unreadable") from None
+    if entries != sorted((DATABASE_COPY, JOURNAL_COPY, MANIFEST)):
+        raise _refuse("preservation_inconsistent")
+    recorded_database, recorded_journal = _manifest_record(folder / MANIFEST)
+    if _held_state(folder / MANIFEST) != manifest:
+        raise _refuse("preservation_unsafe")  # the manifest changed while it was being read
+    if (database.size, database.sha256) != recorded_database or (journal.size, journal.sha256) != recorded_journal:
+        raise _refuse("preservation_mismatch")
+    return Evidence(name, manifest, database, journal)
+
+
+def _evidence_matches(project: Path, preservation: Preservation) -> bool:
+    """The preservation this call published is intact and equals what it preserved (sizes and digests)."""
+    try:
+        evidence = _check_preservation(project, preservation.folder_name)
+    except AppError:
         return False
+    return (evidence.database.size, evidence.database.sha256, evidence.journal.size, evidence.journal.sha256) == (
+        preservation.database_size,
+        preservation.database_sha256,
+        preservation.journal_size,
+        preservation.journal_sha256,
+    )
 
 
-def _pending_preconditions(project: Path) -> MarkerState:
-    """A recognized marker naming a completed preservation, and no companion files; refuses otherwise."""
+def _pending_preconditions(project: Path) -> tuple[MarkerState, Evidence]:
+    """A recognized marker naming a completed, fully verified preservation, and no companion files."""
     marker = inspect_marker(project)
     if marker is None:
         raise _refuse("no_pending_recovery")
@@ -868,11 +1002,10 @@ def _pending_preconditions(project: Path) -> MarkerState:
         raise _refuse("journal_present")  # a remaining journal needs a separately authorized restart procedure
     if not marker.recognized or marker.preservation is None:
         raise _refuse("marker_unrecognized")
-    if not _preservation_complete(project, marker.preservation):
-        raise _refuse("preservation_missing")
+    evidence = _check_preservation(project, marker.preservation)
     if _plain(project) is None:
         raise _refuse("project_file")
-    return marker
+    return marker, evidence
 
 
 def verify_pending_recovery(
@@ -885,7 +1018,7 @@ def verify_pending_recovery(
     """
     project = canonical_project_path(path)
     require_lock(lock, project)
-    marker = _pending_preconditions(project)
+    marker, evidence = _pending_preconditions(project)
     try:
         before = _file_state(project)
     except OSError:
@@ -897,6 +1030,8 @@ def verify_pending_recovery(
         after = None
     if checked.reason is None and (after != before or inspect_marker(project) != marker or find_sidecars(project).any):
         checked = _Checked("state_changed_during_verification", committed_version=checked.committed_version)
+    if checked.reason is None and not _same_evidence(project, marker, evidence):
+        checked = _Checked("preservation_changed_during_verification", committed_version=checked.committed_version)
     verification = PendingVerification(
         PendingStatus.VERIFIED if checked.reason is None else PendingStatus.NOT_VERIFIED,
         checked.reason,
@@ -908,6 +1043,7 @@ def verify_pending_recovery(
         marker.preservation or "",
         before,
         marker,
+        evidence,
         project,
         uuid.uuid4().hex,
         lock,
@@ -929,6 +1065,8 @@ def approve_finalization(verification: PendingVerification, *, lock: ProjectLock
         raise _invalid("other_lock")
     if verification.status is not PendingStatus.VERIFIED:
         raise _refuse("not_verified", state=verification.status.value)
+    if not _same_evidence(verification.project_path, verification.marker, verification.evidence):
+        raise _refuse("preservation_changed")
     with _GUARD:
         if verification.serial in _APPROVED:
             raise _invalid("already_approved")
@@ -939,6 +1077,7 @@ def approve_finalization(verification: PendingVerification, *, lock: ProjectLock
             verification.database,
             verification.marker,
             verification.preservation_name,
+            verification.evidence,
             verification.project_path,
             lock,
             _key=_AUTHORIZATION_KEY,
@@ -968,9 +1107,11 @@ def finalize_recovery(path: Path, *, lock: ProjectLock, authorization: Finalizat
         _USED.add(authorization.serial)
     if not same_project_path(authorization.project_path, project) or authorization._lock is not lock:
         raise _invalid("other_project_or_lock")
-    marker = _pending_preconditions(project)
+    marker, evidence = _pending_preconditions(project)  # re-hashes the whole preservation
     if marker != authorization.marker or marker.preservation != authorization.preservation_name:
         raise _refuse("marker_changed")
+    if evidence != authorization.evidence:
+        raise _refuse("preservation_changed")
     try:
         current = _file_state(project)
     except OSError:
@@ -979,3 +1120,13 @@ def finalize_recovery(path: Path, *, lock: ProjectLock, authorization: Finalizat
         raise _refuse("state_changed")
     if not _finalize_marker(project, authorization.marker):
         raise _refuse("marker_removal_failed")
+
+
+def _same_evidence(project: Path, marker: MarkerState, expected: Evidence) -> bool:
+    """The preservation named by ``marker`` verifies again and is exactly ``expected`` (identities, times, digests)."""
+    if marker.preservation is None:
+        return False
+    try:
+        return _check_preservation(project, marker.preservation) == expected
+    except AppError:
+        return False

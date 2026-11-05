@@ -1092,3 +1092,178 @@ def test_markers_errors_and_verifications_hold_no_content_or_paths(
     rendered = " ".join([marker, repr(verification), str(error), repr(error), repr(dict(error.detail))])
     for secret in (SECRET_NAME, SECRET_AUTHOR, str(tmp_path), "pendiente", "Entrevistas", os.getlogin()):
         assert secret not in rendered
+
+
+# --- Stage 4.3c: complete verification of the forensic evidence ------------------------------------------------
+
+
+def preserved_folder(path: Path) -> Path:
+    [folder] = list(Path(f"{path}.recovery").iterdir())
+    return folder
+
+
+def snapshot(folder: Path) -> dict[str, tuple[str, int]]:
+    return {p.name: (sha(p), p.stat().st_mtime_ns) for p in folder.iterdir() if p.is_file()}
+
+
+def flip_byte_same_size(path: Path, offset: int = 0) -> None:
+    """Change one byte, keep the size and the modification time: only a recomputed digest can see it."""
+    info = path.stat()
+    data = bytearray(path.read_bytes())
+    data[offset] ^= 0xFF
+    path.write_bytes(bytes(data))
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
+def rewrite_manifest(folder: Path, change: Callable[[dict[str, object]], None]) -> None:
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="ascii"))
+    change(manifest)
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="ascii")
+
+
+def _set(entry: str, key: str, value: object) -> Callable[[dict[str, object]], None]:
+    def change(manifest: dict[str, object]) -> None:
+        record = manifest[entry]
+        assert isinstance(record, dict)
+        record[key] = value
+
+    return change
+
+
+TAMPERING: Final[dict[str, tuple[str, Callable[[Path], object]]]] = {
+    "database_same_size": ("preservation_mismatch", lambda f: flip_byte_same_size(f / "database.bin", 100)),
+    "journal_same_size": ("preservation_mismatch", lambda f: flip_byte_same_size(f / "journal.bin", 100)),
+    "database_truncated": ("preservation_mismatch", lambda f: os.truncate(f / "database.bin", 4096)),
+    "journal_truncated": ("preservation_mismatch", lambda f: os.truncate(f / "journal.bin", 0)),
+    "database_missing": ("preservation_missing", lambda f: os.remove(f / "database.bin")),
+    "journal_missing": ("preservation_missing", lambda f: os.remove(f / "journal.bin")),
+    "manifest_missing": ("preservation_missing", lambda f: os.remove(f / "manifest.json")),
+    "folder_missing": ("preservation_missing", lambda f: f.rename(f.with_name("movido"))),
+    "manifest_not_json": ("preservation_manifest_invalid", lambda f: (f / "manifest.json").write_bytes(b"{no")),
+    "manifest_extra_key": (
+        "preservation_manifest_invalid",
+        lambda f: rewrite_manifest(f, lambda m: m.update(extra=True)),
+    ),
+    "manifest_not_forensic": (
+        "preservation_manifest_invalid",
+        lambda f: rewrite_manifest(f, lambda m: m.update(not_a_backup=False)),
+    ),
+    "manifest_bad_digest_form": (
+        "preservation_manifest_invalid",
+        lambda f: rewrite_manifest(f, _set("journal", "sha256", "XYZ")),
+    ),
+    "manifest_other_digest": (
+        "preservation_mismatch",
+        lambda f: rewrite_manifest(f, _set("database", "sha256", "0" * 64)),
+    ),
+    "manifest_other_size": ("preservation_mismatch", lambda f: rewrite_manifest(f, _set("journal", "size", 1))),
+    "extra_file": ("preservation_inconsistent", lambda f: (f / "otro.bin").write_bytes(b"")),
+    "hard_link": ("preservation_unsafe", lambda f: os.link(f / "database.bin", f.parent.parent / "enlace.bin")),
+}
+
+
+@pytest.mark.parametrize("tampering", sorted(TAMPERING))
+def test_tampered_evidence_refuses_later_verification_and_is_left_alone(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, tampering: str
+) -> None:
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    folder = preserved_folder(hot)
+    reason, tamper = TAMPERING[tampering]
+    tamper(folder)
+    recovery_folder = Path(f"{hot}.recovery")
+    before = {p.name: snapshot(p) for p in recovery_folder.iterdir() if p.is_dir()}
+    refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, reason)
+    assert {p.name: snapshot(p) for p in recovery_folder.iterdir() if p.is_dir()} == before  # never changed
+    assert marker_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+
+
+def test_a_junction_as_preservation_folder_is_unsafe(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import _winapi
+
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    folder = preserved_folder(hot)
+    elsewhere = tmp_path / "otro-sitio"
+    folder.rename(elsewhere)
+    _winapi.CreateJunction(str(elsewhere), str(folder))
+    refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, "preservation_unsafe")
+    assert sorted(p.name for p in elsewhere.iterdir()) == ["database.bin", "journal.bin", "manifest.json"]
+
+
+def test_evidence_held_by_a_writer_is_unreadable(hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch) -> None:
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    with open(preserved_folder(hot) / "journal.bin", "r+b"):  # another handle with write access
+        refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, "preservation_unreadable")
+    assert finalize(hot, lock).status is PendingStatus.VERIFIED  # once released, the intact evidence verifies
+
+
+@pytest.mark.parametrize("stage", ["before_approval", "before_finalization"])
+@pytest.mark.parametrize("change", ["same_size", "consistent_forgery"])
+def test_evidence_changed_after_verification_refuses(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, stage: str, change: str
+) -> None:
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    folder = preserved_folder(hot)
+    verification = verify_pending_recovery(hot, lock=lock)
+    authorization = approve_finalization(verification, lock=lock) if stage == "before_finalization" else None
+
+    def tamper() -> None:
+        flip_byte_same_size(folder / "journal.bin", 100)
+        if change == "consistent_forgery":  # the manifest rewritten to agree with the changed copy
+            rewrite_manifest(folder, _set("journal", "sha256", sha(folder / "journal.bin")))
+
+    tamper()
+    if authorization is None:
+        refused(
+            lambda: approve_finalization(verification, lock=lock), ErrorCode.RECOVERY_REFUSED, "preservation_changed"
+        )
+    else:
+        error = refused(
+            lambda: recovery.finalize_recovery(hot, lock=lock, authorization=authorization),
+            ErrorCode.RECOVERY_REFUSED,
+        )  # re-hashing sees a same-size change against the manifest; a consistent forgery against the bound record
+        expected = "preservation_mismatch" if change == "same_size" else "preservation_changed"
+        assert error.detail["reason"] == expected
+    assert marker_of(hot).exists()
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+
+
+def test_limit_a_consistent_forgery_before_any_verification_is_not_detectable(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Documented limit: the manifest is the only persistent record of the preserved digests. Copies and manifest
+    rewritten together before the first verification verify; only later changes are caught by the bound evidence."""
+    lock = lock_for(hot)
+    pending_without_journal(hot, lock, monkeypatch)
+    folder = preserved_folder(hot)
+    flip_byte_same_size(folder / "journal.bin", 100)
+    rewrite_manifest(folder, _set("journal", "sha256", sha(folder / "journal.bin")))
+    assert verify_pending_recovery(hot, lock=lock).status is PendingStatus.VERIFIED
+
+
+def test_recovery_keeps_its_marker_if_its_own_evidence_changed(
+    hot: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = lock_for(hot)
+    real = connection.run_recovery_rollback
+
+    def rollback_then_evidence_changes(path: Path) -> None:
+        real(path)
+        flip_byte_same_size(preserved_folder(path) / "journal.bin", 100)
+
+    monkeypatch.setattr(recovery, "run_recovery_rollback", rollback_then_evidence_changes)
+    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
+    assert (outcome.status, outcome.reason, outcome.marker) == (
+        RecoveryStatus.RECOVERED,
+        "preservation_unverified",
+        "retained",
+    )
+    refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
+    monkeypatch.undo()
+    refused(lambda: verify_pending_recovery(hot, lock=lock), ErrorCode.RECOVERY_REFUSED, "preservation_mismatch")
