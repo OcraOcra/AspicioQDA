@@ -1,0 +1,1186 @@
+"""Stage 4.4a crash-fault harness: bounded process-termination tests on disposable synthetic projects (Windows).
+
+**Never part of the ordinary quality gate.** It runs only when invoked explicitly:
+
+    .venv\\Scripts\\python.exe -I tools\\fault_harness.py run --scratch-parent <folder> --destructive [--repetitions N]
+        [--summary <file.json>] [--keep]
+
+Without ``--destructive`` (or with ``plan``) it lists the scenarios and starts nothing.
+
+**Safeguards.**
+
+- *Runtime.* Isolated mode, the repository's ``.venv``, Python 3.15 and a validated SQLite recovery runtime
+  (``connection.recovery_runtime_validated``) are required.
+- *Scratch.* ``--scratch-parent`` must be an existing, absolute, local folder outside the repository: no reparse point
+  or alias anywhere in its path (its resolved path is the path itself), a supported location (``storage.location``), and
+  at least 2 GiB free. The harness creates a uniquely named run folder in it exclusively, with an ownership marker
+  holding a random token. Every file the harness writes is inside that run folder; it deletes only inside it, only
+  after re-checking the run folder's identity and token, and never follows or removes a reparse point (it leaves
+  everything and reports instead).
+- *Processes.* Each worker (``tools/fault_worker.py``) is created **suspended**, assigned to a Windows job object that
+  this harness created for it (kill-on-close, at most 4 processes, 768 MiB per process, 1.5 GiB per job), and only
+  then resumed. So the venv launcher and the interpreter it starts are both inside the job before either runs. The
+  worker's self-reported pid is accepted only if that process is in the job. Termination is ``TerminateJobObject`` on
+  that job, which can only reach processes it contains; nothing is ever killed by name or by an untrusted pid. After
+  termination the worker's handle must be signalled with the harness's exit code, the launcher must have exited and
+  the job must report no active process. Closing the job kills anything left (kill-on-close).
+- *Limits.* At most 5 repetitions per scenario, 60 s per worker, 20 min per run, 512 MiB of scratch data at any
+  time; each repetition's folder is removed after classification (unless ``--keep``).
+
+**What it shows.** Process termination at deterministic checkpoints (the worker pauses there and is terminated while
+paused). It demonstrates crash consistency of the production code paths under process death only: **not** power loss,
+hardware or file-system faults, antivirus or sync interference, nor termination at arbitrary instants between
+checkpoints (for example inside SQLite's own COMMIT).
+
+**Evidence.** A content-free summary (scenario, runtime identity, checkpoint, termination method, journal and marker
+state, expected and observed result, integrity outcome, whether recovery authorization was needed, status). No
+research content, project names, paths or project bytes.
+"""
+
+import argparse
+import contextlib
+import ctypes
+import importlib.util
+import json
+import os
+import queue
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from ctypes import wintypes
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Final
+
+REPO: Final = Path(__file__).resolve().parents[1]
+WORKER: Final = REPO / "tools" / "fault_worker.py"
+RUN_MARKER: Final = ".aspicioqda-fault-run"
+MIN_FREE_BYTES: Final = 2 * 1024**3
+MAX_SCRATCH_BYTES: Final = 512 * 1024**2
+MAX_REPETITIONS: Final = 5
+WORKER_TIMEOUT_S: Final = 60.0
+RUN_TIMEOUT_S: Final = 20 * 60.0
+KILL_CODE: Final = 0xC0DE
+PROCESS_MEMORY_LIMIT: Final = 768 * 1024**2
+JOB_MEMORY_LIMIT: Final = 1536 * 1024**2
+ACTIVE_PROCESS_LIMIT: Final = 4
+#: Verified job terminations in this process (for the summary).
+TERMINATIONS: Final = [0]
+
+
+class HarnessError(Exception):
+    """A safeguard refused to continue (content-free message)."""
+
+
+# --- Windows job objects ---------------------------------------------------------------------------------------
+
+
+class _BasicLimits(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint64) for name in ("r", "w", "o", "rb", "wb", "ob")]
+
+
+class _ExtendedLimits(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _BasicLimits),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+class _Accounting(ctypes.Structure):
+    _fields_ = [
+        ("TotalUserTime", ctypes.c_int64),
+        ("TotalKernelTime", ctypes.c_int64),
+        ("ThisPeriodTotalUserTime", ctypes.c_int64),
+        ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+        ("TotalPageFaultCount", wintypes.DWORD),
+        ("TotalProcesses", wintypes.DWORD),
+        ("ActiveProcesses", wintypes.DWORD),
+        ("TotalTerminatedProcesses", wintypes.DWORD),
+    ]
+
+
+class _ThreadEntry(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ThreadID", wintypes.DWORD),
+        ("th32OwnerProcessID", wintypes.DWORD),
+        ("tpBasePri", wintypes.LONG),
+        ("tpDeltaPri", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+_JOB_KILL_ON_CLOSE: Final = 0x2000
+_JOB_ACTIVE_PROCESS: Final = 0x0008
+_JOB_PROCESS_MEMORY: Final = 0x0100
+_JOB_JOB_MEMORY: Final = 0x0200
+_JOB_DIE_ON_UNHANDLED_EXCEPTION: Final = 0x0400
+_EXTENDED_LIMIT_INFORMATION: Final = 9
+_BASIC_ACCOUNTING_INFORMATION: Final = 1
+_CREATE_SUSPENDED: Final = 0x0000_0004
+_CREATE_NO_WINDOW: Final = 0x0800_0000
+_PROCESS_QUERY_LIMITED: Final = 0x1000
+_SYNCHRONIZE: Final = 0x0010_0000
+_THREAD_SUSPEND_RESUME: Final = 0x0002
+_TH32CS_SNAPTHREAD: Final = 0x0000_0004
+_WAIT_OBJECT_0: Final = 0
+_INVALID_HANDLE: Final = wintypes.HANDLE(-1).value
+
+
+def _kernel32() -> Any:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    k.QueryInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k.IsProcessInJob.argtypes = (wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL))
+    k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k.Thread32First.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ThreadEntry))
+    k.Thread32Next.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ThreadEntry))
+    k.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k.OpenThread.restype = wintypes.HANDLE
+    k.ResumeThread.argtypes = (wintypes.HANDLE,)
+    k.ResumeThread.restype = wintypes.DWORD
+    return k
+
+
+class Job:
+    """A job object owned by the harness. ``terminate`` works only after ``authorize_termination``."""
+
+    def __init__(self) -> None:
+        self._k = _kernel32()
+        handle = self._k.CreateJobObjectW(None, None)
+        if not handle:
+            raise HarnessError("job_create_failed")
+        self.handle: int = handle
+        self._may_terminate = False
+        limits = _ExtendedLimits()
+        limits.BasicLimitInformation.LimitFlags = (
+            _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESS | _JOB_PROCESS_MEMORY | _JOB_JOB_MEMORY
+            | _JOB_DIE_ON_UNHANDLED_EXCEPTION
+        )  # fmt: skip
+        limits.BasicLimitInformation.ActiveProcessLimit = ACTIVE_PROCESS_LIMIT
+        limits.ProcessMemoryLimit = PROCESS_MEMORY_LIMIT
+        limits.JobMemoryLimit = JOB_MEMORY_LIMIT
+        if not self._k.SetInformationJobObject(
+            self.handle, _EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
+        ):
+            self.close()
+            raise HarnessError("job_limits_failed")
+
+    def assign(self, process_handle: int) -> None:
+        if not self._k.AssignProcessToJobObject(self.handle, process_handle):
+            raise HarnessError("job_assign_failed")
+
+    def contains(self, process_handle: int) -> bool:
+        inside = wintypes.BOOL(False)
+        return bool(self._k.IsProcessInJob(process_handle, self.handle, ctypes.byref(inside))) and bool(inside.value)
+
+    def active_processes(self) -> int:
+        info = _Accounting()
+        if not self._k.QueryInformationJobObject(
+            self.handle, _BASIC_ACCOUNTING_INFORMATION, ctypes.byref(info), ctypes.sizeof(info), None
+        ):
+            raise HarnessError("job_query_failed")
+        return int(info.ActiveProcesses)
+
+    def peak_memory(self) -> int:
+        info = _ExtendedLimits()
+        if not self._k.QueryInformationJobObject(
+            self.handle, _EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info), None
+        ):
+            return -1
+        return int(info.PeakJobMemoryUsed)
+
+    def authorize_termination(self) -> None:
+        self._may_terminate = True
+
+    def terminate(self) -> None:
+        if not self._may_terminate:
+            raise HarnessError("termination_not_authorized")
+        if not self._k.TerminateJobObject(self.handle, KILL_CODE):
+            raise HarnessError("job_terminate_failed")
+
+    def close(self) -> None:
+        if self.handle:
+            self._k.CloseHandle(self.handle)  # kill-on-close: nothing the job held survives this
+            self.handle = 0
+
+
+def _resume_main_thread(k: Any, pid: int) -> None:
+    """Resume the single thread of a process created suspended (documented Toolhelp32 + ResumeThread)."""
+    snapshot = k.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
+    if snapshot in (None, _INVALID_HANDLE):
+        raise HarnessError("thread_snapshot_failed")
+    resumed = 0
+    try:
+        entry = _ThreadEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        more = k.Thread32First(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.th32OwnerProcessID == pid:
+                thread = k.OpenThread(_THREAD_SUSPEND_RESUME, False, entry.th32ThreadID)
+                if thread:
+                    try:
+                        if k.ResumeThread(thread) != 0xFFFF_FFFF:
+                            resumed += 1
+                    finally:
+                        k.CloseHandle(thread)
+            more = k.Thread32Next(snapshot, ctypes.byref(entry))
+    finally:
+        k.CloseHandle(snapshot)
+    if resumed != 1:
+        raise HarnessError("resume_failed")
+
+
+# --- scratch folders -------------------------------------------------------------------------------------------
+
+
+def _storage() -> ModuleType:
+    from aspicioqda.storage import location
+
+    return location
+
+
+def validate_scratch_parent(raw: str) -> Path:
+    """Refuse anything that cannot be shown to be a disposable, local, unaliased folder outside the repository."""
+    path = Path(raw)
+    if not path.is_absolute():
+        raise HarnessError("scratch_not_absolute")
+    try:
+        info = os.lstat(path)
+        real = Path(os.path.realpath(path, strict=True))
+    except OSError:
+        raise HarnessError("scratch_missing") from None
+    location = _storage()
+    from aspicioqda.storage.fsops import is_reparse_point
+
+    if is_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
+        raise HarnessError("scratch_not_a_plain_folder")
+    if not location.same_project_path(real, path):
+        raise HarnessError("scratch_alias")  # a junction, symbolic link or 8.3 name somewhere in the path
+    repo = Path(os.path.realpath(REPO))
+    if real == repo or repo in real.parents or real in repo.parents:
+        raise HarnessError("scratch_overlaps_repository")
+    try:
+        location.validate_local_path(path)
+        location.require_supported_location(path)
+    except Exception:
+        raise HarnessError("scratch_unsupported_location") from None
+    if shutil.disk_usage(path).free < MIN_FREE_BYTES:
+        raise HarnessError("scratch_insufficient_space")
+    return path
+
+
+@dataclass
+class ScratchRun:
+    """A run folder this harness created exclusively, identified by its file identity and marker token."""
+
+    root: Path
+    token: str
+    identity: tuple[int, int]
+    peak_bytes: int = 0
+
+    @classmethod
+    def create(cls, parent: Path) -> ScratchRun:
+        stamp = time.strftime("%Y%m%dT%H%M%S")
+        root = parent / f"aspicioqda-faults-{stamp}-{uuid.uuid4().hex[:8]}"
+        os.mkdir(root)  # exclusive: fails if anything exists there
+        info = os.lstat(root)
+        token = uuid.uuid4().hex
+        fd = os.open(root / RUN_MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            os.write(fd, json.dumps({"kind": "aspicioqda-fault-run", "token": token}).encode("ascii"))
+        finally:
+            os.close(fd)
+        return cls(root, token, (info.st_dev, info.st_ino))
+
+    def verify_owned(self) -> None:
+        try:
+            info = os.lstat(self.root)
+            marker = json.loads((self.root / RUN_MARKER).read_text(encoding="ascii"))
+        except OSError, ValueError:
+            raise HarnessError("run_not_owned") from None
+        from aspicioqda.storage.fsops import is_reparse_point
+
+        if is_reparse_point(info) or (info.st_dev, info.st_ino) != self.identity or marker.get("token") != self.token:
+            raise HarnessError("run_not_owned")
+
+    def new_dir(self, name: str) -> Path:
+        self.verify_owned()
+        path = self.root / f"{name}-{uuid.uuid4().hex[:8]}"
+        os.mkdir(path)
+        return path
+
+    def total_bytes(self) -> int:
+        total = 0
+        for dirpath, _dirs, files in os.walk(self.root, followlinks=False):
+            for name in files:
+                with contextlib.suppress(OSError):
+                    total += os.lstat(os.path.join(dirpath, name)).st_size
+        self.peak_bytes = max(self.peak_bytes, total)
+        return total
+
+    def remove(self, path: Path) -> bool:
+        """Delete ``path`` (inside this run) bottom-up; never follows or removes a reparse point. True if removed."""
+        self.verify_owned()
+        real_root = os.path.realpath(self.root)
+        if os.path.commonpath([real_root, os.path.realpath(path)]) != real_root:
+            raise HarnessError("remove_outside_run")
+        from aspicioqda.storage.fsops import is_reparse_point
+
+        entries: list[tuple[Path, bool]] = []
+        for dirpath, dirs, files in os.walk(path, topdown=True, followlinks=False):
+            for name in list(dirs) + files:
+                full = Path(dirpath) / name
+                info = os.lstat(full)
+                if is_reparse_point(info):
+                    return False  # leave everything; reported by the caller
+                entries.append((full, stat.S_ISDIR(info.st_mode)))
+        for full, is_dir in sorted(entries, key=lambda e: len(e[0].parts), reverse=True):
+            if is_dir:
+                os.rmdir(full)
+            else:
+                os.chmod(full, stat.S_IWRITE | stat.S_IREAD)
+                os.remove(full)
+        os.rmdir(path)
+        return True
+
+
+# --- workers ---------------------------------------------------------------------------------------------------
+
+
+class Worker:
+    """One worker process tree inside its own job. See the module docstring for the ownership rules."""
+
+    def __init__(self, scenario: str, project: Path, variant: str, stderr_path: Path) -> None:
+        self.job = Job()
+        self._k = _kernel32()
+        self._stderr = open(stderr_path, "wb")  # noqa: SIM115 - closed in close()
+        self.proc = subprocess.Popen(
+            [sys.executable, "-I", str(WORKER), scenario, str(project), variant],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            creationflags=_CREATE_SUSPENDED | _CREATE_NO_WINDOW,
+            text=True,
+            encoding="utf-8",
+        )
+        self.worker_handle: int = 0
+        self.pid = 0
+        try:
+            self.job.assign(int(self.proc._handle))  # type: ignore[attr-defined]  # before it runs any code
+            _resume_main_thread(self._k, self.proc.pid)
+            self._lines: queue.Queue[str | None] = queue.Queue()
+            threading.Thread(target=self._read, daemon=True).start()
+            ready = self.expect("READY ")
+            pid = int(ready.split()[1])
+            handle = self._k.OpenProcess(_PROCESS_QUERY_LIMITED | _SYNCHRONIZE, False, pid)
+            if not handle:
+                raise HarnessError("worker_handle_failed")
+            self.worker_handle = handle
+            if not self.job.contains(handle):
+                raise HarnessError("worker_not_in_job")  # never trust a pid that is not ours
+            self.pid = pid
+        except BaseException:
+            self.close()
+            raise
+
+    def _read(self) -> None:
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            self._lines.put(line.rstrip("\n"))
+        self._lines.put(None)
+
+    def send(self, line: str) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def expect(self, prefix: str, timeout: float = WORKER_TIMEOUT_S) -> str:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                line = self._lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise HarnessError("worker_timeout") from None
+            if line is None:
+                raise HarnessError("worker_ended")
+            if line.startswith(prefix):
+                return line
+            if line.startswith("DONE ") and not prefix.startswith("DONE"):
+                raise HarnessError(f"worker_finished_early:{line[5:]}")
+
+    def terminate_and_verify(self) -> dict[str, Any]:
+        """Terminate this worker's job and prove that every process of it is gone."""
+        self.job.authorize_termination()
+        self.job.terminate()
+        signalled = self._k.WaitForSingleObject(self.worker_handle, 10_000) == _WAIT_OBJECT_0
+        code = wintypes.DWORD(0)
+        self._k.GetExitCodeProcess(self.worker_handle, ctypes.byref(code))
+        try:
+            self.proc.wait(timeout=10)
+            launcher_exited = True
+        except subprocess.TimeoutExpired:
+            launcher_exited = False
+        deadline = time.monotonic() + 10
+        while self.job.active_processes() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        survivors = self.job.active_processes()
+        if not (signalled and code.value == KILL_CODE and launcher_exited and survivors == 0):
+            raise HarnessError("termination_not_verified")
+        TERMINATIONS[0] += 1
+        return {
+            "method": "TerminateJobObject",
+            "exit_code": hex(code.value),
+            "launcher_distinct": self.proc.pid != self.pid,
+            "surviving_processes": survivors,
+            "peak_job_memory_mib": round(self.job.peak_memory() / 1024**2, 1),
+        }
+
+    def finish_normally(self) -> str:
+        done = self.expect("DONE ")
+        self.proc.wait(timeout=WORKER_TIMEOUT_S)
+        deadline = time.monotonic() + 10
+        while self.job.active_processes() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if self.job.active_processes():
+            raise HarnessError("worker_left_processes")
+        return done[5:]
+
+    def close(self) -> None:
+        with contextlib.suppress(Exception):
+            if self.proc.stdin:
+                self.proc.stdin.close()
+        self.job.close()  # kill-on-close: no process of this job survives
+        if self.worker_handle:
+            self._k.CloseHandle(self.worker_handle)
+            self.worker_handle = 0
+        with contextlib.suppress(Exception):
+            self.proc.wait(timeout=10)
+        self._stderr.close()
+
+
+# --- synthetic projects and observations -----------------------------------------------------------------------
+
+
+def _worker_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("aspicioqda_fault_worker", WORKER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def make_project(path: Path) -> dict[str, Any]:
+    """A synthetic project with one document and one quotation; returns content-free facts for later comparison."""
+    from aspicioqda.domain.ids import DocumentId, ProjectId, QuotationId, RevisionId, new_id
+    from aspicioqda.domain.offsets import CodePoint, CpRange
+    from aspicioqda.domain.records import Author, Document, ProjectInfo, Quotation, SourceRevision
+    from aspicioqda.storage import repo
+    from aspicioqda.storage.locking import acquire_project_lock
+    from aspicioqda.storage.project_file import create_project
+    from aspicioqda.text.canonical import canonicalize
+    from aspicioqda.text.limits import TextLimits
+
+    worker = _worker_module()
+    author, created = worker.AUTHOR, worker.CREATED
+    raw = "Texto sint\u00e9tico de prueba: caf\u00e9, e\u0301, \U0001f6b2.\nSegunda l\u00ednea.\n".encode()
+    canonical = canonicalize(raw, TextLimits(max_input_bytes=4096, max_code_points=4096))
+    doc = Document(DocumentId(new_id()), "Documento sint\u00e9tico", "", created, author, created, author)
+    rev = SourceRevision(
+        RevisionId(new_id()), doc.id, 1, raw, _sha(raw), "sintetico.txt", "txt", None, "utf-8",
+        canonical.had_bom, canonical.eol_style, canonical.text, _sha(canonical.text.encode()), canonical.cp_length,
+        canonical.nfc_stable, created,
+    )  # fmt: skip
+    quote = Quotation(
+        QuotationId(new_id()), doc.id, CpRange(rev.id, rev.text_sha256, CodePoint(6), CodePoint(16)),
+        canonical.text[6:16], "", created, author, created, author,
+    )  # fmt: skip
+    info = ProjectInfo(ProjectId(new_id()), "Proyecto sint\u00e9tico", "", created, author, created, author)
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        store = create_project(path, info, Author(author, "Autora sint\u00e9tica"), lock=lock)
+        with store.transaction() as tx:
+            repo.insert_document(tx, doc, rev)
+            repo.insert_quotation(tx, quote)
+        store.close()
+    return content(path)
+
+
+def _sha(data: bytes) -> str:
+    from aspicioqda.domain.digests import sha256_bytes
+
+    return sha256_bytes(data)
+
+
+def content(path: Path, max_user_version: int = 1) -> dict[str, Any]:
+    """Counts and anchors read through the repository (opened with the full checks of the normal opening)."""
+    from aspicioqda.storage import repo
+    from aspicioqda.storage.connection import open_existing
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        store = open_existing(path, lock=lock, max_user_version=max_user_version)
+        try:
+            with store.read() as read:
+                docs = repo.list_documents(read)
+                quotes = [
+                    (q.anchor.revision_id, int(q.anchor.start), int(q.anchor.end), q.anchor.text_sha256)
+                    for d in docs
+                    for q in repo.list_quotations(read, d.id)
+                ]
+                authors = read.query("SELECT count(*) FROM author")[0][0]
+                description = read.query("SELECT description FROM project_info")[0][0]
+        finally:
+            store.close()
+    return {"authors": authors, "quotations": quotes, "description_changed": description != ""}
+
+
+def files(path: Path) -> dict[str, Any]:
+    from aspicioqda.storage.header import companion_path
+
+    recovery_folder = companion_path(path, ".recovery")
+    preservations = (
+        sorted(p for p in recovery_folder.iterdir() if p.is_dir() and not p.name.startswith(".")) if
+        recovery_folder.is_dir() else []
+    )  # fmt: skip
+    return {
+        "project": path.exists(),
+        "journal": companion_path(path, "-journal").exists(),
+        "marker": companion_path(path, ".recovery-pending").exists(),
+        "preservations": len(preservations),
+        "preservations_complete": all(
+            sorted(f.name for f in p.iterdir()) == ["database.bin", "journal.bin", "manifest.json"]
+            for p in preservations
+        ),
+        "creating_temporaries": len(list(path.parent.glob(f"{path.name}.creating-*"))),
+    }
+
+
+def _journal_digest(path: Path) -> str | None:
+    from aspicioqda.storage.header import companion_path
+
+    journal = companion_path(path, "-journal")
+    return _sha(journal.read_bytes()) if journal.exists() else None
+
+
+def lock_is_refused(path: Path) -> bool:
+    """While the worker lives, another session must be refused (a crash test must not bypass locking)."""
+    from aspicioqda.domain.errors import AppError
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    try:
+        with acquire_project_lock(path, retry_seconds=0):
+            return False
+    except AppError as exc:
+        return exc.code.value == "PROJECT_LOCKED"
+
+
+def lock_taken_over(path: Path, worker_pid: int) -> bool:
+    """After the worker's death its lock is stale: a new session acquires it and names the dead holder."""
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        holder = lock.previous_holder
+        return holder is not None and holder.pid == worker_pid
+
+
+def try_open(path: Path) -> tuple[str, str]:
+    """``("opened", integrity)`` or ``(code, reason)``: the normal public opening, never recovery."""
+    from aspicioqda.domain.errors import AppError
+    from aspicioqda.storage.integrity import check_full
+    from aspicioqda.storage.locking import acquire_project_lock
+    from aspicioqda.storage.project_file import open_project
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        try:
+            store = open_project(path, lock=lock)
+        except AppError as exc:
+            return exc.code.value, str(exc.detail.get("reason", "-"))
+        try:
+            report = check_full(store)
+        finally:
+            store.close()
+    sound = report.complete and report.is_sound and not report.violations
+    return "opened", "full_check_sound" if sound else "full_check_findings"
+
+
+def authorized_recovery(path: Path, registry: Any = None) -> dict[str, Any]:
+    """The existing explicit recovery path with controlled internal authorization (synthetic fixtures only)."""
+    from aspicioqda.storage import recovery
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        inspection = recovery.inspect_journal(path, lock=lock)
+        if inspection.state is not recovery.JournalState.HOT:
+            return {"inspection": inspection.state.value, "reason": inspection.reason}
+        authorization = recovery.approve_recovery(inspection, lock=lock)
+        kwargs = {} if registry is None else {"registry": registry}
+        outcome = recovery.recover_project(path, lock=lock, authorization=authorization, **kwargs)
+    return {
+        "inspection": "hot",
+        "outcome": outcome.status.value,
+        "reason": outcome.reason,
+        "marker": outcome.marker,
+        "committed_version": outcome.committed_version,
+        "migration_required": outcome.migration_required,
+    }
+
+
+def pending_finalization(path: Path) -> dict[str, Any]:
+    from aspicioqda.domain.errors import AppError
+    from aspicioqda.storage import recovery
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        try:
+            verification = recovery.verify_pending_recovery(path, lock=lock)
+        except AppError as exc:
+            return {"verification": "refused", "reason": exc.detail.get("reason")}
+        if verification.status is not recovery.PendingStatus.VERIFIED:
+            return {"verification": verification.status.value, "reason": verification.reason}
+        authorization = recovery.approve_finalization(verification, lock=lock)
+        recovery.finalize_recovery(path, lock=lock, authorization=authorization)
+    return {"verification": "verified", "finalized": True, "provenance": verification.provenance}
+
+
+def backups(path: Path) -> dict[str, Any]:
+    from aspicioqda.storage.backup import inspect_backups
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        inventory = inspect_backups(path, lock=lock, verify_digests=True)
+    return {
+        "statuses": sorted(b.status for b in inventory.backups),
+        "purposes": sorted(b.record.purpose.value for b in inventory.backups if b.record is not None),
+        "incomplete_bytes": inventory.temporary_bytes > 0,
+        "invalid_manifests": inventory.invalid_manifests,
+    }
+
+
+def published_backup_digests(path: Path) -> list[str]:
+    from aspicioqda.storage.backup import backup_folder_for, is_backup_file_name
+
+    folder = backup_folder_for(path)
+    if not folder.is_dir():
+        return []
+    return sorted(_sha(p.read_bytes()) for p in folder.iterdir() if is_backup_file_name(p.name))
+
+
+def schema_state(path: Path, version: int) -> dict[str, Any]:
+    """Header version and exact schema of a synthetic migrated project (test registry), opened safely."""
+    from aspicioqda.storage import schema
+    from aspicioqda.storage.connection import open_existing
+    from aspicioqda.storage.header import read_header
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    chain = _worker_module().TEST_CHAIN
+    header_version = read_header(path).user_version
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        store = open_existing(path, lock=lock, max_user_version=chain.latest)
+        try:
+            with store.read() as read:
+                missing, unexpected, changed = schema.compare_schema(read, chain.expected_schema(version))
+                integrity = read.query("SELECT * FROM pragma_integrity_check") == [("ok",)]
+        finally:
+            store.close()
+    return {
+        "header_version": header_version,
+        "schema_exact": not (missing or unexpected or changed),
+        "integrity": integrity,
+    }
+
+
+# --- scenarios -------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Result:
+    scenario: str
+    repetition: int
+    checkpoint: str
+    expected: str
+    observed: dict[str, Any] = field(default_factory=dict)
+    termination: dict[str, Any] = field(default_factory=dict)
+    recovery_authorization: str = "not_needed"
+    status: str = "inconclusive"
+    failures: list[str] = field(default_factory=list)
+
+    def check(self, condition: bool, label: str) -> None:
+        if not condition:
+            self.failures.append(label)
+
+
+def _kill_at(
+    run: ScratchRun, scenario: str, project: Path, variant: str, checkpoint: str
+) -> tuple[Worker, dict[str, Any]]:
+    worker = Worker(scenario, project, variant, project.parent / f"worker-{uuid.uuid4().hex[:6]}.err")
+    try:
+        worker.send("GO")
+        worker.expect(f"AT {checkpoint}")
+        pre: dict[str, Any] = {"lock_refused_while_alive": lock_is_refused(project)}
+        pre["journal_before_kill"] = _journal_digest(project)
+        pre["database_before_kill"] = _sha(project.read_bytes()) if project.exists() else None
+        pre["backups_before_kill"] = published_backup_digests(project) if project.exists() else []
+        termination = worker.terminate_and_verify()
+    finally:
+        worker.close()
+    return worker, {"pre": pre, "termination": termination}
+
+
+def scenario_create(run: ScratchRun, rep: int, variant: str) -> Result:
+    result = Result(
+        f"create_{variant}", rep, variant, "never_published" if variant == "before_publish" else "published"
+    )
+    folder = run.new_dir("create")
+    target = folder / "proyecto.aspicio"
+    worker, killed = _kill_at(run, "create", target, variant, variant)
+    result.termination = killed["termination"]
+    result.check(killed["pre"]["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(target, worker.pid), "stale_lock_not_taken_over")
+    state = files(target)
+    result.observed["files"] = state
+    if variant == "before_publish":
+        result.check(not state["project"], "target_published")
+        result.check(state["creating_temporaries"] == 1, "temporary_not_left_as_designed")
+        make_project(target)  # the target is still free: a new creation succeeds
+        result.observed["recreated"] = try_open(target)
+        result.check(result.observed["recreated"] == ("opened", "full_check_sound"), "recreate_failed")
+    else:
+        result.check(state["project"] and not state["journal"], "not_published_cleanly")
+        result.observed["open"] = try_open(target)
+        result.check(result.observed["open"] == ("opened", "full_check_sound"), "published_project_unsound")
+    return result
+
+
+INERT_FINDING: Final = "inert_journal_blocks_project"
+
+
+def inert_journal_checks(result: Result, project: Path, pre: dict[str, Any]) -> None:
+    """A killed writer whose journal header was never synced: SQLite reports the journal not hot, so ADR-004 R2 keeps
+    the project refused with no in-app resolution. Checked: safety (nothing reached the project file, the journal is
+    kept, the refusal persists across sessions) and the classification; the availability gap is a recorded finding."""
+    from aspicioqda.storage import recovery
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    with acquire_project_lock(project, retry_seconds=0) as lock:
+        inspection = recovery.inspect_journal(project, lock=lock)
+    result.observed["inspection"] = (inspection.state.value, inspection.reason)
+    result.check(inspection.state is recovery.JournalState.INERT_JOURNAL, "journal_not_inert")
+    result.check(_sha(project.read_bytes()) == pre["database_before_kill"], "project_file_changed_by_kill")
+    result.check(_journal_digest(project) == pre["journal_before_kill"], "journal_changed")
+    result.observed["open_again"] = try_open(project)
+    result.check(result.observed["open_again"] == ("RECOVERY_REQUIRED", "rollback_journal_present"), "not_refused")
+    result.check(files(project)["preservations"] == 0 and not files(project)["marker"], "unexpected_recovery_files")
+    result.recovery_authorization = "required_but_unavailable_adr004_r2"
+    result.observed["finding"] = INERT_FINDING
+
+
+def scenario_write(run: ScratchRun, rep: int, variant: str) -> Result:
+    committed = variant == "after_commit"
+    checkpoint = "after_commit" if committed else "before_commit"
+    expected = {
+        "after_commit": "committed",
+        "before_commit": "blocked_inert_journal_adr004_r2",
+        "spilled_before_commit": "rolled_back_after_recovery",
+    }
+    result = Result(f"write_{variant}", rep, checkpoint, expected[variant])
+    project = run.new_dir("write") / "proyecto.aspicio"
+    before = make_project(project)
+    worker, killed = _kill_at(run, "write", project, variant, checkpoint)
+    result.termination = killed["termination"]
+    pre = killed["pre"]
+    result.check(pre["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    state = files(project)
+    result.observed["journal_at_checkpoint"] = pre["journal_before_kill"] is not None
+    result.observed["files_after_kill"] = state
+    result.observed["journal_unchanged_by_kill"] = _journal_digest(project) == pre["journal_before_kill"]
+    result.check(result.observed["journal_unchanged_by_kill"], "journal_changed_by_kill")
+    opened = try_open(project)
+    result.observed["open_after_kill"] = opened
+    if committed:
+        result.check(not state["journal"], "journal_left_after_commit")
+        result.check(opened == ("opened", "full_check_sound"), "committed_project_unsound")
+        after = content(project)
+        result.check(after["authors"] == before["authors"] + 3 and after["description_changed"], "commit_lost")
+        result.check(after["quotations"] == before["quotations"], "quotation_changed")
+        return result
+    result.check(state["journal"], "no_journal_after_killed_writer")
+    result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
+    if variant == "before_commit":  # a small transaction: no page spilled, journal header never synced
+        inert_journal_checks(result, project, pre)
+        return result
+    result.recovery_authorization = "required"
+    recovered = authorized_recovery(project)
+    result.observed["recovery"] = recovered
+    result.check(recovered.get("outcome") == "recovered" and recovered.get("marker") == "removed", "recovery_failed")
+    final = files(project)
+    result.observed["files_after_recovery"] = final
+    result.check(final["preservations"] == 1 and final["preservations_complete"], "preservation_missing")
+    result.observed["open_after_recovery"] = try_open(project)
+    result.check(result.observed["open_after_recovery"] == ("opened", "full_check_sound"), "recovered_unsound")
+    after = content(project)
+    result.check(after["authors"] == before["authors"] and not after["description_changed"], "partial_tx_visible")
+    result.check(after["quotations"] == before["quotations"], "quotation_changed")
+    return result
+
+
+def scenario_backup(run: ScratchRun, rep: int, variant: str) -> Result:
+    expected = {"before_publish": "incomplete_reported", "before_manifest": "unrecorded", "after_manifest": "recorded"}
+    result = Result(f"backup_{variant}", rep, variant, expected[variant])
+    project = run.new_dir("backup") / "proyecto.aspicio"
+    before = make_project(project)
+    worker, killed = _kill_at(run, "backup", project, variant, variant)
+    result.termination = killed["termination"]
+    result.check(killed["pre"]["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    inventory = backups(project)
+    result.observed["backups"] = inventory
+    result.observed["open"] = try_open(project)
+    result.check(result.observed["open"] == ("opened", "full_check_sound"), "project_affected")
+    result.check(content(project) == before, "project_content_changed")
+    digests_now = published_backup_digests(project)
+    result.check(digests_now == killed["pre"]["backups_before_kill"], "published_backup_changed")
+    if variant == "before_publish":
+        result.check(inventory["statuses"] == [] and inventory["incomplete_bytes"], "partial_not_reported")
+    elif variant == "before_manifest":
+        result.check(inventory["statuses"] == ["unrecorded"], "unrecorded_backup_not_reported")
+    else:
+        result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["manual"], "not_recorded")
+    return result
+
+
+def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
+    checkpoint = "between_steps" if variant == "between_steps" else "step_two_before_commit"
+    expected = "committed_version_2" if variant == "between_steps" else "version_2_kept_blocked_inert_journal_adr004_r2"
+    result = Result(f"migrate_{variant}", rep, checkpoint, expected)
+    project = run.new_dir("migrate") / "proyecto.aspicio"
+    before = make_project(project)
+    worker, killed = _kill_at(run, "migrate", project, variant, checkpoint)
+    result.termination = killed["termination"]
+    result.check(killed["pre"]["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    state = files(project)
+    result.observed["files_after_kill"] = state
+    opened = try_open(project)
+    result.observed["open_after_kill"] = opened
+    if variant == "between_steps":
+        result.check(not state["journal"], "journal_after_committed_step")
+        result.check(opened == ("FUTURE_SCHEMA_VERSION", "-"), "normal_open_not_refused")
+    else:
+        from aspicioqda.storage.header import read_header
+
+        result.check(state["journal"], "no_journal_in_interrupted_step")
+        result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
+        inert_journal_checks(result, project, killed["pre"])
+        # Step 1 committed and stays: the header (no page of step 2 reached the file) says version 2.
+        result.observed["header_version"] = read_header(project).user_version
+        result.check(result.observed["header_version"] == 2, "step_one_not_kept")
+        inventory = backups(project)
+        result.observed["backups"] = inventory
+        result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
+        return result
+    schema_now = schema_state(project, 2)
+    result.observed["schema"] = schema_now
+    result.check(schema_now == {"header_version": 2, "schema_exact": True, "integrity": True}, "not_at_version_2")
+    result.check(content(project, max_user_version=3)["quotations"] == before["quotations"], "quotation_changed")
+    inventory = backups(project)
+    result.observed["backups"] = inventory
+    result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
+    return result
+
+
+def scenario_recover(run: ScratchRun, rep: int, variant: str) -> Result:
+    expected = {
+        "after_preservation": "journal_kept_recoverable_again",
+        "after_marker": "blocked_restart_deferred",
+        "after_rollback": "blocked_until_verified_finalization",
+        "before_finalize": "blocked_until_verified_finalization",
+    }
+    result = Result(f"recover_{variant}", rep, variant, expected[variant])
+    project = run.new_dir("recover") / "proyecto.aspicio"
+    before = make_project(project)
+    # A real killed writer first: its hot journal is the recovery fixture.
+    writer, first = _kill_at(run, "write", project, "spilled_before_commit", "before_commit")
+    result.termination = {"writer": first["termination"]}
+    result.check(lock_taken_over(project, writer.pid), "stale_lock_not_taken_over")
+    worker, killed = _kill_at(run, "recover", project, variant, variant)
+    result.termination["recovery"] = killed["termination"]
+    result.recovery_authorization = "required"
+    result.check(killed["pre"]["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    state = files(project)
+    result.observed["files_after_kill"] = state
+    result.check(state["preservations"] == 1 and state["preservations_complete"], "preservation_not_kept")
+    opened = try_open(project)
+    result.observed["open_after_kill"] = opened
+    if variant == "after_preservation":
+        result.check(state["journal"] and not state["marker"], "unexpected_files")
+        result.check(_journal_digest(project) == first["pre"]["journal_before_kill"], "journal_changed")
+        result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
+        recovered = authorized_recovery(project)
+        result.observed["recovery"] = recovered
+        result.check(recovered.get("outcome") == "recovered", "fresh_recovery_failed")
+        result.check(files(project)["preservations"] == 2, "earlier_preservation_lost")
+    elif variant == "after_marker":
+        result.check(state["journal"] and state["marker"], "unexpected_files")
+        result.check(opened == ("RECOVERY_REQUIRED", "recovery_pending"), "marker_not_blocking")
+        result.observed["verification"] = pending_finalization(project)
+        result.check(
+            result.observed["verification"] == {"verification": "refused", "reason": "journal_present"}, "unblocked"
+        )
+        result.observed["open_again"] = try_open(project)
+        result.check(result.observed["open_again"] == ("RECOVERY_REQUIRED", "recovery_pending"), "marker_not_blocking")
+        result.check(files(project)["marker"] and files(project)["journal"], "state_changed")
+        return result
+    else:
+        result.check(not state["journal"] and state["marker"], "unexpected_files")
+        result.check(opened == ("RECOVERY_REQUIRED", "recovery_pending"), "marker_not_blocking")
+        finalized = pending_finalization(project)
+        result.observed["finalization"] = finalized
+        result.check(finalized.get("finalized") is True, "verified_finalization_failed")
+        result.check(files(project)["preservations"] == 1, "preservation_lost")
+    result.observed["open_final"] = try_open(project)
+    result.check(result.observed["open_final"] == ("opened", "full_check_sound"), "final_open_failed")
+    after = content(project)
+    result.check(after["authors"] == before["authors"] and not after["description_changed"], "partial_tx_visible")
+    result.check(after["quotations"] == before["quotations"], "quotation_changed")
+    return result
+
+
+def scenario_disk_full(run: ScratchRun, rep: int, variant: str) -> Result:
+    result = Result("disk_full_in_transaction", rep, "none", "refused_and_rolled_back")
+    project = run.new_dir("diskfull") / "proyecto.aspicio"
+    before = make_project(project)
+    worker = Worker("disk_full", project, "-", project.parent / "worker.err")
+    try:
+        worker.send("GO")
+        outcome = worker.finish_normally()
+        result.termination = {"method": "normal_exit"}
+    finally:
+        worker.close()
+    result.observed["worker_outcome"] = outcome
+    result.check(outcome == "DISK_FULL", "disk_full_not_reported")
+    result.observed["files"] = files(project)
+    result.check(not result.observed["files"]["journal"], "journal_left")
+    result.observed["open"] = try_open(project)
+    result.check(result.observed["open"] == ("opened", "full_check_sound"), "project_affected")
+    result.check(content(project) == before, "partial_tx_visible")
+    return result
+
+
+def scenario_read_only(run: ScratchRun, rep: int, variant: str) -> Result:
+    result = Result("read_only_project_file", rep, "none", "refused_unchanged")
+    project = run.new_dir("readonly") / "proyecto.aspicio"
+    make_project(project)
+    digest = _sha(project.read_bytes())
+    os.chmod(project, stat.S_IREAD)
+    try:
+        result.observed["open"] = try_open(project)
+    finally:
+        os.chmod(project, stat.S_IREAD | stat.S_IWRITE)
+    result.termination = {"method": "none"}
+    result.check(result.observed["open"][0] == "READ_ONLY", "read_only_not_refused")
+    result.check(_sha(project.read_bytes()) == digest, "file_changed")
+    return result
+
+
+SCENARIOS: Final[dict[str, tuple[Callable[[ScratchRun, int, str], Result], str, bool]]] = {
+    # name: (function, variant, terminates a worker)
+    "create_before_publish": (scenario_create, "before_publish", True),
+    "create_after_publish": (scenario_create, "after_publish", True),
+    "write_before_commit": (scenario_write, "before_commit", True),
+    "write_spilled_before_commit": (scenario_write, "spilled_before_commit", True),
+    "write_after_commit": (scenario_write, "after_commit", True),
+    "backup_before_publish": (scenario_backup, "before_publish", True),
+    "backup_before_manifest": (scenario_backup, "before_manifest", True),
+    "backup_after_manifest": (scenario_backup, "after_manifest", True),
+    "migrate_between_steps": (scenario_migrate, "between_steps", True),
+    "migrate_step_two_before_commit": (scenario_migrate, "step_two_before_commit", True),
+    "recover_after_preservation": (scenario_recover, "after_preservation", True),
+    "recover_after_marker": (scenario_recover, "after_marker", True),
+    "recover_after_rollback": (scenario_recover, "after_rollback", True),
+    "recover_before_finalize": (scenario_recover, "before_finalize", True),
+    "disk_full_in_transaction": (scenario_disk_full, "-", False),
+    "read_only_project_file": (scenario_read_only, "-", False),
+}
+
+
+# --- entry point -----------------------------------------------------------------------------------------------
+
+
+def runtime_identity() -> dict[str, Any]:
+    from aspicioqda.storage import connection
+
+    runtime = connection.loaded_sqlite_runtime()
+    return {
+        "python": sys.version.split()[0],
+        "sqlite_version": runtime.version,
+        "sqlite_source_id": runtime.source_id,
+        "compile_options_sha256": runtime.compile_options_sha256,
+        "recovery_runtime_validated": connection.recovery_runtime_validated(),
+    }
+
+
+def require_runtime() -> dict[str, Any]:
+    if sys.platform != "win32":
+        raise HarnessError("windows_only")
+    if not sys.flags.isolated:
+        raise HarnessError("not_isolated")
+    if Path(sys.prefix).resolve() != (REPO / ".venv").resolve():
+        raise HarnessError("not_the_repository_venv")
+    if sys.version_info[:2] != (3, 15):
+        raise HarnessError("not_python_3_15")
+    identity = runtime_identity()
+    if not identity["recovery_runtime_validated"]:
+        raise HarnessError("sqlite_runtime_unvalidated")
+    return identity
+
+
+def run(parent: Path, repetitions: int, names: list[str], keep: bool) -> dict[str, Any]:
+    identity = require_runtime()
+    scratch = ScratchRun.create(parent)
+    started = time.monotonic()
+    results: list[Result] = []
+    left_behind = 0
+    for name in names:
+        function, variant, _kills = SCENARIOS[name]
+        for rep in range(1, repetitions + 1):
+            if time.monotonic() - started > RUN_TIMEOUT_S:
+                raise HarnessError("run_time_limit")
+            before = set(scratch.root.iterdir())
+            try:
+                result = function(scratch, rep, variant)
+                result.status = "pass" if not result.failures else "fail"
+            except HarnessError as exc:
+                result = Result(name, rep, variant, "-", status="inconclusive", failures=[str(exc)])
+            except Exception as exc:
+                code = getattr(getattr(exc, "code", None), "value", "")
+                reason = getattr(exc, "detail", {}).get("reason", "") if hasattr(exc, "detail") else ""
+                label = f"exception:{type(exc).__name__}:{code}:{reason}"  # codes only: content-free
+                result = Result(name, rep, variant, "-", status="fail", failures=[label])
+            if scratch.total_bytes() > MAX_SCRATCH_BYTES:
+                raise HarnessError("scratch_size_limit")
+            if not keep:
+                for created in set(scratch.root.iterdir()) - before:
+                    left_behind += 0 if scratch.remove(created) else 1
+            results.append(result)
+            print(f"{result.status:12} {name} #{rep} {','.join(result.failures)}", flush=True)
+    if not keep and not left_behind:
+        scratch.verify_owned()
+        os.remove(scratch.root / RUN_MARKER)
+        os.rmdir(scratch.root)
+    counts = {s: sum(1 for r in results if r.status == s) for s in ("pass", "fail", "inconclusive")}
+    return {
+        "harness": "Stage 4.4a",
+        "runtime": identity,
+        "limits": {
+            "repetitions": repetitions,
+            "worker_timeout_s": WORKER_TIMEOUT_S,
+            "process_memory_mib": PROCESS_MEMORY_LIMIT // 1024**2,
+            "job_memory_mib": JOB_MEMORY_LIMIT // 1024**2,
+            "active_processes": ACTIVE_PROCESS_LIMIT,
+        },
+        "resources": {
+            "elapsed_s": round(time.monotonic() - started, 1),
+            "peak_scratch_mib": round(scratch.peak_bytes / 1024**2, 1),
+            "terminated_workers": TERMINATIONS[0],
+            "left_behind_folders": left_behind,
+        },
+        "counts": counts,
+        "findings": {
+            INERT_FINDING: {
+                "occurrences": sum(1 for r in results if r.observed.get("finding") == INERT_FINDING),
+                "summary": (
+                    "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small"
+                    " command) leaves a journal SQLite reports not hot. The project file is untouched and safe, but"
+                    " ADR-004 R2 refuses it permanently with no in-app resolution. Needs an ADR-004 decision."
+                ),
+            }
+        },
+        "scope": (
+            "Process termination at deterministic checkpoints on local NTFS, synthetic projects. Not evidence about "
+            "power loss, hardware or file-system faults, antivirus or sync interference, or termination at arbitrary "
+            "instants (for example inside SQLite's COMMIT)."
+        ),
+        "results": [asdict(r) for r in results],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Stage 4.4a crash-fault harness (explicit invocation only).")
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("plan", help="list the scenarios; starts nothing")
+    go = sub.add_parser("run", help="run the bounded fault scenarios")
+    go.add_argument("--scratch-parent", required=True)
+    go.add_argument("--destructive", action="store_true", help="required: allows terminating the harness's own workers")
+    go.add_argument("--repetitions", type=int, default=3)
+    go.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
+    go.add_argument("--summary")
+    go.add_argument("--keep", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command != "run":
+        for name, (_f, _v, kills) in SCENARIOS.items():
+            print(f"{name}{'  (terminates a worker)' if kills else ''}")
+        return 0
+    if not args.destructive:
+        print("refused: --destructive is required to terminate worker processes", file=sys.stderr)
+        return 2
+    if not 1 <= args.repetitions <= MAX_REPETITIONS:
+        print(f"refused: --repetitions must be between 1 and {MAX_REPETITIONS}", file=sys.stderr)
+        return 2
+    try:
+        parent = validate_scratch_parent(args.scratch_parent)
+        summary = run(parent, args.repetitions, args.scenario or list(SCENARIOS), args.keep)
+    except HarnessError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    text = json.dumps(summary, indent=1, sort_keys=True, default=str)
+    if args.summary:
+        Path(args.summary).write_text(text + "\n", encoding="utf-8")
+    print(json.dumps(summary["counts"]), json.dumps(summary["resources"]))
+    return 0 if summary["counts"]["fail"] == 0 and summary["counts"]["inconclusive"] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
