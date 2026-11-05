@@ -1,0 +1,296 @@
+{
+ "antivirus": {
+  "am_service_enabled": true,
+  "antivirus_enabled": true,
+  "real_time_protection": "confirmed_active",
+  "real_time_protection_enabled": true,
+  "running_mode": "Normal",
+  "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+ },
+ "availability": {
+  "directly_openable": 5,
+  "recoverable_through_authorized_procedure": 1
+ },
+ "commit_window": {
+  "commit_point_passed": 5,
+  "interrupted_inside_commit_confirmed": 1
+ },
+ "counts": {
+  "fail": 0,
+  "inconclusive": 0,
+  "pass": 6
+ },
+ "environment_errors": [],
+ "findings": {
+  "deferred_restart": {
+   "occurrences": 0,
+   "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+  },
+  "inert_journal_blocks_project": {
+   "occurrences": 0,
+   "resolved_by_authorized_resolution": 0,
+   "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+  }
+ },
+ "harness": "Stage 4.4b",
+ "limits": {
+  "active_processes": 4,
+  "commit_delay_max_ms": {
+   "large": 35.0,
+   "small": 8.0
+  },
+  "job_memory_mib": 1536,
+  "max_terminations": 6,
+  "process_memory_mib": 768,
+  "run_timeout_s": 2700.0,
+  "scratch_mib": 512,
+  "worker_timeout_s": 60.0
+ },
+ "per_scenario": {
+  "commit_window_large": {
+   "fail": 0,
+   "inconclusive": 0,
+   "pass": 3
+  },
+  "commit_window_small": {
+   "fail": 0,
+   "inconclusive": 0,
+   "pass": 3
+  }
+ },
+ "plan": {
+  "commit_window_large": 3,
+  "commit_window_small": 3
+ },
+ "resources": {
+  "elapsed_s": 3.3,
+  "left_behind_folders": 0,
+  "peak_job_memory_mib": 23.6,
+  "peak_scratch_mib": 6.2,
+  "terminated_workers": 6
+ },
+ "results": [
+  {
+   "availability": "directly_openable",
+   "checkpoint": "commit_requested",
+   "expected": "all_or_nothing:new",
+   "failures": [],
+   "observed": {
+    "commit": {
+     "commit_ms": 4.294,
+     "commit_returned_before_kill": true,
+     "delay_ms": 4.498,
+     "journal_at_pause": true,
+     "rows": 3,
+     "window": "commit_point_passed"
+    },
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ],
+    "transaction": "new"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "commit_window_small",
+   "seed": 2183831968,
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.5,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "availability": "directly_openable",
+   "checkpoint": "commit_requested",
+   "expected": "all_or_nothing:new",
+   "failures": [],
+   "observed": {
+    "commit": {
+     "commit_ms": 3.916,
+     "commit_returned_before_kill": true,
+     "delay_ms": 7.142,
+     "journal_at_pause": true,
+     "rows": 3,
+     "window": "commit_point_passed"
+    },
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ],
+    "transaction": "new"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "commit_window_small",
+   "seed": 415568600,
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.5,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "availability": "directly_openable",
+   "checkpoint": "commit_requested",
+   "expected": "all_or_nothing:new",
+   "failures": [],
+   "observed": {
+    "commit": {
+     "commit_ms": 3.762,
+     "commit_returned_before_kill": true,
+     "delay_ms": 7.73,
+     "journal_at_pause": true,
+     "rows": 3,
+     "window": "commit_point_passed"
+    },
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ],
+    "transaction": "new"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "commit_window_small",
+   "seed": 2625333738,
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.4,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "availability": "directly_openable",
+   "checkpoint": "commit_requested",
+   "expected": "all_or_nothing:new",
+   "failures": [],
+   "observed": {
+    "commit": {
+     "commit_ms": 17.374,
+     "commit_returned_before_kill": true,
+     "delay_ms": 19.698,
+     "journal_at_pause": true,
+     "rows": 1500,
+     "window": "commit_point_passed"
+    },
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ],
+    "transaction": "new"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "commit_window_large",
+   "seed": 2131685010,
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.4,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "availability": "directly_openable",
+   "checkpoint": "commit_requested",
+   "expected": "all_or_nothing:new",
+   "failures": [],
+   "observed": {
+    "commit": {
+     "commit_ms": 12.201,
+     "commit_returned_before_kill": true,
+     "delay_ms": 28.831,
+     "journal_at_pause": true,
+     "rows": 1500,
+     "window": "commit_point_passed"
+    },
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ],
+    "transaction": "new"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "commit_window_large",
+   "seed": 917584591,
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.2,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "availability": "recoverable_through_authorized_procedure",
+   "checkpoint": "commit_requested",
+   "expected": "all_or_nothing:old",
+   "failures": [],
+   "observed": {
+    "commit": {
+     "commit_ms": null,
+     "commit_returned_before_kill": false,
+     "delay_ms": 7.754,
+     "journal_at_pause": true,
+     "rows": 1500,
+     "window": "interrupted_inside_commit_confirmed"
+    },
+    "inspection": "hot",
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    },
+    "transaction": "old"
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "commit_window_large",
+   "seed": 644570596,
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.6,
+    "surviving_processes": 0
+   }
+  }
+ ],
+ "runtime": {
+  "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+  "python": "3.15.2",
+  "recovery_runtime_validated": true,
+  "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "sqlite_version": "3.53.4"
+ },
+ "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+ "seed": 44021,
+ "skipped_runs": {},
+ "stopped": null
+}

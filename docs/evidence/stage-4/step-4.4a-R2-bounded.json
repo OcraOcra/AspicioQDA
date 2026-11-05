@@ -1,0 +1,2639 @@
+{
+ "counts": {
+  "fail": 0,
+  "inconclusive": 0,
+  "pass": 60
+ },
+ "findings": {
+  "inert_journal_blocks_project": {
+   "occurrences": 6,
+   "resolved_by_authorized_resolution": 6,
+   "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+  }
+ },
+ "harness": "Stage 4.4a",
+ "limits": {
+  "active_processes": 4,
+  "job_memory_mib": 1536,
+  "process_memory_mib": 768,
+  "repetitions": 3,
+  "worker_timeout_s": 60.0
+ },
+ "resources": {
+  "elapsed_s": 40.3,
+  "left_behind_folders": 0,
+  "peak_scratch_mib": 9.0,
+  "terminated_workers": 78
+ },
+ "results": [
+  {
+   "checkpoint": "before_publish",
+   "expected": "never_published",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 1,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": false,
+     "set_aside_journals": 0
+    },
+    "recreated": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "create_before_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.7,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_publish",
+   "expected": "never_published",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 1,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": false,
+     "set_aside_journals": 0
+    },
+    "recreated": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "create_before_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.4,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_publish",
+   "expected": "never_published",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 1,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": false,
+     "set_aside_journals": 0
+    },
+    "recreated": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "create_before_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.3,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_publish",
+   "expected": "published",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "create_after_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.8,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_publish",
+   "expected": "published",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "create_after_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.6,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_publish",
+   "expected": "published",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "create_after_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.7,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_commit",
+   "expected": "inert_journal_set_aside_after_authorized_resolution",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_resolution": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finding": "inert_journal_blocks_project",
+    "inspection": [
+     "inert_journal",
+     "sqlite_reports_not_hot"
+    ],
+    "journal_at_checkpoint": true,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_resolution": [
+     "opened",
+     "full_check_sound"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "resolution": {
+     "committed_version": 1,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "write_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.3,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_commit",
+   "expected": "inert_journal_set_aside_after_authorized_resolution",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_resolution": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finding": "inert_journal_blocks_project",
+    "inspection": [
+     "inert_journal",
+     "sqlite_reports_not_hot"
+    ],
+    "journal_at_checkpoint": true,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_resolution": [
+     "opened",
+     "full_check_sound"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "resolution": {
+     "committed_version": 1,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "write_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.3,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_commit",
+   "expected": "inert_journal_set_aside_after_authorized_resolution",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_resolution": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finding": "inert_journal_blocks_project",
+    "inspection": [
+     "inert_journal",
+     "sqlite_reports_not_hot"
+    ],
+    "journal_at_checkpoint": true,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_resolution": [
+     "opened",
+     "full_check_sound"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "resolution": {
+     "committed_version": 1,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "write_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.4,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_commit",
+   "expected": "rolled_back_after_recovery",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_recovery": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "journal_at_checkpoint": true,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_recovery": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "write_spilled_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.9,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_commit",
+   "expected": "rolled_back_after_recovery",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_recovery": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "journal_at_checkpoint": true,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_recovery": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "write_spilled_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.3,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_commit",
+   "expected": "rolled_back_after_recovery",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_recovery": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "journal_at_checkpoint": true,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_recovery": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "write_spilled_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.2,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_commit",
+   "expected": "committed",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "journal_at_checkpoint": false,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "write_after_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.4,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_commit",
+   "expected": "committed",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "journal_at_checkpoint": false,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "write_after_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.6,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_commit",
+   "expected": "committed",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "journal_at_checkpoint": false,
+    "journal_unchanged_by_kill": true,
+    "open_after_kill": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "write_after_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 21.4,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_publish",
+   "expected": "incomplete_reported",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": true,
+     "invalid_manifests": 0,
+     "purposes": [],
+     "statuses": []
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "backup_before_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.8,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_publish",
+   "expected": "incomplete_reported",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": true,
+     "invalid_manifests": 0,
+     "purposes": [],
+     "statuses": []
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "backup_before_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.6,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_publish",
+   "expected": "incomplete_reported",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": true,
+     "invalid_manifests": 0,
+     "purposes": [],
+     "statuses": []
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "backup_before_publish",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.7,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_manifest",
+   "expected": "unrecorded",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [],
+     "statuses": [
+      "unrecorded"
+     ]
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "backup_before_manifest",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.7,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_manifest",
+   "expected": "unrecorded",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [],
+     "statuses": [
+      "unrecorded"
+     ]
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "backup_before_manifest",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.0,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "before_manifest",
+   "expected": "unrecorded",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [],
+     "statuses": [
+      "unrecorded"
+     ]
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "backup_before_manifest",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 23.1,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_manifest",
+   "expected": "recorded",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "manual"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "backup_after_manifest",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.8,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_manifest",
+   "expected": "recorded",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "manual"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "backup_after_manifest",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.5,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_manifest",
+   "expected": "recorded",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "manual"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "backup_after_manifest",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.7,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "between_steps",
+   "expected": "committed_version_2",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "migration"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "FUTURE_SCHEMA_VERSION",
+     "-"
+    ],
+    "schema": {
+     "header_version": 2,
+     "integrity": true,
+     "schema_exact": true
+    }
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "migrate_between_steps",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.7,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "between_steps",
+   "expected": "committed_version_2",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "migration"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "FUTURE_SCHEMA_VERSION",
+     "-"
+    ],
+    "schema": {
+     "header_version": 2,
+     "integrity": true,
+     "schema_exact": true
+    }
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "migrate_between_steps",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.9,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "between_steps",
+   "expected": "committed_version_2",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "migration"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "FUTURE_SCHEMA_VERSION",
+     "-"
+    ],
+    "schema": {
+     "header_version": 2,
+     "integrity": true,
+     "schema_exact": true
+    }
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "migrate_between_steps",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.6,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "step_two_before_commit",
+   "expected": "version_2_kept_set_aside_after_resolution",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "migration"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_resolution": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finding": "inert_journal_blocks_project",
+    "header_version": 2,
+    "inspection": [
+     "inert_journal",
+     "sqlite_reports_not_hot"
+    ],
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_resolution": [
+     "FUTURE_SCHEMA_VERSION",
+     "-"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "resolution": {
+     "committed_version": 2,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    },
+    "schema": {
+     "header_version": 2,
+     "integrity": true,
+     "schema_exact": true
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "migrate_step_two_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.8,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "step_two_before_commit",
+   "expected": "version_2_kept_set_aside_after_resolution",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "migration"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_resolution": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finding": "inert_journal_blocks_project",
+    "header_version": 2,
+    "inspection": [
+     "inert_journal",
+     "sqlite_reports_not_hot"
+    ],
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_resolution": [
+     "FUTURE_SCHEMA_VERSION",
+     "-"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "resolution": {
+     "committed_version": 2,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    },
+    "schema": {
+     "header_version": 2,
+     "integrity": true,
+     "schema_exact": true
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "migrate_step_two_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.8,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "step_two_before_commit",
+   "expected": "version_2_kept_set_aside_after_resolution",
+   "failures": [],
+   "observed": {
+    "backups": {
+     "incomplete_bytes": false,
+     "invalid_manifests": 0,
+     "purposes": [
+      "migration"
+     ],
+     "statuses": [
+      "recorded"
+     ]
+    },
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "files_after_resolution": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finding": "inert_journal_blocks_project",
+    "header_version": 2,
+    "inspection": [
+     "inert_journal",
+     "sqlite_reports_not_hot"
+    ],
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_after_resolution": [
+     "FUTURE_SCHEMA_VERSION",
+     "-"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "resolution": {
+     "committed_version": 2,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    },
+    "schema": {
+     "header_version": 2,
+     "integrity": true,
+     "schema_exact": true
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "migrate_step_two_before_commit",
+   "status": "pass",
+   "termination": {
+    "exit_code": "0xc0de",
+    "launcher_distinct": true,
+    "method": "TerminateJobObject",
+    "peak_job_memory_mib": 22.8,
+    "surviving_processes": 0
+   }
+  },
+  {
+   "checkpoint": "after_preservation",
+   "expected": "journal_kept_recoverable_again",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "recover_after_preservation",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.2,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.9,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_preservation",
+   "expected": "journal_kept_recoverable_again",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "recover_after_preservation",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.0,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_preservation",
+   "expected": "journal_kept_recoverable_again",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "recovery": {
+     "committed_version": 1,
+     "inspection": "hot",
+     "marker": "removed",
+     "migration_required": false,
+     "outcome": "recovered",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "recover_after_preservation",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.0,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.0,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_marker",
+   "expected": "blocked_restart_deferred",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "verification": {
+     "reason": "journal_present",
+     "verification": "refused"
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "recover_after_marker",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.0,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_marker",
+   "expected": "blocked_restart_deferred",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "verification": {
+     "reason": "journal_present",
+     "verification": "refused"
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "recover_after_marker",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.2,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.0,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_marker",
+   "expected": "blocked_restart_deferred",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_again": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "verification": {
+     "reason": "journal_present",
+     "verification": "refused"
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "recover_after_marker",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.1,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_rollback",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "recovery_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "recover_after_rollback",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.8,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.9,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_rollback",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "recovery_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "recover_after_rollback",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.1,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.2,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_rollback",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "recovery_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "recover_after_rollback",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.0,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "before_finalize",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "recovery_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "recover_before_finalize",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.2,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.2,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "before_finalize",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "recovery_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "recover_before_finalize",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.1,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "before_finalize",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "recovery_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "recover_before_finalize",
+   "status": "pass",
+   "termination": {
+    "recovery": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.3,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 23.2,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_preservation",
+   "expected": "journal_in_place_resolvable_again",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "resolution": {
+     "committed_version": 1,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "resolve_after_preservation",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.2,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.4,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_preservation",
+   "expected": "journal_in_place_resolvable_again",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "resolution": {
+     "committed_version": 1,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "resolve_after_preservation",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.4,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_preservation",
+   "expected": "journal_in_place_resolvable_again",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": false,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "rollback_journal_present"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ],
+    "resolution": {
+     "committed_version": 1,
+     "inspection": "inert",
+     "journal_set_aside": true,
+     "marker": "removed",
+     "outcome": "inert_journal_set_aside",
+     "reason": null
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "resolve_after_preservation",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.4,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.5,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_marker",
+   "expected": "blocked_journal_in_place_restart_deferred",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "verification": {
+     "reason": "journal_present",
+     "verification": "refused"
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "resolve_after_marker",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.3,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.5,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_marker",
+   "expected": "blocked_journal_in_place_restart_deferred",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "verification": {
+     "reason": "journal_present",
+     "verification": "refused"
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "resolve_after_marker",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.1,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_marker",
+   "expected": "blocked_journal_in_place_restart_deferred",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": true,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "verification": {
+     "reason": "journal_present",
+     "verification": "refused"
+    }
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "resolve_after_marker",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.3,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.4,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_move",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "inert_resolution_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "resolve_after_move",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.2,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_move",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "inert_resolution_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "resolve_after_move",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.2,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.3,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "after_move",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "inert_resolution_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "resolve_after_move",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.0,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.4,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "before_finalize",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "inert_resolution_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 1,
+   "scenario": "resolve_before_finalize",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.6,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.2,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "before_finalize",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "inert_resolution_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 2,
+   "scenario": "resolve_before_finalize",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.3,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.4,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "before_finalize",
+   "expected": "blocked_until_verified_finalization",
+   "failures": [],
+   "observed": {
+    "files_after_kill": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": true,
+     "preservations": 1,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 1
+    },
+    "finalization": {
+     "finalized": true,
+     "marker_kind": "inert_resolution_pending",
+     "provenance": "uncertain",
+     "verification": "verified"
+    },
+    "open_after_kill": [
+     "RECOVERY_REQUIRED",
+     "recovery_pending"
+    ],
+    "open_final": [
+     "opened",
+     "full_check_sound"
+    ]
+   },
+   "recovery_authorization": "required",
+   "repetition": 3,
+   "scenario": "resolve_before_finalize",
+   "status": "pass",
+   "termination": {
+    "resolution": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 22.4,
+     "surviving_processes": 0
+    },
+    "writer": {
+     "exit_code": "0xc0de",
+     "launcher_distinct": true,
+     "method": "TerminateJobObject",
+     "peak_job_memory_mib": 21.2,
+     "surviving_processes": 0
+    }
+   }
+  },
+  {
+   "checkpoint": "none",
+   "expected": "refused_and_rolled_back",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ],
+    "worker_outcome": "DISK_FULL"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "disk_full_in_transaction",
+   "status": "pass",
+   "termination": {
+    "method": "normal_exit"
+   }
+  },
+  {
+   "checkpoint": "none",
+   "expected": "refused_and_rolled_back",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ],
+    "worker_outcome": "DISK_FULL"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "disk_full_in_transaction",
+   "status": "pass",
+   "termination": {
+    "method": "normal_exit"
+   }
+  },
+  {
+   "checkpoint": "none",
+   "expected": "refused_and_rolled_back",
+   "failures": [],
+   "observed": {
+    "files": {
+     "creating_temporaries": 0,
+     "journal": false,
+     "marker": false,
+     "preservations": 0,
+     "preservations_complete": true,
+     "project": true,
+     "set_aside_journals": 0
+    },
+    "open": [
+     "opened",
+     "full_check_sound"
+    ],
+    "worker_outcome": "DISK_FULL"
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "disk_full_in_transaction",
+   "status": "pass",
+   "termination": {
+    "method": "normal_exit"
+   }
+  },
+  {
+   "checkpoint": "none",
+   "expected": "refused_unchanged",
+   "failures": [],
+   "observed": {
+    "open": [
+     "READ_ONLY",
+     "-"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 1,
+   "scenario": "read_only_project_file",
+   "status": "pass",
+   "termination": {
+    "method": "none"
+   }
+  },
+  {
+   "checkpoint": "none",
+   "expected": "refused_unchanged",
+   "failures": [],
+   "observed": {
+    "open": [
+     "READ_ONLY",
+     "-"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 2,
+   "scenario": "read_only_project_file",
+   "status": "pass",
+   "termination": {
+    "method": "none"
+   }
+  },
+  {
+   "checkpoint": "none",
+   "expected": "refused_unchanged",
+   "failures": [],
+   "observed": {
+    "open": [
+     "READ_ONLY",
+     "-"
+    ]
+   },
+   "recovery_authorization": "not_needed",
+   "repetition": 3,
+   "scenario": "read_only_project_file",
+   "status": "pass",
+   "termination": {
+    "method": "none"
+   }
+  }
+ ],
+ "runtime": {
+  "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+  "python": "3.15.2",
+  "recovery_runtime_validated": true,
+  "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "sqlite_version": "3.53.4"
+ },
+ "scope": "Process termination at deterministic checkpoints on local NTFS, synthetic projects. Not evidence about power loss, hardware or file-system faults, antivirus or sync interference, or termination at arbitrary instants (for example inside SQLite's COMMIT)."
+}
