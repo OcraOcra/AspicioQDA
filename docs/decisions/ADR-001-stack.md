@@ -1,6 +1,6 @@
 # ADR-001 — Language, GUI toolkit and packaging
 
-Status: **Accepted — 2026-11-03.** Approved explicitly by the user after reviewing the M0 and M0b evidence, the historical S3 Narrator observations, the manual marginalia accessibility results and the LGPL compliance planning. This approves the technology architecture; it is **not** certification that implementation, accessibility, security or distribution requirements are satisfied (see "Carried-forward commitments"). Earlier text in this file (Context, pre-spike evidence, M0 review, conditional recommendation, draft decision text) is preserved as historical record; where it conflicts with "Decision", the Decision section wins.
+Status: **Accepted — 2026-11-03.** Approved explicitly by the user after reviewing the M0 and M0b evidence, the historical S3 Narrator observations, the manual marginalia accessibility results and the LGPL compliance planning. This approves the technology architecture; it is **not** certification that implementation, accessibility, security or distribution requirements are satisfied (see "Carried-forward commitments"). Factual amendments since acceptance: "Runtime amendment: Python 3.15" (2026-11-04) and "Dependency record: PySide6" (2026-11-05). Earlier text in this file (Context, pre-spike evidence, M0 review, conditional recommendation, draft decision text) is preserved as historical record; where it conflicts with "Decision", the Decision section wins.
 **Runtime amendment accepted (2026-11-04, by the user, Stage 4.3e):** Python 3.15 replaces Python 3.14 as the runtime; see "Runtime amendment: Python 3.15" below. Everything else in this ADR is unchanged.
 Date: 2026-11-01
 
@@ -175,11 +175,29 @@ This ADR is accepted, but **M1 does not start until the user gives a separate, e
 
 **Evidence (Stage 4.3d on 3.15.1, Stage 4.3e on 3.15.2; isolated copies, synthetic data only).**
 - Every pinned development and runtime dependency exists at the same version for CPython 3.15 / Windows x64; the binary wheels' SHA-256 match PyPI's published digests and the pure wheels are byte-identical to the Stage 1 wheelhouse. `pip check` clean.
-- PySide6 **6.12.0** (PySide6-Essentials 6.12.0, shiboken6 6.12.0, `cp310-abi3` wheels; Qt 6.12.0): QtCore, QtGui and QtWidgets import; an offscreen widget was built, grabbed to an image and the event loop exited cleanly; Unicode label text round-tripped. This is a smoke test, not UI acceptance; PySide6 is not yet a pinned dependency.
+- PySide6 **6.12.0** (PySide6-Essentials 6.12.0, shiboken6 6.12.0, `cp310-abi3` wheels; Qt 6.12.0): QtCore, QtGui and QtWidgets import; an offscreen widget was built, grabbed to an image and the event loop exited cleanly; Unicode label text round-tripped. This is a smoke test, not UI acceptance; when this amendment was accepted PySide6 was not yet a pinned dependency (it is now: see "Dependency record: PySide6").
 - The full quality gate in isolation: every step passed except four tests that deliberately pinned the old runtime (Python 3.14, SQLite 3.50.4 twice, Unicode 16.0.0); 1146 others passed, the two symbolic-link skips unchanged, 7 import contracts kept. Two deviations, in the disposable copies only: `requires-python` and the gate's version check were widened, and the environment lived at a short path because a PySide6 wheel exceeds Windows' 260-character limit under a long folder.
 - Persistence, locking, backups, migration and recovery behave identically (ADR-004 *Runtime evidence*).
 
 **Consequences.** `requires-python` becomes `>=3.15,<3.16`; the hash-pinned requirements are rebuilt for CPython 3.15; the quality gate requires Python 3.15. Packaging must bundle and verify the SQLite of the validated runtime (ADR-004). Moving to another Python minor or patch release, or another SQLite, needs a new validation and, for recovery, an allowlist entry.
+
+## Dependency record: PySide6 (factual, 2026-11-05)
+A record of fact, not a change of decision: the Decision, the module policy and the carried-forward commitments are
+unchanged.
+- Since M1 Stage 5.3 (authorized by the user) **PySide6-Essentials 6.12.0** and **shiboken6 6.12.0** are runtime
+  dependencies: exact pins in `pyproject.toml` and hash pins in `requirements/runtime.txt`, the official Windows x64
+  `cp310-abi3` wheels from PyPI (SHA-256 `c9a95102…cb42` and `a1906cb8…438e`, matched against PyPI's published
+  digests), installed offline from the local wheelhouse into the CPython 3.15.2 development environment (Qt 6.12.0).
+  PySide6-Addons is not installed.
+- Licence LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only; the LGPL obligations, the per-file audit and the rule that
+  GPL-only Qt libraries in the Essentials wheel are never bundled stay as in "Carried-forward items" and
+  `docs/roadmap/LGPL_COMPLIANCE_CHECKLIST.md`. Nothing has been distributed.
+- **Module restrictions unchanged and enforced:** the application imports only QtCore, QtGui and QtWidgets; tests may
+  also import QtTest. `tools/check.py` refuses any other PySide6 module; an import-linter contract keeps Qt out of
+  the domain, text, storage and application layers. QtNetwork and TLS plugins remain excluded; the project's use of Qt does no
+  network I/O.
+- **Architecture unchanged:** Qt widgets live on the GUI thread; one worker thread owns the project session
+  (ARCHITECTURE). This record is not UI, accessibility, security or distribution acceptance.
 
 ## Consequences
 - The grapheme library and Unicode version (UNICODE_CONTRACT §5) follow from this decision.

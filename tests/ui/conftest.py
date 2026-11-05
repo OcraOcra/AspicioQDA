@@ -1,4 +1,4 @@
-"""Headless Qt fixtures (Stage 5.3). ``QT_QPA_PLATFORM=offscreen`` is set before any QApplication exists.
+"""Headless Qt fixtures (Stages 5.3 and 5.4). ``QT_QPA_PLATFORM=offscreen`` is set before any QApplication exists.
 
 Synthetic projects and texts only, under pytest's ``tmp_path``. Every window is closed after its test, which shuts
 its session worker down cooperatively (the worker thread is never terminated).
@@ -36,6 +36,7 @@ class FakePrompts:
     open: Path | None = None
     imports: list[Path] = field(default_factory=list)
     code_names: list[str] = field(default_factory=list)
+    author_names: list[str] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -48,6 +49,9 @@ class FakePrompts:
 
     def code_name(self, parent: QWidget) -> str | None:
         return self.code_names.pop(0) if self.code_names else None
+
+    def author_name(self, parent: QWidget) -> str | None:
+        return self.author_names.pop(0) if self.author_names else None
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

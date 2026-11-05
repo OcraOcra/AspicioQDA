@@ -6,8 +6,12 @@ its lock. It submits immutable request objects; the worker runs them **in order*
 through a Qt signal, which Qt delivers to the GUI thread (queued connection). Replies carry immutable DTOs from
 ``aspicioqda.app`` or a content-free ``ErrorInfo``.
 
-Shutdown is cooperative: ``shutdown()`` queues a close of the open project and a stop marker, then waits for the
-thread to finish. The thread is never terminated; a backup or import that is running completes first.
+Each request is announced with ``request_started`` when the worker begins it (until then it is queued), and answered
+with ``replied`` when it has completed or failed (Stage 5.4).
+
+Shutdown is cooperative: ``begin_shutdown()`` refuses new requests and queues a close of the open project and a stop
+marker; ``shutdown()`` also waits for the thread to finish. The thread is never terminated; a backup, import or
+transaction that is running completes first.
 """
 
 import queue
@@ -21,6 +25,7 @@ from PySide6.QtCore import QThread, Signal
 from aspicioqda.app.commands import (
     ImportReport,
     QuotationReport,
+    add_author,
     apply_code,
     create_code,
     create_quotation_for_anchor,
@@ -34,12 +39,13 @@ from aspicioqda.app.queries import (
     code_hierarchy,
     coded_quotations,
     current_revision_text,
+    list_authors,
     list_documents,
     quotations_by_document,
 )
 from aspicioqda.app.session import BackupOutcome, BackupWarning, ProjectSession, SessionOpened, SessionRefusal
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
-from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId
+from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange
 
 # --- requests (immutable; built on the GUI thread) ------------------------------------------------------------
@@ -109,6 +115,21 @@ class LoadCodedQuotations:
     code_id: CodeId
 
 
+@dataclass(frozen=True, slots=True)
+class LoadAuthors:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class SelectAuthor:
+    author_id: AuthorId
+
+
+@dataclass(frozen=True, slots=True)
+class AddAuthor:
+    display_name: str
+
+
 type Request = (
     CreateProject
     | OpenProject
@@ -122,6 +143,9 @@ type Request = (
     | LoadCodes
     | ApplyCode
     | LoadCodedQuotations
+    | LoadAuthors
+    | SelectAuthor
+    | AddAuthor
 )
 
 # --- results ------------------------------------------------------------------------------------------------------
@@ -165,6 +189,8 @@ class SessionWorker(QThread):
     """See the module docstring. ``submit`` and ``shutdown`` are called from the GUI thread only."""
 
     replied = Signal(object)
+    #: The id of the request the worker has just begun to run (until then it is queued).
+    request_started = Signal(int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -174,7 +200,12 @@ class SessionWorker(QThread):
         self._stopping = False
         self._guard = threading.Lock()
 
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
+
     def submit(self, request: Request) -> int:
+        """Queue ``request``; refused once shutdown has begun (no new work is accepted while closing)."""
         with self._guard:
             if self._stopping:
                 raise RuntimeError("the session worker is shutting down")
@@ -183,8 +214,13 @@ class SessionWorker(QThread):
         self._requests.put((request_id, request))
         return request_id
 
-    def shutdown(self) -> None:
-        """Close any open project on the worker thread, then stop it and wait (never terminated)."""
+    def begin_shutdown(self) -> None:
+        """Refuse new requests and queue, behind those already accepted, a close of the open project and a stop marker.
+
+        Does not block. Requests already queued (at most one change, because the window allows only one pending
+        change) still run to completion: a running SQLite transaction is never interrupted, and nothing claims it
+        could be cancelled safely. The thread is never terminated.
+        """
         with self._guard:
             if self._stopping:
                 return
@@ -192,7 +228,11 @@ class SessionWorker(QThread):
         if self.isRunning():
             self._requests.put((0, CloseProject()))
             self._requests.put(_STOP)
-            self.wait()
+
+    def shutdown(self) -> None:
+        """``begin_shutdown`` and wait until the thread has closed the session (and its lock) and ended."""
+        self.begin_shutdown()
+        self.wait()
 
     # --- worker thread ---------------------------------------------------------------------------------------------
 
@@ -204,6 +244,8 @@ class SessionWorker(QThread):
                     break
                 assert isinstance(item, tuple)
                 request_id, request = item
+                if request_id:
+                    self.request_started.emit(request_id)
                 reply = self._execute(request_id, request)
                 if request_id:
                     self.replied.emit(reply)
@@ -279,6 +321,13 @@ class SessionWorker(QThread):
                 return apply_code(self._require(), request.quotation_id, request.code_id)
             case LoadCodedQuotations():
                 return coded_quotations(self._require(), request.code_id)
+            case LoadAuthors():
+                return list_authors(self._require())
+            case SelectAuthor():
+                self._require().select_author(request.author_id)
+                return request.author_id
+            case AddAuthor():
+                return add_author(self._require(), request.display_name)
 
 
 def _reason(exc: AppError) -> str | None:

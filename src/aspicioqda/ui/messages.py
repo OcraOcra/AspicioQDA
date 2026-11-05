@@ -1,8 +1,9 @@
-"""Spanish user-facing texts for refusals, warnings and errors (Stage 5.3).
+"""Spanish user-facing texts for refusals, warnings, progress and errors (Stages 5.3 and 5.4).
 
 Texts never contain paths, SQL, file names or research content: only fixed sentences, plus the stable error code in
 parentheses for support. Storage and application refusals (expected, the user can act on them) are kept apart from
-internal errors (unexpected; reported as such).
+internal errors (unexpected; reported as such). A partial success is reported as exactly that: a quotation that was
+saved stays saved when applying a code to it fails afterwards, and the text says so (the two are separate changes).
 """
 
 from typing import Final
@@ -77,7 +78,40 @@ BACKUP_FAILED: Final = (
     "Atenci\u00f3n: no se pudo crear ni reutilizar una copia de seguridad verificada al abrir. "
     "El proyecto est\u00e1 abierto, pero sin esa protecci\u00f3n"
 )
-DISPLAY_PROBLEM: Final = SELECTION["display_differs_from_canonical_text"]
+DISPLAY_PROBLEM: Final = (
+    SELECTION["display_differs_from_canonical_text"] + " Tampoco se resaltan ni se localizan sus citas."
+)
+
+# --- outcomes (Stage 5.4) ----------------------------------------------------------------------------------------
+
+QUOTATION_SAVED: Final = "Cita creada."
+CODE_APPLIED: Final = "C\u00f3digo aplicado."
+QUOTATION_SAVED_AND_CODED: Final = "Cita creada y c\u00f3digo aplicado."
+AUTHOR_ADDED: Final = "Autor\u00eda a\u00f1adida y seleccionada como autor\u00eda activa."
+AUTHOR_SELECTED: Final = "Autor\u00eda activa cambiada."
+OPERATION_IN_PROGRESS: Final = "Hay una operaci\u00f3n en curso. Espere a que termine antes de iniciar otra."
+CLOSING: Final = (
+    "Cerrando el proyecto\u2026 Si hay una operaci\u00f3n en curso, se completar\u00e1 antes de cerrar; "
+    "no se interrumpe."
+)
+QUOTATION_NOT_SHOWN: Final = "Esta cita no se puede localizar en el texto mostrado."
+AUTHOR_HINT: Final = (
+    "Nombre que se registra en los cambios de esta sesi\u00f3n. Es una etiqueta, no una identidad verificada."
+)
+
+#: The busy indicator, by request type name (``worker`` request classes).
+BUSY: Final = {
+    "CreateProject": "Creando el proyecto\u2026",
+    "OpenProject": "Abriendo el proyecto (puede incluir una copia de seguridad)\u2026",
+    "CloseProject": "Cerrando el proyecto\u2026",
+    "ImportDocument": "Importando el documento\u2026",
+    "CreateQuotation": "Guardando la cita\u2026",
+    "CreateCode": "Guardando el c\u00f3digo\u2026",
+    "ApplyCode": "Aplicando el c\u00f3digo\u2026",
+    "AddAuthor": "Guardando la autor\u00eda\u2026",
+    "SelectAuthor": "Cambiando la autor\u00eda activa\u2026",
+}
+LOADING: Final = "Cargando\u2026"
 
 
 def refusal_text(code: str, reason: str | None, refusal_kind: str | None) -> str:
@@ -105,3 +139,21 @@ def split_warning_text(start: bool, end: bool) -> str:
         f"Cita creada. Atenci\u00f3n: {where} de la selecci\u00f3n divide un car\u00e1cter compuesto (grafema); "
         "se guard\u00f3 exactamente como se seleccion\u00f3."
     )
+
+
+def coding_failed_text(failure: str) -> str:
+    """The quotation was saved; applying the code to it afterwards failed (a separate change)."""
+    return (
+        f"Cita creada y guardada, pero no se aplic\u00f3 el c\u00f3digo. {failure} "
+        "La cita queda sin codificar: selecci\u00f3nela en la lista y use \u00abAplicar c\u00f3digo\u00bb "
+        "para intentarlo de nuevo (no se vuelve a crear)."
+    )
+
+
+def busy_text(running: str | None, first_queued: str | None, queued: int) -> str:
+    """The busy indicator: what is running and how many requests wait behind it, or what waits to start."""
+    if running is not None:
+        return f"{running} ({queued} en espera)" if queued else running
+    if first_queued is not None:
+        return f"{first_queued} (en espera)"
+    return ""

@@ -1,21 +1,49 @@
-"""The main window of the first vertical slice (Stage 5.3): intentionally simple, Spanish labels.
+"""The main window of the first vertical slice (Stages 5.3 and 5.4): intentionally simple, Spanish labels.
 
 All project work runs on the ``SessionWorker`` thread; this window (GUI thread only) submits immutable requests and
-applies the replies. Active document, quotation and code are identified by their ids (stored in item data), never by
-display names. After each successful change the affected views are reloaded through application queries.
+applies the replies. Active document, quotation, code and author are identified by their ids (stored in item data),
+never by display names. After each successful change the affected views are reloaded through application queries.
 
-Messages appear in a banner: storage and application refusals in one style, backup warnings explicitly, internal
-errors as such. Nothing shown contains paths, SQL or diagnostic content.
+**Request lifecycle (Stage 5.4).** Every request is tracked from submission to reply: *queued*, *running* (the worker
+announced it), then *completed* or *failed*; a reply the window no longer applies is also marked *discarded*
+(``request_log`` keeps the transitions, content-free). Requests that change the project (create, open, close, import,
+quotation, code, coding, authors) are exclusive: while one is pending, every action that would start another change is
+disabled and refused, so repeated clicks cannot submit the same change twice. Reads stay possible (switching documents
+or codes). A busy indicator says, in Spanish, what is running and how many requests wait behind it.
+
+**Stale replies.** Each reply is matched to its request id. Requests belong to a *project generation*, which changes
+when a project is opened, created or closed; a reply from an earlier generation never touches the window. Within a
+generation, a document is shown only from the most recent request for it, quotations only for the document and
+revision on screen, coded quotations only for the selected code.
+
+**Highlights and navigation.** Quotations of the displayed revision are highlighted with ``ExtraSelection``s built
+from their stored anchors (quotation id, revision id, text hash, code-point range) through the binding's
+``PositionMap``; nothing is re-anchored or recomputed from text, and the document text is never modified. Overlapping
+quotations each get their own highlight; the selected one is drawn last and stronger. Selecting a quotation in the
+list moves the cursor to it and scrolls it into view. A document whose display is not faithful (see
+``text_bridge``) gets no highlights and no navigation.
+
+**Coding feedback.** Creating a quotation and applying a code are separate changes (separate transactions). When
+"create quotation and apply code" is used and the code application fails, the quotation stays saved and the message
+says it remains uncoded; retrying applies the code to that existing quotation (it is never created again).
+
+**Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
+(never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
+window keeps repainting and says it is closing.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Final, Literal, Protocol
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtCore import QEventLoop, Qt
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
     QFileDialog,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QListWidget,
@@ -23,23 +51,29 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPlainTextEdit,
     QSplitter,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from aspicioqda.app.commands import ImportReport, QuotationReport
-from aspicioqda.app.queries import CodeNode, DocumentSummary, QuotationView
-from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId
+from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
+from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
+from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
+from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
+    AddAuthor,
     ApplyCode,
     CloseProject,
     CreateCode,
     CreateProject,
     CreateQuotation,
     DocumentLoaded,
+    ErrorInfo,
     ImportDocument,
+    LoadAuthors,
     LoadCodedQuotations,
     LoadCodes,
     LoadDocument,
@@ -49,10 +83,33 @@ from aspicioqda.ui.worker import (
     ProjectOpened,
     Reply,
     Request,
+    SelectAuthor,
     SessionWorker,
 )
 
 ID_ROLE = Qt.ItemDataRole.UserRole
+
+type RequestState = Literal["queued", "running", "completed", "failed", "discarded"]
+#: A success handler; returning ``False`` means the reply was stale and not applied (logged as discarded).
+type SuccessHandler = Callable[[object], bool | None]
+
+#: Requests that change the project or the session; only one may be pending at a time.
+CHANGES: Final = (
+    CreateProject,
+    OpenProject,
+    CloseProject,
+    ImportDocument,
+    CreateQuotation,
+    CreateCode,
+    ApplyCode,
+    AddAuthor,
+    SelectAuthor,
+)
+#: Requests that start or end a project generation; their replies are always applied.
+LIFECYCLE: Final = (CreateProject, OpenProject, CloseProject)
+
+HIGHLIGHT: Final = QColor(255, 214, 102, 120)
+HIGHLIGHT_SELECTED: Final = QColor(255, 140, 0, 170)
 
 
 class Prompts(Protocol):
@@ -65,6 +122,8 @@ class Prompts(Protocol):
     def import_document(self, parent: QWidget) -> Path | None: ...
 
     def code_name(self, parent: QWidget) -> str | None: ...
+
+    def author_name(self, parent: QWidget) -> str | None: ...
 
 
 class QtPrompts:
@@ -94,6 +153,23 @@ class QtPrompts:
         name, ok = QInputDialog.getText(parent, "Nuevo c\u00f3digo", "Nombre del c\u00f3digo:")
         return name if ok and name else None
 
+    def author_name(self, parent: QWidget) -> str | None:
+        name, ok = QInputDialog.getText(
+            parent, "A\u00f1adir autor\u00eda", "Nombre que se registrar\u00e1 (no se verifica):"
+        )
+        return name if ok and name else None
+
+
+@dataclass(slots=True)
+class Pending:
+    """A submitted request waiting for its reply."""
+
+    request: Request
+    on_success: SuccessHandler
+    on_error: Callable[[ErrorInfo], None] | None
+    generation: int
+    state: RequestState = "queued"
+
 
 def _item(text: str, identifier: str) -> QListWidgetItem:
     item = QListWidgetItem(text)
@@ -112,13 +188,24 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("AspicioQDA")
         self.prompts: Prompts = prompts if prompts is not None else QtPrompts()
-        self._handlers: dict[int, Callable[[object], None]] = {}
+        self._pending: dict[int, Pending] = {}
+        #: ``(request id, request type, state)`` transitions; content-free (for diagnostics and tests).
+        self.request_log: list[tuple[int, str, RequestState]] = []
+        self._generation = 0
+        self._closing = False
         self._project_open = False
         self._binding: DisplayedDocument | None = None
-        self._loading_document: DocumentId | None = None
+        self._document_request: int | None = None
+        self._quotations: dict[str, QuotationView] = {}
+        self._acting_author: AuthorId | None = None
 
         self.status_label = QLabel("Sin proyecto abierto")
         self.status_label.setObjectName("projectStatus")
+        self.busy_indicator = QLabel("")
+        self.busy_indicator.setObjectName("busyIndicator")
+        self.author_combo = QComboBox()
+        self.author_combo.setObjectName("actingAuthor")
+        self.author_combo.setToolTip(messages.AUTHOR_HINT)
         self.banner = QLabel("")
         self.banner.setObjectName("messageBanner")
         self.banner.setWordWrap(True)
@@ -156,9 +243,14 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.text_view)
         splitter.addWidget(right)
         splitter.setStretchFactor(1, 3)
+        header = QHBoxLayout()
+        header.addWidget(self.status_label, 1)
+        header.addWidget(QLabel("Autor\u00eda activa:"))
+        header.addWidget(self.author_combo)
+        header.addWidget(self.busy_indicator)
         central = QWidget()
         layout = QVBoxLayout(central)
-        layout.addWidget(self.status_label)
+        layout.addLayout(header)
         layout.addWidget(self.banner)
         layout.addWidget(splitter)
         self.setCentralWidget(central)
@@ -171,16 +263,23 @@ class MainWindow(QMainWindow):
         self.action_quote = self._action(toolbar, "Crear cita", self.create_quotation)
         self.action_new_code = self._action(toolbar, "Nuevo c\u00f3digo\u2026", self.new_code)
         self.action_apply = self._action(toolbar, "Aplicar c\u00f3digo", self.apply_code)
+        self.action_quote_code = self._action(
+            toolbar, "Crear cita y aplicar c\u00f3digo", self.create_quotation_and_code
+        )
+        self.action_add_author = self._action(toolbar, "A\u00f1adir autor\u00eda\u2026", self.add_author)
 
         self.documents.currentItemChanged.connect(self._document_selected)
+        self.document_quotations.currentItemChanged.connect(self._quotation_selected)
         self.codes.currentItemChanged.connect(self._code_selected)
+        self.author_combo.currentIndexChanged.connect(self._author_chosen)
 
         self.worker = SessionWorker()
+        self.worker.request_started.connect(self._on_started)
         self.worker.replied.connect(self._on_reply)
         self.worker.start()
-        self._update_actions()
+        self._refresh()
 
-    # --- plumbing --------------------------------------------------------------------------------------------------
+    # --- request lifecycle -----------------------------------------------------------------------------------------
 
     def _action(self, toolbar: object, label: str, slot: Callable[[], None]) -> QAction:
         action = QAction(label, self)
@@ -191,50 +290,133 @@ class MainWindow(QMainWindow):
     @property
     def idle(self) -> bool:
         """No request is waiting for its reply (used by tests)."""
-        return not self._handlers
+        return not self._pending
 
-    def _submit(self, request: Request, on_success: Callable[[object], None]) -> None:
-        self._handlers[self.worker.submit(request)] = on_success
-        self.statusBar().showMessage("Trabajando\u2026")
+    @property
+    def change_pending(self) -> bool:
+        return any(isinstance(p.request, CHANGES) for p in self._pending.values())
+
+    def _log(self, request_id: int, state: RequestState) -> None:
+        pending = self._pending.get(request_id)
+        if pending is not None:
+            pending.state = state
+            self.request_log.append((request_id, type(pending.request).__name__, state))
+
+    def _submit(
+        self,
+        request: Request,
+        on_success: SuccessHandler,
+        on_error: Callable[[ErrorInfo], None] | None = None,
+    ) -> int | None:
+        """Queue ``request`` for the worker; ``None`` once the window is closing (nothing new is accepted)."""
+        if self._closing:
+            return None
+        if isinstance(request, LIFECYCLE):
+            self._generation += 1  # replies to anything submitted before belong to the previous project
+        request_id = self.worker.submit(request)
+        self._pending[request_id] = Pending(request, on_success, on_error, self._generation)
+        self._log(request_id, "queued")
+        self._refresh()
+        return request_id
+
+    def _may_start_change(self) -> bool:
+        """Whether a user action may submit a change now (one change at a time; none while closing)."""
+        if self._closing:
+            return False
+        if self.change_pending:
+            self._show("info", messages.OPERATION_IN_PROGRESS)
+            return False
+        return True
+
+    def _on_started(self, request_id: int) -> None:
+        if request_id in self._pending:
+            self._log(request_id, "running")
+            self._refresh()
 
     def _on_reply(self, reply: object) -> None:
         assert isinstance(reply, Reply)
-        handler = self._handlers.pop(reply.request_id, None)
-        if not self._handlers:
-            self.statusBar().clearMessage()
-        if reply.error is not None:
-            if reply.error.category == "internal":
-                self._show("error", messages.internal_text(reply.error.code))
+        pending = self._pending.get(reply.request_id)
+        if pending is None:
+            return  # unknown, or already settled while closing
+        self._log(reply.request_id, "completed" if reply.error is None else "failed")
+        del self._pending[reply.request_id]
+        stale = self._closing or (pending.generation != self._generation and not isinstance(pending.request, LIFECYCLE))
+        applied: bool | None = False
+        if not stale:
+            if reply.error is None:
+                applied = pending.on_success(reply.value)
+            elif pending.on_error is not None:
+                pending.on_error(reply.error)
+                applied = True
             else:
-                self._show(
-                    "refusal",
-                    messages.refusal_text(reply.error.code, reply.error.reason, reply.error.refusal_kind),
-                )
-            return
-        if handler is not None:
-            handler(reply.value)
+                self._show_error(reply.error)
+                applied = True
+        if applied is False:
+            self.request_log.append((reply.request_id, type(pending.request).__name__, "discarded"))
+        self._refresh()
+
+    def _refresh(self) -> None:
+        if self._closing:
+            self.busy_indicator.setText(messages.BUSY["CloseProject"])
+        else:
+            labels = {
+                state: [
+                    messages.BUSY.get(type(p.request).__name__, messages.LOADING)
+                    for p in self._pending.values()
+                    if p.state == state
+                ]
+                for state in ("running", "queued")
+            }
+            running, queued = labels["running"], labels["queued"]
+            self.busy_indicator.setText(
+                messages.busy_text(running[0] if running else None, queued[0] if queued else None, len(queued))
+            )
+        self._update_actions()
+
+    def _update_actions(self) -> None:
+        is_open = self._project_open
+        free = not self._closing and not self.change_pending
+        self.action_new.setEnabled(free and not is_open)
+        self.action_open.setEnabled(free and not is_open)
+        for action in (
+            self.action_close,
+            self.action_import,
+            self.action_new_code,
+            self.action_apply,
+            self.action_add_author,
+        ):
+            action.setEnabled(free and is_open)
+        faithful = self._binding is not None and self._binding.faithful
+        self.action_quote.setEnabled(free and is_open and faithful)
+        self.action_quote_code.setEnabled(free and is_open and faithful and self._selected_id(self.codes) is not None)
+        self.author_combo.setEnabled(free and is_open and self.author_combo.count() > 0)
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
         self.banner.setText(text)
 
-    def _update_actions(self) -> None:
-        is_open = self._project_open
-        self.action_new.setEnabled(not is_open)
-        self.action_open.setEnabled(not is_open)
-        for action in (self.action_close, self.action_import, self.action_new_code, self.action_apply):
-            action.setEnabled(is_open)
-        self.action_quote.setEnabled(is_open and self._binding is not None and self._binding.faithful)
+    @staticmethod
+    def _error_text(error: ErrorInfo) -> str:
+        if error.category == "internal":
+            return messages.internal_text(error.code)
+        return messages.refusal_text(error.code, error.reason, error.refusal_kind)
+
+    def _show_error(self, error: ErrorInfo) -> None:
+        self._show("error" if error.category == "internal" else "refusal", self._error_text(error))
 
     # --- project ---------------------------------------------------------------------------------------------------
 
     def new_project(self) -> None:
+        if not self._may_start_change() or self._project_open:
+            return
         answer = self.prompts.new_project(self)
         if answer is not None:
             path, name, author = answer
             self._submit(CreateProject(path, name, author), self._project_opened)
 
     def open_project(self) -> None:
+        if not self._may_start_change() or self._project_open:
+            return
         path = self.prompts.open_project(self)
         if path is not None:
             self._submit(OpenProject(path), self._project_opened)
@@ -247,27 +429,38 @@ class MainWindow(QMainWindow):
             self._show("warning", " ".join(messages.backup_warning_text(w) for w in value.warnings))
         else:
             self._show("none", "")
-        self._update_actions()
         self._reload_documents()
         self._reload_codes()
+        self._reload_authors()
 
     def close_project(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
         self._submit(CloseProject(), self._project_closed)
 
     def _project_closed(self, _value: object) -> None:
         self._project_open = False
         self._binding = None
-        self._loading_document = None
+        self._document_request = None
+        self._quotations = {}
+        self._acting_author = None
         for widget in (self.documents, self.document_quotations, self.codes, self.coded_quotations):
+            widget.blockSignals(True)
             widget.clear()
+            widget.blockSignals(False)
+        self.author_combo.blockSignals(True)
+        self.author_combo.clear()
+        self.author_combo.blockSignals(False)
+        self.text_view.setExtraSelections([])
         self.text_view.clear()
         self.status_label.setText("Sin proyecto abierto")
         self._show("info", "Proyecto cerrado.")
-        self._update_actions()
 
     # --- documents -------------------------------------------------------------------------------------------------
 
     def import_document(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
         path = self.prompts.import_document(self)
         if path is not None:
             self._submit(ImportDocument(path), self._document_imported)
@@ -301,63 +494,178 @@ class MainWindow(QMainWindow):
 
     def _document_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         self._binding = None  # any earlier selection is stale from now on
+        self._document_request = None
+        self._quotations = {}
+        self.text_view.setExtraSelections([])
         self.text_view.clear()
+        self.document_quotations.blockSignals(True)
         self.document_quotations.clear()
+        self.document_quotations.blockSignals(False)
         self._update_actions()
         if current is None:
             return
-        document_id = DocumentId(str(current.data(ID_ROLE)))
-        self._loading_document = document_id
-        self._submit(LoadDocument(document_id), self._document_loaded)
+        token: list[int | None] = []
+        token.append(
+            self._submit(
+                LoadDocument(DocumentId(str(current.data(ID_ROLE)))), lambda v: self._document_loaded(token, v)
+            )
+        )
+        self._document_request = token[0]
 
-    def _document_loaded(self, value: object) -> None:
+    def _document_loaded(self, token: list[int | None], value: object) -> bool:
         assert isinstance(value, DocumentLoaded)
-        if value.revision.document_id != self._loading_document:
-            return  # the user moved on to another document meanwhile
+        if not token or token[0] is None or token[0] != self._document_request:
+            return False  # the user moved on to another document meanwhile
         self._binding = DisplayedDocument.show(self.text_view, value.revision)
         if not self._binding.faithful:
             self._show("warning", messages.DISPLAY_PROBLEM)
         self._fill_document_quotations(value.quotations)
-        self._update_actions()
+        return True
 
-    def _fill_document_quotations(self, quotations: object) -> None:
+    def _fill_document_quotations(self, quotations: object, select: QuotationId | None = None) -> None:
         assert isinstance(quotations, tuple)
+        keep = select if select is not None else self._selected_id(self.document_quotations)
+        self._quotations = {}
+        self.document_quotations.blockSignals(True)
         self.document_quotations.clear()
         for view in quotations:
             assert isinstance(view, QuotationView)
+            self._quotations[view.quotation_id] = view
             self.document_quotations.addItem(_item(_preview(view), view.quotation_id))
+        self.document_quotations.blockSignals(False)
+        for row in range(self.document_quotations.count()):
+            if self.document_quotations.item(row).data(ID_ROLE) == keep:
+                self.document_quotations.setCurrentRow(row)  # navigates and highlights
+                return
+        self._render_highlights()
+
+    def _reload_quotations(self, document_id: DocumentId, select: QuotationId | None = None) -> None:
+        self._submit(LoadQuotations(document_id), lambda value: self._quotations_reloaded(document_id, value, select))
+
+    def _quotations_reloaded(self, document_id: DocumentId, value: object, select: QuotationId | None) -> bool:
+        binding = self._binding
+        if binding is None or binding.document_id != document_id or not binding.is_current(self.text_view):
+            return False  # another document is on screen now
+        self._fill_document_quotations(value, select)
+        return True
+
+    # --- highlights and navigation (stored anchors only) -----------------------------------------------------------
+
+    def _displayed_range(self, view: QuotationView) -> U16Range | None:
+        """The widget range of a stored quotation, or ``None`` if it cannot be shown faithfully in this view."""
+        binding = self._binding
+        if binding is None or not binding.faithful or not binding.is_current(self.text_view):
+            return None
+        if view.document_id != binding.document_id or view.revision_id != binding.revision_id:
+            return None  # another revision: never re-anchored
+        if self.text_view.document().characterCount() - 1 != binding.position_map.u16_length:
+            return None
+        try:
+            anchor = CpRange(view.revision_id, view.revision_text_sha256, view.start, view.end)
+            return binding.position_map.range_to_u16(anchor)
+        except PositionError, InvalidRangeError:
+            return None
+
+    def _render_highlights(self) -> None:
+        selected = self._selected_id(self.document_quotations)
+        ordered = sorted(self._quotations.values(), key=lambda v: v.quotation_id == selected)  # selected last
+        selections = []
+        for view in ordered:
+            shown = self._displayed_range(view)
+            if shown is None:
+                continue
+            cursor = QTextCursor(self.text_view.document())
+            cursor.setPosition(shown.start)
+            cursor.setPosition(shown.end, QTextCursor.MoveMode.KeepAnchor)
+            text_format = QTextCharFormat()
+            text_format.setBackground(HIGHLIGHT_SELECTED if view.quotation_id == selected else HIGHLIGHT)
+            extra = QTextEdit.ExtraSelection()
+            extra.cursor = cursor
+            extra.format = text_format
+            selections.append(extra)
+        self.text_view.setExtraSelections(selections)
+
+    def _quotation_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
+        self._render_highlights()
+        if current is None:
+            return
+        view = self._quotations.get(str(current.data(ID_ROLE)))
+        shown = None if view is None else self._displayed_range(view)
+        if shown is None:
+            self._show("warning", messages.QUOTATION_NOT_SHOWN)
+            return
+        cursor = self.text_view.textCursor()
+        cursor.setPosition(shown.end)  # bring the end, then the start, into view (multi-line quotations)
+        self.text_view.setTextCursor(cursor)
+        self.text_view.ensureCursorVisible()
+        cursor.setPosition(shown.start)
+        self.text_view.setTextCursor(cursor)
+        self.text_view.ensureCursorVisible()
 
     # --- quotations and codes ----------------------------------------------------------------------------------------
 
-    def create_quotation(self) -> None:
+    def _selected_anchor(self) -> tuple[DocumentId, CpRange] | None:
         binding = self._binding
         if binding is None:
             self._show("refusal", messages.SELECTION["no_document"])
-            return
+            return None
         try:
-            anchor = binding.selection(self.text_view)
+            return binding.document_id, binding.selection(self.text_view)
         except SelectionRefused as exc:
             self._show("refusal", messages.SELECTION.get(exc.reason, messages.SELECTION["invalid_range"]))
+            return None
+
+    def create_quotation(self) -> None:
+        if not self._may_start_change():
             return
-        self._submit(CreateQuotation(binding.document_id, anchor), self._quotation_created)
+        selected = self._selected_anchor()
+        if selected is not None:
+            self._submit(CreateQuotation(*selected), self._quotation_created)
 
-    def _quotation_created(self, value: object) -> None:
+    def create_quotation_and_code(self) -> None:
+        """Two separate changes: create the quotation, then (only if it was saved) apply the selected code to it."""
+        if not self._may_start_change():
+            return
+        code = self._selected_id(self.codes)
+        if code is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        selected = self._selected_anchor()
+        if selected is not None:
+            code_id = CodeId(code)
+            self._submit(CreateQuotation(*selected), lambda value: self._quotation_created(value, code_id))
+
+    @staticmethod
+    def _saved_text(report: QuotationReport) -> str:
+        if report.splits_cluster:
+            return messages.split_warning_text(report.split_start is not None, report.split_end is not None)
+        return messages.QUOTATION_SAVED
+
+    def _quotation_created(self, value: object, code_id: CodeId | None = None) -> None:
         assert isinstance(value, QuotationReport)
-        if value.splits_cluster:
-            self._show(
-                "warning",
-                messages.split_warning_text(value.split_start is not None, value.split_end is not None),
+        self._show("warning" if value.splits_cluster else "info", self._saved_text(value))
+        self._reload_quotations(value.document_id, select=value.quotation_id)
+        if code_id is not None:  # the quotation is saved; coding it is a separate change that may fail on its own
+            self._submit(
+                ApplyCode(value.quotation_id, code_id),
+                lambda _value: self._chained_code_applied(value, code_id),
+                lambda error: self._chained_code_failed(error),
             )
-        else:
-            self._show("info", "Cita creada.")
-        document_id = value.document_id
-        self._submit(LoadQuotations(document_id), lambda quotations: self._quotations_reloaded(document_id, quotations))
 
-    def _quotations_reloaded(self, document_id: DocumentId, quotations: object) -> None:
-        if self._binding is not None and self._binding.document_id == document_id:
-            self._fill_document_quotations(quotations)
+    def _chained_code_applied(self, report: QuotationReport, code_id: CodeId) -> None:
+        if report.splits_cluster:
+            self._show("warning", f"{self._saved_text(report)} {messages.CODE_APPLIED}")
+        else:
+            self._show("info", messages.QUOTATION_SAVED_AND_CODED)
+        if self._selected_id(self.codes) == code_id:
+            self._reload_coded(code_id)
+
+    def _chained_code_failed(self, error: ErrorInfo) -> None:
+        self._show("partial", messages.coding_failed_text(self._error_text(error)))
 
     def new_code(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
         name = self.prompts.code_name(self)
         if name is not None:
             self._submit(CreateCode(name), lambda code_id: self._reload_codes(select=CodeId(str(code_id))))
@@ -380,22 +688,27 @@ class MainWindow(QMainWindow):
 
     def _code_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         self.coded_quotations.clear()
+        self._update_actions()
         if current is not None:
             self._reload_coded(CodeId(str(current.data(ID_ROLE))))
 
     def _reload_coded(self, code_id: CodeId) -> None:
         self._submit(LoadCodedQuotations(code_id), lambda value: self._coded_loaded(code_id, value))
 
-    def _coded_loaded(self, code_id: CodeId, value: object) -> None:
+    def _coded_loaded(self, code_id: CodeId, value: object) -> bool:
         if self._selected_id(self.codes) != code_id:
-            return
+            return False
         assert isinstance(value, tuple)
         self.coded_quotations.clear()
         for view in value:
             assert isinstance(view, QuotationView)
             self.coded_quotations.addItem(_item(_preview(view), view.quotation_id))
+        return True
 
     def apply_code(self) -> None:
+        """Apply the selected code to the selected, existing quotation (also the retry after a partial success)."""
+        if not self._may_start_change() or not self._project_open:
+            return
         quotation = self._selected_id(self.document_quotations)
         code = self._selected_id(self.codes)
         if quotation is None:
@@ -408,7 +721,7 @@ class MainWindow(QMainWindow):
         self._submit(ApplyCode(QuotationId(quotation), code_id), lambda _value: self._code_applied(code_id))
 
     def _code_applied(self, code_id: CodeId) -> None:
-        self._show("info", "C\u00f3digo aplicado.")
+        self._show("info", messages.CODE_APPLIED)
         if self._selected_id(self.codes) == code_id:
             self._reload_coded(code_id)
 
@@ -417,8 +730,78 @@ class MainWindow(QMainWindow):
         item = widget.currentItem()
         return None if item is None else str(item.data(ID_ROLE))
 
+    # --- acting author (a provenance label, not an identity) ---------------------------------------------------------
+
+    def _reload_authors(self) -> None:
+        self._submit(LoadAuthors(), self._authors_loaded)
+
+    def _authors_loaded(self, value: object) -> None:
+        assert isinstance(value, tuple)
+        self.author_combo.blockSignals(True)
+        self.author_combo.clear()
+        for author in value:
+            assert isinstance(author, AuthorView)
+            self.author_combo.addItem(author.display_name, author.author_id)
+            if author.acting:
+                self._acting_author = author.author_id
+                self.author_combo.setCurrentIndex(self.author_combo.count() - 1)
+        self.author_combo.blockSignals(False)
+
+    def _show_acting_author(self) -> None:
+        self.author_combo.blockSignals(True)
+        self.author_combo.setCurrentIndex(self.author_combo.findData(self._acting_author))
+        self.author_combo.blockSignals(False)
+
+    def _author_chosen(self, index: int) -> None:
+        if index < 0:
+            return
+        chosen = AuthorId(str(self.author_combo.itemData(index)))
+        if chosen == self._acting_author:
+            return
+        if not self._may_start_change() or not self._project_open:
+            self._show_acting_author()
+            return
+        self._submit(SelectAuthor(chosen), self._author_selected, self._author_not_selected)
+
+    def _author_selected(self, value: object) -> None:
+        self._acting_author = AuthorId(str(value))
+        self._show("info", messages.AUTHOR_SELECTED)
+        self._reload_authors()
+
+    def _author_not_selected(self, error: ErrorInfo) -> None:
+        self._show_error(error)
+        self._reload_authors()
+
+    def add_author(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
+        name = self.prompts.author_name(self)
+        if name is not None:
+            self._submit(AddAuthor(name), self._author_added)
+
+    def _author_added(self, value: object) -> None:
+        author_id = AuthorId(str(value))
+        self._submit(SelectAuthor(author_id), self._added_author_selected, self._author_not_selected)
+
+    def _added_author_selected(self, value: object) -> None:
+        self._acting_author = AuthorId(str(value))
+        self._show("info", messages.AUTHOR_ADDED)
+        self._reload_authors()
+
     # --- shutdown ----------------------------------------------------------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
-        self.worker.shutdown()  # closes any open project on its own thread, then the thread ends
+        if not self._closing:
+            self._closing = True  # from now on nothing new is submitted
+            self._show("info", messages.CLOSING)
+            self._refresh()
+            self.worker.begin_shutdown()
+            # The operation in progress completes on the worker thread (never interrupted); meanwhile the window keeps
+            # repainting, ignoring user input, instead of freezing without explanation.
+            while not self.worker.wait(50):
+                QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)  # deliver final replies
+            for request_id, pending in list(self._pending.items()):
+                self.request_log.append((request_id, type(pending.request).__name__, "discarded"))
+            self._pending.clear()
         event.accept()
