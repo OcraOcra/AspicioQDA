@@ -14,6 +14,7 @@ changed. Nothing here touches anything but the project path it was given (inside
 
 import os
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -211,6 +212,37 @@ def resolve(project: Path, variant: str) -> None:
     say("DONE ok")
 
 
+def commit_window(project: Path, variant: str) -> None:
+    """A transaction marked with its own id; pause right before COMMIT, then COMMIT when told to continue."""
+    lock = lock_for(project)
+    store = open_project(project, lock=lock)
+    txid = new_id()
+    rows = SPILL_ROWS if variant == "large" else 3
+    say(f"TX {txid} {rows}")
+    real = TransactionManager._commit
+
+    def commit(self: Any, *args: Any, **kwargs: Any) -> Any:
+        checkpoint("before_commit")
+        started = time.perf_counter()
+        result = real(self, *args, **kwargs)
+        say(f"COMMIT_RETURNED {(time.perf_counter() - started) * 1000:.3f}")
+        checkpoint("after_commit_returned")  # stay alive: the kill always meets a running worker
+        return result
+
+    TransactionManager._commit = commit  # type: ignore[method-assign]
+    with store.transaction() as tx:
+        tx.execute("UPDATE project_info SET description = ?", (f"tx {txid}",))
+        for i in range(rows):
+            tx.execute("INSERT INTO author (id, display_name) VALUES (?, ?)", (new_id(), f"tx {txid} {i} {SPILL_TEXT}"))
+    say("DONE ok")
+
+
+def lock_only(project: Path, variant: str) -> None:
+    lock_for(project)
+    checkpoint("lock_held")
+    say("DONE ok")
+
+
 SCENARIOS: dict[str, Callable[[Path, str], None]] = {
     "write": write,
     "create": create,
@@ -218,6 +250,8 @@ SCENARIOS: dict[str, Callable[[Path, str], None]] = {
     "migrate": migrate,
     "recover": recover,
     "resolve": resolve,
+    "commit_window": commit_window,
+    "lock_only": lock_only,
     "disk_full": lambda project, variant: disk_full(project),
 }
 

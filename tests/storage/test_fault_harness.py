@@ -110,3 +110,50 @@ def test_a_cooperative_worker_runs_inside_its_job_and_exits_normally(tmp_path: P
     finally:
         worker.close()
     assert target.exists() and harness.TERMINATIONS == [0]
+
+
+# --- Stage 4.4b: plans, seeds and availability (nothing is started) ----------------------------------------------
+
+
+def test_the_plans_are_bounded_and_cover_every_scenario() -> None:
+    pilot, campaign = harness.PLANS["pilot"], harness.PLANS["campaign"]
+    assert set(pilot) == set(campaign) == set(harness.SCENARIOS)
+    assert all(1 <= runs <= harness.MAX_PLAN_RUNS for plan in (pilot, campaign) for runs in plan.values())
+    assert harness.plan_terminations(pilot) + harness.plan_terminations(campaign) <= harness.MAX_TERMINATIONS == 200
+
+
+def test_run_seeds_are_reproducible_and_distinct() -> None:
+    harness.BASE_SEED[0] = 4402
+    first = [harness.run_seed("commit_window_large", rep) for rep in range(1, 6)]
+    assert first == [harness.run_seed("commit_window_large", rep) for rep in range(1, 6)]
+    assert len(set(first)) == 5 and harness.run_seed("commit_window_small", 1) != first[0]
+    harness.BASE_SEED[0] = 0
+
+
+def test_availability_is_classified_apart_from_integrity() -> None:
+    def classify(scenario: str, **observed: object) -> str:
+        return str(harness.classify_availability(harness.Result(scenario, 1, "-", "-", observed=dict(observed))))
+
+    sound = ("opened", "full_check_sound")
+    journal = ("RECOVERY_REQUIRED", "rollback_journal_present")
+    pending = ("RECOVERY_REQUIRED", "recovery_pending")
+    assert classify("write_after_commit", open_after_kill=sound) == "directly_openable"
+    recovered = {"outcome": "recovered"}
+    assert classify(
+        "write_spilled_before_commit", open_after_kill=journal, recovery=recovered, open_after_recovery=sound
+    ) == ("recoverable_through_authorized_procedure")
+    assert classify("recover_after_marker", open_after_kill=pending) == "blocked_pending_deferred_restart"
+    assert classify("write_before_commit", open_after_kill=journal) == "damaged_or_uncertified"
+    assert classify("migrate_between_steps", open_after_kill=("FUTURE_SCHEMA_VERSION", "-")) == (
+        "refused_unsupported_synthetic_version"
+    )
+    assert classify("create_before_publish", files={"project": False}) == "never_published_target_free"
+    assert classify("write_before_commit") == "unclassified_no_observation"  # an inconclusive run, not damage
+
+
+def test_a_plan_out_of_bounds_is_refused_before_anything_starts(tmp_path: Path) -> None:
+    with pytest.raises(harness.HarnessError, match="plan_out_of_bounds"):
+        harness.run(tmp_path, {"lock_held_only": harness.MAX_PLAN_RUNS + 1}, False)
+    with pytest.raises(harness.HarnessError, match="plan_out_of_bounds"):
+        harness.run(tmp_path, {"lock_held_only": 1}, False, max_terminations=harness.MAX_TERMINATIONS + 1)
+    assert list(tmp_path.iterdir()) == [] and harness.TERMINATIONS == [0]

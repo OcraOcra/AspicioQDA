@@ -40,10 +40,12 @@ research content, project names, paths or project bytes.
 import argparse
 import contextlib
 import ctypes
+import hashlib
 import importlib.util
 import json
 import os
 import queue
+import random
 import shutil
 import stat
 import subprocess
@@ -65,13 +67,23 @@ MIN_FREE_BYTES: Final = 2 * 1024**3
 MAX_SCRATCH_BYTES: Final = 512 * 1024**2
 MAX_REPETITIONS: Final = 5
 WORKER_TIMEOUT_S: Final = 60.0
-RUN_TIMEOUT_S: Final = 20 * 60.0
+RUN_TIMEOUT_S: Final = 45 * 60.0
+#: At most this many runs of one scenario in a plan, and terminations in one invocation.
+MAX_PLAN_RUNS: Final = 30
+MAX_TERMINATIONS: Final = 200
+#: Seeded delay range (ms) after the worker resumes into COMMIT, per transaction size. Calibrated without kills
+#: (Stage 4.4b): COMMIT took about 4 ms (small) and 15-30 ms (large) on the validation machine.
+COMMIT_DELAY_MAX_MS: Final = {"small": 8.0, "large": 35.0}
 KILL_CODE: Final = 0xC0DE
 PROCESS_MEMORY_LIMIT: Final = 768 * 1024**2
 JOB_MEMORY_LIMIT: Final = 1536 * 1024**2
 ACTIVE_PROCESS_LIMIT: Final = 4
 #: Verified job terminations in this process (for the summary).
 TERMINATIONS: Final = [0]
+#: Peak job memory (bytes) over all verified terminations in this process.
+PEAK_JOB_MEMORY: Final = [0]
+#: The campaign's base seed (set by ``run``); each run derives its own seed from it.
+BASE_SEED: Final = [0]
 
 
 class HarnessError(Exception):
@@ -450,6 +462,20 @@ class Worker:
             if line.startswith("DONE ") and not prefix.startswith("DONE"):
                 raise HarnessError(f"worker_finished_early:{line[5:]}")
 
+    def remaining_lines(self, timeout: float = 5.0) -> list[str]:
+        """Everything the worker printed that was not consumed yet, up to the end of its output."""
+        lines: list[str] = []
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                line = self._lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                break
+            if line is None:
+                break
+            lines.append(line)
+        return lines
+
     def terminate_and_verify(self) -> dict[str, Any]:
         """Terminate this worker's job and prove that every process of it is gone."""
         self.job.authorize_termination()
@@ -469,6 +495,7 @@ class Worker:
         if not (signalled and code.value == KILL_CODE and launcher_exited and survivors == 0):
             raise HarnessError("termination_not_verified")
         TERMINATIONS[0] += 1
+        PEAK_JOB_MEMORY[0] = max(PEAK_JOB_MEMORY[0], self.job.peak_memory())
         return {
             "method": "TerminateJobObject",
             "exit_code": hex(code.value),
@@ -782,6 +809,10 @@ class Result:
     recovery_authorization: str = "not_needed"
     status: str = "inconclusive"
     failures: list[str] = field(default_factory=list)
+    seed: int | None = None
+    #: directly_openable | recoverable_through_authorized_procedure | blocked_pending_deferred_restart |
+    #: damaged_or_uncertified | refused_unsupported_synthetic_version | refused_read_only | never_published_target_free
+    availability: str = "unclassified"
 
     def check(self, condition: bool, label: str) -> None:
         if not condition:
@@ -1117,6 +1148,130 @@ def scenario_resolve(run: ScratchRun, rep: int, variant: str) -> Result:
     return result
 
 
+def run_seed(name: str, rep: int) -> int:
+    """A reproducible per-run seed from the campaign's base seed, the scenario and the repetition."""
+    digest = hashlib.sha256(f"{BASE_SEED[0]}:{name}:{rep}".encode("ascii")).digest()
+    return int.from_bytes(digest[:4], "big")
+
+
+def tx_state(path: Path, txid: str, rows: int) -> str:
+    """``old`` (none of the transaction), ``new`` (all of it) or ``mixed`` (never acceptable)."""
+    from aspicioqda.storage.connection import open_existing
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    prefix = f"tx {txid} "
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        store = open_existing(path, lock=lock, max_user_version=1)
+        try:
+            with store.read() as read:
+                count = read.query(
+                    "SELECT count(*) FROM author WHERE substr(display_name, 1, ?) = ?", (len(prefix), prefix)
+                )[0][0]
+                description = read.query("SELECT description FROM project_info")[0][0]
+        finally:
+            store.close()
+    if count == 0 and description != f"tx {txid}":
+        return "old"
+    if count == rows and description == f"tx {txid}":
+        return "new"
+    return "mixed"
+
+
+def scenario_commit_window(run: ScratchRun, rep: int, variant: str) -> Result:
+    """Kill requested during COMMIT, at a seeded delay after the worker resumed from its pause right before COMMIT.
+
+    What happened is classified from the files, not assumed from the delay: no journal -> the commit point (journal
+    deletion) was passed; journal plus changed project file or journal since the pause -> interrupted inside COMMIT
+    (confirmed); journal with both unchanged -> killed before COMMIT changed any file (not confirmed inside).
+    """
+    name = f"commit_window_{variant}"
+    seed = run_seed(name, rep)
+    delay_ms = round(random.Random(seed).uniform(0.0, COMMIT_DELAY_MAX_MS[variant]), 3)
+    result = Result(name, rep, "commit_requested", "all_or_nothing", seed=seed)
+    project = run.new_dir("commit") / "proyecto.aspicio"
+    before = make_project(project)
+    worker = Worker("commit_window", project, variant, project.parent / "worker.err")
+    try:
+        worker.send("GO")
+        _tx, txid, rows_text = worker.expect("TX ").split()
+        rows = int(rows_text)
+        worker.expect("AT before_commit")
+        result.check(lock_is_refused(project), "lock_not_held_by_worker")
+        database_at_pause = _sha(project.read_bytes())
+        journal_at_pause = _journal_digest(project)
+        worker.send("CONTINUE")
+        time.sleep(delay_ms / 1000)
+        result.termination = worker.terminate_and_verify()
+        returned_lines = [line for line in worker.remaining_lines() if line.startswith("COMMIT_RETURNED")]
+        returned = bool(returned_lines)
+    finally:
+        worker.close()
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    journal = _journal_digest(project)
+    database_changed = _sha(project.read_bytes()) != database_at_pause
+    if journal is None:
+        window = "commit_point_passed"
+    elif database_changed or journal != journal_at_pause:
+        window = "interrupted_inside_commit_confirmed"
+    else:
+        window = "killed_before_commit_changed_a_file"
+    result.observed["commit"] = {
+        "delay_ms": delay_ms,
+        "rows": rows,
+        "commit_returned_before_kill": returned,
+        "commit_ms": float(returned_lines[0].split()[1]) if returned_lines else None,
+        "window": window,
+        "journal_at_pause": journal_at_pause is not None,
+    }
+    expected = "new" if journal is None else "old"
+    result.expected = f"all_or_nothing:{expected}"
+    opened = try_open(project)
+    result.observed["open_after_kill"] = opened
+    if journal is None:
+        result.check(opened == ("opened", "full_check_sound"), "committed_project_unsound")
+    else:
+        result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
+        result.recovery_authorization = "required"
+        from aspicioqda.storage import recovery
+        from aspicioqda.storage.locking import acquire_project_lock
+
+        with acquire_project_lock(project, retry_seconds=0) as lock:
+            state = recovery.inspect_journal(project, lock=lock).state
+        result.observed["inspection"] = state.value
+        if state is recovery.JournalState.HOT:
+            result.observed["recovery"] = authorized_recovery(project)
+            result.check(result.observed["recovery"].get("outcome") == "recovered", "recovery_failed")
+        elif state is recovery.JournalState.INERT_JOURNAL:
+            result.observed["resolution"] = authorized_inert_resolution(project)
+            result.check(result.observed["resolution"].get("outcome") == "inert_journal_set_aside", "resolution_failed")
+        else:
+            result.failures.append(f"unexpected_journal_state:{state.value}")
+            return result
+        result.observed["open_final"] = try_open(project)
+        result.check(result.observed["open_final"] == ("opened", "full_check_sound"), "final_open_failed")
+    observed = tx_state(project, txid, rows)
+    result.observed["transaction"] = observed
+    result.check(observed != "mixed", "partial_transaction_visible")
+    result.check(observed == expected, f"expected_{expected}_observed_{observed}")
+    result.check(content(project)["quotations"] == before["quotations"], "quotation_changed")
+    return result
+
+
+def scenario_lock_only(run: ScratchRun, rep: int, variant: str) -> Result:
+    """A session holding only the project lock is killed: the lock must be refused while it lives, then taken over."""
+    result = Result("lock_held_only", rep, "lock_held", "stale_lock_taken_over")
+    project = run.new_dir("lock") / "proyecto.aspicio"
+    before = make_project(project)
+    worker, killed = _kill_at(run, "lock_only", project, "-", "lock_held")
+    result.termination = killed["termination"]
+    result.check(killed["pre"]["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+    result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    result.observed["open"] = try_open(project)
+    result.check(result.observed["open"] == ("opened", "full_check_sound"), "project_affected")
+    result.check(content(project) == before, "project_content_changed")
+    return result
+
+
 def scenario_disk_full(run: ScratchRun, rep: int, variant: str) -> Result:
     result = Result("disk_full_in_transaction", rep, "none", "refused_and_rolled_back")
     project = run.new_dir("diskfull") / "proyecto.aspicio"
@@ -1174,9 +1329,113 @@ SCENARIOS: Final[dict[str, tuple[Callable[[ScratchRun, int, str], Result], str, 
     "resolve_after_marker": (scenario_resolve, "after_marker", True),
     "resolve_after_move": (scenario_resolve, "after_move", True),
     "resolve_before_finalize": (scenario_resolve, "before_finalize", True),
+    "commit_window_large": (scenario_commit_window, "large", True),
+    "commit_window_small": (scenario_commit_window, "small", True),
+    "lock_held_only": (scenario_lock_only, "-", True),
     "disk_full_in_transaction": (scenario_disk_full, "-", False),
     "read_only_project_file": (scenario_read_only, "-", False),
 }
+
+
+def kills_per_run(name: str) -> int:
+    """Verified job terminations one run of ``name`` performs (recovery and resolution kill a writer first)."""
+    if not SCENARIOS[name][2]:
+        return 0
+    return 2 if name.startswith(("recover_", "resolve_")) else 1
+
+
+#: Named plans: runs per scenario, in priority order (a capped campaign drops the end of the list first).
+PLANS: Final[dict[str, dict[str, int]]] = {
+    "pilot": {name: 1 for name in SCENARIOS},
+    "campaign": {
+        "commit_window_large": 21,
+        "commit_window_small": 16,
+        "write_before_commit": 10,
+        "write_spilled_before_commit": 10,
+        "write_after_commit": 8,
+        "create_before_publish": 6,
+        "create_after_publish": 6,
+        "backup_before_publish": 5,
+        "backup_before_manifest": 5,
+        "backup_after_manifest": 5,
+        "migrate_between_steps": 6,
+        "migrate_step_two_before_commit": 6,
+        "recover_after_preservation": 4,
+        "recover_after_marker": 4,
+        "recover_after_rollback": 4,
+        "recover_before_finalize": 4,
+        "resolve_after_preservation": 3,
+        "resolve_after_marker": 3,
+        "resolve_after_move": 3,
+        "resolve_before_finalize": 3,
+        "lock_held_only": 6,
+        "disk_full_in_transaction": 3,
+        "read_only_project_file": 3,
+    },
+}
+
+
+def plan_terminations(plan: dict[str, int]) -> int:
+    return sum(kills_per_run(name) * runs for name, runs in plan.items())
+
+
+def classify_availability(result: Result) -> str:
+    """Availability after the termination, kept apart from integrity: a safe refusal is not a successful recovery."""
+    o = result.observed
+    if not o:
+        return "unclassified_no_observation"
+    if result.scenario == "create_before_publish":
+        return "never_published_target_free"
+    first = o.get("open_after_kill") or o.get("open")
+    if first is not None and tuple(first) == ("opened", "full_check_sound"):
+        return "directly_openable"
+    if first is not None and next(iter(first)) == "READ_ONLY":
+        return "refused_read_only"
+    recovered = (
+        o.get("recovery", {}).get("outcome") == "recovered"
+        or o.get("resolution", {}).get("outcome") == "inert_journal_set_aside"
+        or o.get("finalization", {}).get("finalized") is True
+    )
+    final = o.get("open_final") or o.get("open_after_resolution") or o.get("open_after_recovery")
+    if first is not None and next(iter(first)) == "FUTURE_SCHEMA_VERSION":
+        return "refused_unsupported_synthetic_version"
+    if recovered and final is not None and next(iter(final)) == "FUTURE_SCHEMA_VERSION":
+        return "recoverable_through_authorized_procedure"
+    if recovered and final is not None and tuple(final) == ("opened", "full_check_sound"):
+        return "recoverable_through_authorized_procedure"
+    if result.scenario.endswith("_after_marker"):
+        return "blocked_pending_deferred_restart"
+    return "damaged_or_uncertified"
+
+
+def antivirus_status() -> dict[str, Any]:
+    """Read-only query of Microsoft Defender's status (nothing is changed). ``unknown`` when it cannot be read."""
+    command = (
+        "Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,"
+        "AMRunningMode | ConvertTo-Json -Compress"
+    )
+    try:
+        completed = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        data = json.loads(completed.stdout) if completed.returncode == 0 and completed.stdout.strip() else None
+    except OSError, ValueError, subprocess.TimeoutExpired:
+        data = None
+    if not isinstance(data, dict):
+        return {"real_time_protection": "unknown", "source": "Get-MpComputerStatus"}
+    active = data.get("RealTimeProtectionEnabled") is True and data.get("AntivirusEnabled") is True
+    return {
+        "real_time_protection": "confirmed_active" if active else "inactive_or_passive",
+        "antivirus_enabled": data.get("AntivirusEnabled"),
+        "real_time_protection_enabled": data.get("RealTimeProtectionEnabled"),
+        "am_service_enabled": data.get("AMServiceEnabled"),
+        "running_mode": data.get("AMRunningMode"),
+        "source": "Get-MpComputerStatus (read only; third-party products not detected)",
+    }
 
 
 # --- entry point -----------------------------------------------------------------------------------------------
@@ -1210,17 +1469,30 @@ def require_runtime() -> dict[str, Any]:
     return identity
 
 
-def run(parent: Path, repetitions: int, names: list[str], keep: bool) -> dict[str, Any]:
+def run(
+    parent: Path, plan: dict[str, int], keep: bool, *, seed: int = 0, max_terminations: int = MAX_TERMINATIONS
+) -> dict[str, Any]:
     identity = require_runtime()
+    if not 1 <= max_terminations <= MAX_TERMINATIONS or any(not 1 <= n <= MAX_PLAN_RUNS for n in plan.values()):
+        raise HarnessError("plan_out_of_bounds")
+    BASE_SEED[0] = seed
+    antivirus = antivirus_status()
     scratch = ScratchRun.create(parent)
     started = time.monotonic()
     results: list[Result] = []
     left_behind = 0
-    for name in names:
+    skipped: dict[str, int] = {}
+    stop = ""
+    for name, runs in plan.items():
         function, variant, _kills = SCENARIOS[name]
-        for rep in range(1, repetitions + 1):
+        for rep in range(1, runs + 1):
             if time.monotonic() - started > RUN_TIMEOUT_S:
-                raise HarnessError("run_time_limit")
+                stop = "run_time_limit"
+            elif TERMINATIONS[0] + kills_per_run(name) > max_terminations:
+                stop = "termination_cap"
+            if stop:
+                skipped[name] = skipped.get(name, 0) + runs - rep + 1
+                break
             before = set(scratch.root.iterdir())
             try:
                 result = function(scratch, rep, variant)
@@ -1232,35 +1504,72 @@ def run(parent: Path, repetitions: int, names: list[str], keep: bool) -> dict[st
                 reason = getattr(exc, "detail", {}).get("reason", "") if hasattr(exc, "detail") else ""
                 label = f"exception:{type(exc).__name__}:{code}:{reason}"  # codes only: content-free
                 result = Result(name, rep, variant, "-", status="fail", failures=[label])
+            result.scenario = name
+            if result.seed is None:
+                result.seed = run_seed(name, rep)
+            result.availability = classify_availability(result)
             if scratch.total_bytes() > MAX_SCRATCH_BYTES:
-                raise HarnessError("scratch_size_limit")
+                stop = "scratch_size_limit"
             if not keep:
                 for created in set(scratch.root.iterdir()) - before:
                     left_behind += 0 if scratch.remove(created) else 1
             results.append(result)
             print(f"{result.status:12} {name} #{rep} {','.join(result.failures)}", flush=True)
+            if stop:
+                break
+        if stop and stop != "termination_cap":
+            break
     if not keep and not left_behind:
         scratch.verify_owned()
         os.remove(scratch.root / RUN_MARKER)
         os.rmdir(scratch.root)
-    counts = {s: sum(1 for r in results if r.status == s) for s in ("pass", "fail", "inconclusive")}
+    statuses = ("pass", "fail", "inconclusive")
+    counts = {st: sum(1 for r in results if r.status == st) for st in statuses}
+    per_scenario = {
+        name: {st: sum(1 for r in results if r.scenario == name and r.status == st) for st in statuses}
+        for name in dict.fromkeys(r.scenario for r in results)
+    }
+    availability: dict[str, int] = {}
+    for r in results:
+        availability[r.availability] = availability.get(r.availability, 0) + 1
+    windows: dict[str, int] = {}
+    for r in results:
+        if "commit" in r.observed:
+            key = r.observed["commit"]["window"]
+            windows[key] = windows.get(key, 0) + 1
+    environment = sorted(
+        {f for r in results for f in r.failures if "PermissionError" in f or "OSError" in f or "sharing" in f}
+    )
     return {
-        "harness": "Stage 4.4a",
+        "harness": "Stage 4.4b",
         "runtime": identity,
+        "antivirus": antivirus,
+        "seed": seed,
+        "plan": plan,
         "limits": {
-            "repetitions": repetitions,
+            "max_terminations": max_terminations,
+            "run_timeout_s": RUN_TIMEOUT_S,
             "worker_timeout_s": WORKER_TIMEOUT_S,
             "process_memory_mib": PROCESS_MEMORY_LIMIT // 1024**2,
             "job_memory_mib": JOB_MEMORY_LIMIT // 1024**2,
             "active_processes": ACTIVE_PROCESS_LIMIT,
+            "scratch_mib": MAX_SCRATCH_BYTES // 1024**2,
+            "commit_delay_max_ms": COMMIT_DELAY_MAX_MS,
         },
         "resources": {
             "elapsed_s": round(time.monotonic() - started, 1),
             "peak_scratch_mib": round(scratch.peak_bytes / 1024**2, 1),
+            "peak_job_memory_mib": round(PEAK_JOB_MEMORY[0] / 1024**2, 1),
             "terminated_workers": TERMINATIONS[0],
             "left_behind_folders": left_behind,
         },
+        "stopped": stop or None,
+        "skipped_runs": skipped,
         "counts": counts,
+        "per_scenario": per_scenario,
+        "availability": availability,
+        "commit_window": windows,
+        "environment_errors": environment,
         "findings": {
             INERT_FINDING: {
                 "occurrences": sum(1 for r in results if r.observed.get("finding") == INERT_FINDING),
@@ -1276,32 +1585,44 @@ def run(parent: Path, repetitions: int, names: list[str], keep: bool) -> dict[st
                     " Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after"
                     " preservation and full verification (ADR-004 inert-journal amendment)."
                 ),
-            }
+            },
+            "deferred_restart": {
+                "occurrences": availability.get("blocked_pending_deferred_restart", 0),
+                "summary": (
+                    "A hot recovery or inert resolution interrupted after its marker was published while the journal is"
+                    " still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+                ),
+            },
         },
         "scope": (
-            "Process termination at deterministic checkpoints on local NTFS, synthetic projects. Not evidence about "
-            "power loss, hardware or file-system faults, antivirus or sync interference, or termination at arbitrary "
-            "instants (for example inside SQLite's COMMIT)."
+            "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints,"
+            " plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss,"
+            " hardware or file-system faults, or sync interference; antivirus as recorded above."
         ),
         "results": [asdict(r) for r in results],
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Stage 4.4a crash-fault harness (explicit invocation only).")
+    parser = argparse.ArgumentParser(description="Stage 4.4 crash-fault harness (explicit invocation only).")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("plan", help="list the scenarios; starts nothing")
     go = sub.add_parser("run", help="run the bounded fault scenarios")
     go.add_argument("--scratch-parent", required=True)
     go.add_argument("--destructive", action="store_true", help="required: allows terminating the harness's own workers")
     go.add_argument("--repetitions", type=int, default=3)
+    go.add_argument("--plan", choices=sorted(PLANS), help="a named plan instead of --repetitions/--scenario")
+    go.add_argument("--seed", type=int, default=0)
+    go.add_argument("--max-terminations", type=int, default=MAX_TERMINATIONS)
     go.add_argument("--scenario", action="append", choices=sorted(SCENARIOS))
     go.add_argument("--summary")
     go.add_argument("--keep", action="store_true")
     args = parser.parse_args(argv)
     if args.command != "run":
-        for name, (_f, _v, kills) in SCENARIOS.items():
-            print(f"{name}{'  (terminates a worker)' if kills else ''}")
+        for name in SCENARIOS:
+            print(f"{name}  terminations per run: {kills_per_run(name)}")
+        for plan_name, plan in PLANS.items():
+            print(f"plan {plan_name}: {sum(plan.values())} runs, {plan_terminations(plan)} terminations")
         return 0
     if not args.destructive:
         print("refused: --destructive is required to terminate worker processes", file=sys.stderr)
@@ -1311,7 +1632,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         parent = validate_scratch_parent(args.scratch_parent)
-        summary = run(parent, args.repetitions, args.scenario or list(SCENARIOS), args.keep)
+        if args.plan:
+            plan = dict(PLANS[args.plan])
+        else:
+            plan = {name: args.repetitions for name in (args.scenario or list(SCENARIOS))}
+        summary = run(parent, plan, args.keep, seed=args.seed, max_terminations=args.max_terminations)
     except HarnessError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
