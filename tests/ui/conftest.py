@@ -51,6 +51,8 @@ class FakePrompts:
     edit_shown: list[tuple[str, str, str | None]] = field(default_factory=list)
     parent_choices: list[int | None] = field(default_factory=list)
     parents_offered: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
+    #: Stage 5.9: answers to "Exportar libro de c\u00f3digos" (destination and format; empty cancels).
+    codebook_exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -83,6 +85,9 @@ class FakePrompts:
     ) -> tuple[str, str, str | None] | None:
         self.edit_shown.append((name, description, color))
         return self.code_edits.pop(0) if self.code_edits else None
+
+    def codebook_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self.codebook_exports.pop(0) if self.codebook_exports else None
 
     def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         self.parents_offered.append((labels, current))

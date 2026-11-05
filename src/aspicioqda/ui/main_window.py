@@ -76,6 +76,7 @@ from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, Quo
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
+from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
@@ -91,6 +92,7 @@ from aspicioqda.ui.worker import (
     DocumentLoaded,
     EditCode,
     ErrorInfo,
+    ExportCodebook,
     ExportResults,
     ImportDocument,
     LoadAuthors,
@@ -130,6 +132,7 @@ CHANGES: Final = (
     AddAuthor,
     SelectAuthor,
     ExportResults,
+    ExportCodebook,
 )
 #: Requests that start or end a project generation; their replies are always applied.
 LIFECYCLE: Final = (CreateProject, OpenProject, CloseProject)
@@ -171,6 +174,10 @@ class Prompts(Protocol):
         """The new parent for "Mover c\u00f3digo": an index into ``labels`` (0 is the root), or ``None`` to cancel."""
         ...
 
+    def codebook_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        """Where and in which format to export the codebook (Stage 5.9), or ``None`` to cancel."""
+        ...
+
 
 class QtPrompts:
     """The real dialogs."""
@@ -206,9 +213,16 @@ class QtPrompts:
         return name if ok and name else None
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self._export_destination(parent, messages.EXPORT_DIALOG_TITLE)
+
+    def codebook_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self._export_destination(parent, messages.CODEBOOK_DIALOG_TITLE)
+
+    @staticmethod
+    def _export_destination(parent: QWidget, title: str) -> tuple[Path, ExportFormat] | None:
         path, selected = QFileDialog.getSaveFileName(
             parent,
-            messages.EXPORT_DIALOG_TITLE,
+            title,
             "",
             EXPORT_FILTERS,
             options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is refused, never replaced
@@ -399,6 +413,7 @@ class MainWindow(QMainWindow):
         self.action_new_subcode = self._action(codebook, messages.NEW_SUBCODE, self.new_subcode)
         self.action_edit_code = self._action(codebook, messages.EDIT_CODE, self.edit_code)
         self.action_move_code = self._action(codebook, messages.MOVE_CODE, self.move_code)
+        self.action_export_codebook = self._action(codebook, messages.EXPORT_CODEBOOK, self.export_codebook)
         self.codes.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also from the keyboard menu key
         for action in (
             self.action_new_code,
@@ -528,6 +543,7 @@ class MainWindow(QMainWindow):
             self.action_apply,
             self.action_add_author,
             self.action_export,
+            self.action_export_codebook,
         ):
             action.setEnabled(free and is_open)
         selected = self._quotations.get(self._selected_id(self.document_quotations) or "")
@@ -1166,6 +1182,24 @@ class MainWindow(QMainWindow):
 
     def _export_failed(self, error: ErrorInfo) -> None:
         self._show("error" if error.category == "internal" else "refusal", messages.export_error_text(error))
+
+    def export_codebook(self) -> None:
+        """Export every code with its metadata (Stage 5.9): read-only for the project, writes one new file."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        choice = self.prompts.codebook_destination(self)
+        if choice is None:
+            return
+        path, export_format = choice
+        if self._submit(ExportCodebook(path, export_format), self._codebook_exported, self._export_failed) is not None:
+            self._show("info", messages.CODEBOOK_STARTED)
+
+    def _codebook_exported(self, value: object) -> None:
+        if isinstance(value, EmptyCodebook):
+            self._show("info", messages.CODEBOOK_EMPTY)
+            return
+        assert isinstance(value, CodebookSummary)
+        self._show("info", messages.codebook_completed_text(value))
 
     # --- shutdown ----------------------------------------------------------------------------------------------------
 

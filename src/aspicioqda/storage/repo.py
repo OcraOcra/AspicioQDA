@@ -561,6 +561,12 @@ def get_code(q: Reader, code_id: CodeId) -> Code | None:
     return _one(rows, "code", _code)
 
 
+def coding_counts(q: Reader) -> dict[CodeId, int]:
+    """The number of codings that apply each code directly (codes without codings are absent; Stage 5.9)."""
+    rows = _reader(q).query("SELECT code_id, count(*) FROM coding GROUP BY code_id ORDER BY code_id")
+    return {CodeId(row[0]): int(row[1]) for row in rows}
+
+
 def list_codes(q: Reader) -> list[Code]:
     """All codes in creation order (the UI builds the tree and sorts with locale collation)."""
     rows = _reader(q).query(f"SELECT {_CODE_COLUMNS} FROM code ORDER BY created_at, id")

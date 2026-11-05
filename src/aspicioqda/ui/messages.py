@@ -9,6 +9,7 @@ saved stays saved when applying a code to it fails afterwards, and the text says
 from typing import Final, Protocol
 
 from aspicioqda.app.session import BackupWarning
+from aspicioqda.interchange.codebook import CodebookSummary
 from aspicioqda.interchange.coded_quotations import ExportSummary
 
 
@@ -124,6 +125,7 @@ BUSY: Final = {
     "SelectAuthor": "Cambiando la autor\u00eda activa\u2026",
     "ExportResults": "Exportando resultados\u2026",
     "RemoveCoding": "Quitando el c\u00f3digo (con copia de seguridad previa)\u2026",
+    "ExportCodebook": "Exportando el libro de c\u00f3digos\u2026",
     "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
     "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
 }
@@ -288,6 +290,35 @@ CODE_MOVED: Final = "C\u00f3digo movido. Conserva sus codificaciones y sus subc\
 CODE_UNCHANGED: Final = "No hab\u00eda cambios que guardar."
 CODE_STALE: Final = "El c\u00f3digo cambi\u00f3 o ya no existe. No se modific\u00f3 nada; la lista se actualiz\u00f3."
 CODE_CYCLE: Final = "Un c\u00f3digo no se puede mover dentro de s\u00ed mismo ni de uno de sus subc\u00f3digos."
+
+
+# --- codebook export (Stage 5.9) ---------------------------------------------------------------------------------
+
+EXPORT_CODEBOOK: Final = "Exportar libro de c\u00f3digos\u2026"
+CODEBOOK_DIALOG_TITLE: Final = (
+    "Exportar libro de c\u00f3digos (el archivo contendr\u00e1 nombres y descripciones de los c\u00f3digos)"
+)
+CODEBOOK_STARTED: Final = "Exportaci\u00f3n del libro de c\u00f3digos iniciada\u2026 El proyecto no se modifica."
+CODEBOOK_EMPTY: Final = "El proyecto no tiene c\u00f3digos. No se cre\u00f3 ning\u00fan archivo."
+CODEBOOK_PRIVACY_REMINDER: Final = (
+    "Recuerde: el libro de c\u00f3digos contiene nombres, descripciones y autor\u00eda; gu\u00e1rdelo con la misma "
+    "protecci\u00f3n que el proyecto."
+)
+
+
+def codebook_completed_text(summary: CodebookSummary) -> str:
+    """The completed codebook export (counts only; no names, paths or content)."""
+    text = (
+        f"Libro de c\u00f3digos exportado ({FORMAT_NAMES[summary.export_format.value]}): {summary.codes} "
+        f"c\u00f3digos ({summary.root_codes} en la ra\u00edz, {summary.non_codable} categor\u00edas que no se "
+        f"aplican), {summary.direct_codings} codificaciones directas."
+    )
+    if summary.protected_cells:
+        text += (
+            f" {summary.protected_cells} celdas del CSV empiezan ahora por un ap\u00f3strofo para que las hojas de "
+            "c\u00e1lculo no las ejecuten como f\u00f3rmulas (columna celdas_protegidas)."
+        )
+    return f"{text} {CODEBOOK_PRIVACY_REMINDER}"
 
 
 def color_text(color: str | None) -> str:

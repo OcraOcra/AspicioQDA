@@ -52,6 +52,7 @@ from aspicioqda.app.session import BackupOutcome, BackupWarning, ProjectSession,
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange
+from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
 
 # --- requests (immutable; built on the GUI thread) ------------------------------------------------------------
@@ -172,6 +173,14 @@ class ExportResults:
     export_format: ExportFormat
 
 
+@dataclass(frozen=True, slots=True)
+class ExportCodebook:
+    """Export the whole codebook to a new file (Stage 5.9); read-only for the project."""
+
+    path: Path
+    export_format: ExportFormat
+
+
 type Request = (
     CreateProject
     | OpenProject
@@ -192,6 +201,7 @@ type Request = (
     | SelectAuthor
     | AddAuthor
     | ExportResults
+    | ExportCodebook
 )
 
 # --- results ------------------------------------------------------------------------------------------------------
@@ -396,6 +406,8 @@ class SessionWorker(QThread):
                 return add_author(self._require(), request.display_name)
             case ExportResults():
                 return export_coded_quotations(self._require(), request.path, request.export_format)
+            case ExportCodebook():
+                return export_codebook(self._require(), request.path, request.export_format)
 
 
 def _reason(exc: AppError) -> str | None:

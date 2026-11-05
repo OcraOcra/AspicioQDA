@@ -22,6 +22,9 @@ rewritten.
 Order (deterministic): documents in creation order (then id), as the window lists them; quotations by start, end,
 id; codings by code name (code-point order), code id, coding id.
 
+``codebook_export(session)`` (Stage 5.9) reads the whole codebook the same way: every code with its metadata,
+hierarchy position and direct coding count, in one read transaction (see its docstring).
+
 ``write_export(session, target, data)`` publishes the bytes through ``storage.export_file`` (new file only, never
 replacing; never inside the project's backup or recovery folders).
 """
@@ -150,6 +153,117 @@ def coding_export(session: ProjectSession) -> CodingExport:
     return CodingExport(
         project.id, project.name, project.description, document_count, quotation_count, tuple(documents)
     )
+
+
+# --- codebook (Stage 5.9) ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ExportCode:
+    """One code of the codebook, as stored, with its place in the hierarchy and its direct coding count."""
+
+    code_id: CodeId
+    parent_id: CodeId | None
+    number: str  #: hierarchical position, e.g. "2.1" (the first child of the second root)
+    depth: int  #: 0 for root codes
+    name: str
+    description: str
+    color: str | None
+    is_codable: bool
+    child_count: int  #: direct subcodes
+    direct_codings: int  #: codings that apply this code itself; never those of its subcodes
+    created_at: str
+    created_by: AuthorId
+    created_by_name: str
+    modified_at: str
+    modified_by: AuthorId
+    modified_by_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class CodebookExport:
+    """One consistent snapshot of the whole codebook, in hierarchy order (see ``codebook_export``)."""
+
+    project_id: ProjectId
+    project_name: str
+    project_description: str
+    codes: tuple[ExportCode, ...]
+
+    @property
+    def root_count(self) -> int:
+        return sum(1 for c in self.codes if c.parent_id is None)
+
+    @property
+    def non_codable_count(self) -> int:
+        return sum(1 for c in self.codes if not c.is_codable)
+
+    @property
+    def direct_coding_count(self) -> int:
+        return sum(c.direct_codings for c in self.codes)
+
+
+def codebook_export(session: ProjectSession) -> CodebookExport:
+    """Every code with its metadata, from one read transaction (Stage 5.9).
+
+    All codes are included: categories that cannot be applied and codes without codings too. Order: pre-order (a
+    code, then its subcodes); siblings by exact code-point name, then id, as ``queries.code_hierarchy``. Codability is
+    exported as stored, never inferred from children. ``direct_codings`` counts only the codings of the code itself.
+    A parent that does not exist or a cycle (codes unreachable from the roots) is an ``IntegrityError``
+    (``INVALID_STORED_RECORD``, ``reason=code_hierarchy``): nothing is exported, nothing is repaired or flattened.
+    """
+    store, _author = session_store(session)
+    with store.read() as read:
+        project = repo.get_project_info(read)
+        authors = {a.id: a.display_name for a in repo.list_authors(read)}
+        codes = repo.list_codes(read)
+        counts = repo.coding_counts(read)
+    by_id = {c.id: c for c in codes}
+    children: dict[CodeId | None, list[CodeId]] = {}
+    for code in sorted(codes, key=lambda c: (c.name, c.id)):
+        if code.parent_id is not None and code.parent_id not in by_id:
+            raise IntegrityError(
+                ErrorCode.INVALID_STORED_RECORD,
+                entity_ids=(code.id,),
+                detail={"entity": "code", "reason": "code_hierarchy"},
+            )
+        children.setdefault(code.parent_id, []).append(code.id)
+    ordered: list[ExportCode] = []
+
+    def visit(parent: CodeId | None, prefix: str, depth: int) -> None:
+        for index, code_id in enumerate(children.get(parent, []), start=1):
+            code = by_id[code_id]
+            number = f"{prefix}{index}"
+            ordered.append(
+                ExportCode(
+                    code.id,
+                    code.parent_id,
+                    number,
+                    depth,
+                    code.name,
+                    code.description,
+                    code.color,
+                    code.is_codable,
+                    len(children.get(code.id, [])),
+                    counts.get(code.id, 0),
+                    code.created_at,
+                    code.created_by,
+                    authors[code.created_by],
+                    code.modified_at,
+                    code.modified_by,
+                    authors[code.modified_by],
+                )
+            )
+            visit(code.id, f"{number}.", depth + 1)
+
+    visit(None, "", 0)
+    if len(ordered) != len(codes):  # some codes are not reachable from a root: a cycle
+        unreachable = sorted(set(by_id) - {c.code_id for c in ordered})
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=tuple(unreachable[:20]),
+            detail={"entity": "code", "reason": "code_hierarchy"},
+        )
+    return CodebookExport(project.id, project.name, project.description, tuple(ordered))
 
 
 def write_export(session: ProjectSession, target: Path, data: bytes) -> PublishedFile:
