@@ -6,6 +6,7 @@ Status: **Accepted.**
 - **A5b crash-recovery amendment accepted** (2026-11-04, by the user, after the Stage 4.3 review: decisions R1–R5 and corrections A–B).
 - **A5b recovery-quarantine amendment accepted** (2026-11-04, by the user, after the Stage 4.3b review: decisions A–E).
 - **A5b runtime amendment accepted** (2026-11-04, by the user, Stage 4.3e): SQLite 3.53.4 from Python 3.15.2 replaces SQLite 3.50.4; fail-closed recovery runtime policy.
+- **Backup-trigger decisions D8-1 and D8-3 recorded** (2026-11-05, by the user, Stage 5.1): see *Backups*.
 - **A5b inert-journal resolution amendment accepted** (2026-11-04, by the user, Stage 4.4a-R2): a narrow, explicitly authorized exception to decision R2 after the Stage 4.4a fault harness showed that a small write killed before COMMIT leaves an inert journal that blocked the project indefinitely.
 
 ## Context
@@ -68,6 +69,11 @@ Research shows the reference product uses one SQLite store per project with back
 **Backups (implemented in Stage 4).**
 - Ordinary backups use only SQLite's online backup API, run from the writer connection outside any transaction: temporary file in `<project>.backups/` → verify → rename (A5a).
 - A raw copy of a project file and its hot journal is **not** a backup under this ADR. It may exist only as the forensic preservation defined under *Crash recovery* below.
+- *Backup triggers (decisions D8-1 and D8-3, accepted 2026-11-05, Stage 5.1).*
+  - **Change-gated (D8-1).** On ordinary opening and before an import, an existing backup is reused only if it is a recorded, verified backup of the project *as it is now* (same project id, schema version, project-file identity and header change counter; the backup file still matches its manifest's size and SHA-256). A missing, stale, modified, unrecorded or incompletely verified backup never qualifies just because a manifest exists. Otherwise a new verified backup is taken through the normal backup path (store, lock and verification safeguards unchanged).
+  - **On ordinary opening (D8-3).** The backup is protective, not a precondition: if it cannot be reused or created, an otherwise valid project still opens, and the session returns a typed warning that the user interface must show. Backup protection is never reported as successful when it failed.
+  - **Before an import (D8-3).** Mandatory: if no qualifying verified backup of the pre-import state can be reused or created, the import is refused before anything is written, so no document, revision or coding is partially committed.
+  - Unchanged: the mandatory backup before migrations and before destructive commands. Automatic backup retention and deletion remain unapproved.
 
 **Crash recovery (amendment accepted 2026-11-04).**
 - *Scope.* A project whose rollback journal remains after a crash is refused by the normal opening (`RECOVERY_REQUIRED`). It is never recovered automatically. Recovery is a separate procedure that the user must explicitly authorize, run while the application holds the project lock.
