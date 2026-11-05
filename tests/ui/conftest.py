@@ -1,4 +1,4 @@
-"""Headless Qt fixtures (Stages 5.3 and 5.4). ``QT_QPA_PLATFORM=offscreen`` is set before any QApplication exists.
+"""Headless Qt fixtures (Stages 5.3 to 5.5). ``QT_QPA_PLATFORM=offscreen`` is set before any QApplication exists.
 
 Synthetic projects and texts only, under pytest's ``tmp_path``. Every window is closed after its test, which shuts
 its session worker down cooperatively (the worker thread is never terminated).
@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.ui.main_window import MainWindow
 
 
@@ -37,6 +38,7 @@ class FakePrompts:
     imports: list[Path] = field(default_factory=list)
     code_names: list[str] = field(default_factory=list)
     author_names: list[str] = field(default_factory=list)
+    exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -52,6 +54,9 @@ class FakePrompts:
 
     def author_name(self, parent: QWidget) -> str | None:
         return self.author_names.pop(0) if self.author_names else None
+
+    def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self.exports.pop(0) if self.exports else None
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

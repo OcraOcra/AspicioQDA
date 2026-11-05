@@ -6,9 +6,21 @@ internal errors (unexpected; reported as such). A partial success is reported as
 saved stays saved when applying a code to it fails afterwards, and the text says so (the two are separate changes).
 """
 
-from typing import Final
+from typing import Final, Protocol
 
 from aspicioqda.app.session import BackupWarning
+from aspicioqda.interchange.coded_quotations import ExportSummary
+
+
+class ErrorInfoLike(Protocol):
+    """The fields of ``worker.ErrorInfo`` that messages use (messages does not import the worker)."""
+
+    @property
+    def category(self) -> str: ...
+
+    @property
+    def code(self) -> str: ...
+
 
 REFUSALS: Final = {
     "locked": "El proyecto est\u00e1 abierto en otra sesi\u00f3n o en otro equipo.",
@@ -110,6 +122,7 @@ BUSY: Final = {
     "ApplyCode": "Aplicando el c\u00f3digo\u2026",
     "AddAuthor": "Guardando la autor\u00eda\u2026",
     "SelectAuthor": "Cambiando la autor\u00eda activa\u2026",
+    "ExportResults": "Exportando resultados\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -148,6 +161,61 @@ def coding_failed_text(failure: str) -> str:
         "La cita queda sin codificar: selecci\u00f3nela en la lista y use \u00abAplicar c\u00f3digo\u00bb "
         "para intentarlo de nuevo (no se vuelve a crear)."
     )
+
+
+# --- export (Stage 5.5) -------------------------------------------------------------------------------------------
+
+EXPORT_DIALOG_TITLE: Final = "Exportar resultados (el archivo contendr\u00e1 texto literal de la investigaci\u00f3n)"
+EXPORT_STARTED: Final = (
+    "Exportaci\u00f3n iniciada\u2026 El archivo contendr\u00e1 texto literal de la investigaci\u00f3n; "
+    "el proyecto no se modifica."
+)
+NOTHING_TO_EXPORT: Final = "No hay citas codificadas para exportar. No se cre\u00f3 ning\u00fan archivo."
+EXPORT_PRIVACY: Final = (
+    "Recuerde: el archivo contiene texto literal de la investigaci\u00f3n; gu\u00e1rdelo y comp\u00e1rtalo con la "
+    "misma "
+    "protecci\u00f3n que el proyecto."
+)
+FORMAT_NAMES: Final = {"md": "Markdown", "csv": "CSV", "txt": "texto"}
+EXPORT_ERRORS: Final = {
+    "ALREADY_EXISTS": "Ya existe un archivo con ese nombre. No se reemplaz\u00f3: elija otro nombre.",
+    "ACCESS_DENIED": "No hay permiso para escribir en esa carpeta o archivo. No se export\u00f3 nada.",
+    "NOT_FOUND": "La carpeta de destino no existe. No se export\u00f3 nada.",
+    "DISK_FULL": "El disco est\u00e1 lleno. No se cre\u00f3 el archivo de destino.",
+    "INVALID_FILE_NAME": (
+        "Ese destino no se puede usar: el nombre debe terminar en .md, .csv o .txt seg\u00fan el formato, y no puede "
+        "estar dentro de las carpetas de copias de seguridad o de recuperaci\u00f3n del proyecto."
+    ),
+}
+
+
+def export_completed_text(summary: ExportSummary) -> str:
+    """The completed export: what was written (counts only; no names, paths or content)."""
+    text = (
+        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): {summary.codings} "
+        f"codificaciones de {summary.quotations} citas en {summary.documents} documentos."
+    )
+    if summary.uncoded_quotations:
+        text += f" {summary.uncoded_quotations} citas sin codificar no se exportaron."
+    if summary.protected_cells:
+        text += (
+            f" {summary.protected_cells} celdas del CSV empiezan ahora por un ap\u00f3strofo para que las hojas de "
+            "c\u00e1lculo no las ejecuten como f\u00f3rmulas (columna celdas_protegidas); el texto exacto est\u00e1 "
+            "en las "
+            "exportaciones Markdown y de texto."
+        )
+    return f"{text} {EXPORT_PRIVACY}"
+
+
+def export_error_text(error: ErrorInfoLike) -> str:
+    """A failed export: nothing was published at the destination."""
+    if error.category == "internal":
+        return (
+            "La exportaci\u00f3n fall\u00f3 por un error interno; no se cre\u00f3 el archivo de destino. "
+            f"({error.code})"
+        )
+    detail = EXPORT_ERRORS.get(error.code, "La exportaci\u00f3n fall\u00f3; no se cre\u00f3 el archivo de destino.")
+    return f"{detail} ({error.code})"
 
 
 def busy_text(running: str | None, first_queued: str | None, queued: int) -> str:

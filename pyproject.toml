@@ -51,19 +51,20 @@ root_packages = ["aspicioqda"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layers: ui -> app -> (text | storage) -> domain"
+name = "Layers: ui -> interchange -> app -> (text | storage) -> domain"
 type = "layers"
 layers = [
     "aspicioqda.ui",
+    "aspicioqda.interchange",
     "aspicioqda.app",
     "aspicioqda.text | aspicioqda.storage",
     "aspicioqda.domain",
 ]
 
 [[tool.importlinter.contracts]]
-name = "Domain, text, storage and app are Qt-free"
+name = "Domain, text, storage, app and interchange are Qt-free"
 type = "forbidden"
-source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.storage", "aspicioqda.app"]
+source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.storage", "aspicioqda.app", "aspicioqda.interchange"]
 forbidden_modules = ["PySide6", "shiboken6"]
 
 [[tool.importlinter.contracts]]
@@ -71,7 +72,7 @@ forbidden_modules = ["PySide6", "shiboken6"]
 # contract still keeps domain and storage from reaching it through any path.
 name = "Only the text module uses regex (grapheme segmentation, ADR-001)"
 type = "forbidden"
-source_modules = ["aspicioqda.domain", "aspicioqda.storage", "aspicioqda.app", "aspicioqda.ui"]
+source_modules = ["aspicioqda.domain", "aspicioqda.storage", "aspicioqda.app", "aspicioqda.interchange", "aspicioqda.ui"]
 forbidden_modules = ["regex"]
 allow_indirect_imports = true
 
@@ -80,16 +81,16 @@ allow_indirect_imports = true
 # layers contract still keeps domain and text from reaching it through any path.
 name = "Only the storage module uses sqlite3 (ADR-004, ARCHITECTURE section 2)"
 type = "forbidden"
-source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.app", "aspicioqda.ui"]
+source_modules = ["aspicioqda.domain", "aspicioqda.text", "aspicioqda.app", "aspicioqda.interchange", "aspicioqda.ui"]
 forbidden_modules = ["sqlite3", "_sqlite3"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 # The app and UI reach SQLite only through storage.project_file, storage.repo and storage.integrity, so they cannot
 # open a connection with another policy, skip the schema checks or raise the supported schema version.
-name = "App and UI use only the public storage API (project_file, repo, integrity)"
+name = "App, interchange and UI use only the public storage API (project_file, repo, integrity)"
 type = "forbidden"
-source_modules = ["aspicioqda.app", "aspicioqda.ui"]
+source_modules = ["aspicioqda.app", "aspicioqda.interchange", "aspicioqda.ui"]
 forbidden_modules = [
     "aspicioqda.storage.connection",
     "aspicioqda.storage.header",
@@ -102,9 +103,9 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 # Stage 5.1: the application layer never touches the storage layer's file-system primitives, recovery markers or
 # location heuristics; storage uses them on its behalf (lock, backup, recovery).
-name = "App and UI never use storage file-system internals (fsops, recovery_marker, location)"
+name = "App, interchange and UI never use storage file-system internals (fsops, recovery_marker, location)"
 type = "forbidden"
-source_modules = ["aspicioqda.app", "aspicioqda.ui"]
+source_modules = ["aspicioqda.app", "aspicioqda.interchange", "aspicioqda.ui"]
 forbidden_modules = [
     "aspicioqda.storage.fsops",
     "aspicioqda.storage.recovery_marker",

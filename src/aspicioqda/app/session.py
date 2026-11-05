@@ -292,3 +292,10 @@ def session_store(session: ProjectSession) -> tuple[ProjectStore, AuthorId]:
     if type(session) is not ProjectSession:
         raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_a_session"})
     return session._require_open()
+
+
+def session_project_path(session: ProjectSession) -> Path:
+    """The open session's canonical project path, for the app layer only (Stage 5.5: keeping exports out of the
+    project's own folders). Never put it in errors, reports or logs (PRIVACY_SECURITY §3)."""
+    session_store(session)  # the same type, thread and open checks
+    return session._lock.project_path

@@ -60,6 +60,7 @@ from aspicioqda.app.commands import ImportReport, QuotationReport
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
+from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
@@ -72,6 +73,7 @@ from aspicioqda.ui.worker import (
     CreateQuotation,
     DocumentLoaded,
     ErrorInfo,
+    ExportResults,
     ImportDocument,
     LoadAuthors,
     LoadCodedQuotations,
@@ -93,7 +95,7 @@ type RequestState = Literal["queued", "running", "completed", "failed", "discard
 #: A success handler; returning ``False`` means the reply was stale and not applied (logged as discarded).
 type SuccessHandler = Callable[[object], bool | None]
 
-#: Requests that change the project or the session; only one may be pending at a time.
+#: Requests that change the project or the session, or write a file; only one may be pending at a time.
 CHANGES: Final = (
     CreateProject,
     OpenProject,
@@ -104,6 +106,7 @@ CHANGES: Final = (
     ApplyCode,
     AddAuthor,
     SelectAuthor,
+    ExportResults,
 )
 #: Requests that start or end a project generation; their replies are always applied.
 LIFECYCLE: Final = (CreateProject, OpenProject, CloseProject)
@@ -124,6 +127,8 @@ class Prompts(Protocol):
     def code_name(self, parent: QWidget) -> str | None: ...
 
     def author_name(self, parent: QWidget) -> str | None: ...
+
+    def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None: ...
 
 
 class QtPrompts:
@@ -158,6 +163,38 @@ class QtPrompts:
             parent, "A\u00f1adir autor\u00eda", "Nombre que se registrar\u00e1 (no se verifica):"
         )
         return name if ok and name else None
+
+    def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        path, selected = QFileDialog.getSaveFileName(
+            parent,
+            messages.EXPORT_DIALOG_TITLE,
+            "",
+            EXPORT_FILTERS,
+            options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is refused, never replaced
+        )
+        return export_choice(path, selected) if path else None
+
+
+#: The export-format selector of the save dialog: one filter per format.
+EXPORT_FILTER_BY_FORMAT: Final = {
+    ExportFormat.MARKDOWN: "Markdown (*.md)",
+    ExportFormat.CSV: "CSV (*.csv)",
+    ExportFormat.TEXT: "Texto (*.txt)",
+}
+EXPORT_FILTERS: Final = ";;".join(EXPORT_FILTER_BY_FORMAT.values())
+
+
+def export_choice(path: str, selected_filter: str) -> tuple[Path, ExportFormat]:
+    """The export target and format from the save dialog: a known suffix typed by the user decides the format;
+    otherwise the selected filter does, and its suffix is appended."""
+    target = Path(path)
+    for export_format in ExportFormat:
+        if target.suffix.lower() == f".{export_format.value}":
+            return target, export_format
+    chosen = next(
+        (f for f, label in EXPORT_FILTER_BY_FORMAT.items() if label == selected_filter), ExportFormat.MARKDOWN
+    )
+    return target.with_name(f"{target.name}.{chosen.value}"), chosen
 
 
 @dataclass(slots=True)
@@ -267,6 +304,7 @@ class MainWindow(QMainWindow):
             toolbar, "Crear cita y aplicar c\u00f3digo", self.create_quotation_and_code
         )
         self.action_add_author = self._action(toolbar, "A\u00f1adir autor\u00eda\u2026", self.add_author)
+        self.action_export = self._action(toolbar, "Exportar resultados\u2026", self.export_results)
 
         self.documents.currentItemChanged.connect(self._document_selected)
         self.document_quotations.currentItemChanged.connect(self._quotation_selected)
@@ -384,6 +422,7 @@ class MainWindow(QMainWindow):
             self.action_new_code,
             self.action_apply,
             self.action_add_author,
+            self.action_export,
         ):
             action.setEnabled(free and is_open)
         faithful = self._binding is not None and self._binding.faithful
@@ -787,6 +826,28 @@ class MainWindow(QMainWindow):
         self._acting_author = AuthorId(str(value))
         self._show("info", messages.AUTHOR_ADDED)
         self._reload_authors()
+
+    # --- export (read-only for the project; writes one new file) ----------------------------------------------------
+
+    def export_results(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
+        choice = self.prompts.export_destination(self)
+        if choice is None:
+            return
+        path, export_format = choice
+        if self._submit(ExportResults(path, export_format), self._exported, self._export_failed) is not None:
+            self._show("info", messages.EXPORT_STARTED)
+
+    def _exported(self, value: object) -> None:
+        if isinstance(value, NothingToExport):
+            self._show("info", messages.NOTHING_TO_EXPORT)
+            return
+        assert isinstance(value, ExportSummary)
+        self._show("info", messages.export_completed_text(value))
+
+    def _export_failed(self, error: ErrorInfo) -> None:
+        self._show("error" if error.category == "internal" else "refusal", messages.export_error_text(error))
 
     # --- shutdown ----------------------------------------------------------------------------------------------------
 
