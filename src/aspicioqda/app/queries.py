@@ -89,6 +89,9 @@ class CodeNode:
     color: str | None
     is_codable: bool
     depth: int
+    #: Stage 5.8: the stored description and last-modified time (the caller's view, checked by code edits).
+    description: str = ""
+    modified_at: str = ""
 
 
 def _coding_views(read: Reader, codings: list[Coding]) -> dict[QuotationId, tuple[CodingView, ...]]:
@@ -184,7 +187,7 @@ def code_hierarchy(session: ProjectSession) -> tuple[CodeNode, ...]:
 
     def visit(parent: CodeId | None, depth: int) -> None:
         for code in sorted(children.get(parent, []), key=lambda c: (c.name, c.id)):
-            nodes.append(CodeNode(code.id, code.parent_id, code.name, code.color, code.is_codable, depth))
+            nodes.append(_node(code, depth))
             visit(code.id, depth + 1)
 
     visit(None, 0)
@@ -211,7 +214,13 @@ def codes_for_quotation(session: ProjectSession, quotation_id: QuotationId) -> t
             )
         codes = [repo.get_code(read, coding.code_id) for coding in repo.list_codings(read, quotation_id)]
     found = sorted((c for c in codes if c is not None), key=lambda c: (c.name, c.id))
-    return tuple(CodeNode(c.id, c.parent_id, c.name, c.color, c.is_codable, 0) for c in found)
+    return tuple(_node(c, 0) for c in found)
+
+
+def _node(code: Code, depth: int) -> CodeNode:
+    return CodeNode(
+        code.id, code.parent_id, code.name, code.color, code.is_codable, depth, code.description, code.modified_at
+    )
 
 
 def list_authors(session: ProjectSession) -> tuple[AuthorView, ...]:

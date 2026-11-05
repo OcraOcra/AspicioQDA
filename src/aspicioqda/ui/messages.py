@@ -124,6 +124,8 @@ BUSY: Final = {
     "SelectAuthor": "Cambiando la autor\u00eda activa\u2026",
     "ExportResults": "Exportando resultados\u2026",
     "RemoveCoding": "Quitando el c\u00f3digo (con copia de seguridad previa)\u2026",
+    "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
+    "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -264,6 +266,52 @@ def removal_failed_text(error: ErrorInfoLike, reason: str | None) -> str:
         )
     detail = CODES.get(error.code, "No se pudo completar la operaci\u00f3n.")
     return f"No se quit\u00f3 el c\u00f3digo; el proyecto no cambi\u00f3. {detail} ({error.code})"
+
+
+# --- codebook (Stage 5.8) ------------------------------------------------------------------------------------------
+
+NEW_SUBCODE: Final = "Nuevo subc\u00f3digo\u2026"
+EDIT_CODE: Final = "Editar c\u00f3digo\u2026"
+MOVE_CODE: Final = "Mover c\u00f3digo\u2026"
+ROOT_CHOICE: Final = "(Ra\u00edz: sin c\u00f3digo superior)"
+CHOOSE_PARENT: Final = (
+    "Elija el c\u00f3digo superior. El c\u00f3digo conserva sus codificaciones "
+    "y sus subc\u00f3digos se mueven con \u00e9l:"
+)
+NO_COLOR: Final = "sin color"
+NOT_CODABLE_SUFFIX: Final = "categor\u00eda, no se aplica"
+NOT_CODABLE: Final = "Ese c\u00f3digo es una categor\u00eda y no se puede aplicar a citas. Elija un subc\u00f3digo."
+CODE_EDITED: Final = (
+    "C\u00f3digo actualizado. El cambio se ve en todas sus citas; las citas y codificaciones no se modificaron."
+)
+CODE_MOVED: Final = "C\u00f3digo movido. Conserva sus codificaciones y sus subc\u00f3digos."
+CODE_UNCHANGED: Final = "No hab\u00eda cambios que guardar."
+CODE_STALE: Final = "El c\u00f3digo cambi\u00f3 o ya no existe. No se modific\u00f3 nada; la lista se actualiz\u00f3."
+CODE_CYCLE: Final = "Un c\u00f3digo no se puede mover dentro de s\u00ed mismo ni de uno de sus subc\u00f3digos."
+
+
+def color_text(color: str | None) -> str:
+    """The colour as text, so colour is never the only way to tell codes apart."""
+    return f"color {color}" if color else NO_COLOR
+
+
+def code_change_failed_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """A refused or failed code edit or move: the project did not change."""
+    if error.category == "internal":
+        return f"Error interno inesperado; el c\u00f3digo no se modific\u00f3. ({error.code})"
+    if error.code == "REFERENCE_NOT_FOUND" and reason in ("changed", None):
+        return f"{CODE_STALE} ({error.code})"
+    if error.code == "CONSTRAINT_VIOLATION" and reason == "cycle":
+        return f"{CODE_CYCLE} ({error.code})"
+    if error.code == "CONSTRAINT_VIOLATION" and reason == "empty":
+        return f"El nombre del c\u00f3digo no puede estar vac\u00edo; no se modific\u00f3 nada. ({error.code})"
+    if reason == "pre_change_backup":
+        return (
+            "No se pudo crear ni reutilizar una copia de seguridad verificada antes del cambio; el c\u00f3digo no se "
+            f"modific\u00f3. ({error.code})"
+        )
+    detail = CODES.get(error.code, "No se pudo completar la operaci\u00f3n.")
+    return f"El c\u00f3digo no se modific\u00f3. {detail} ({error.code})"
 
 
 def busy_text(running: str | None, first_queued: str | None, queued: int) -> str:

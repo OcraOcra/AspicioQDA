@@ -120,14 +120,14 @@ class Project:
         self.prompts.code_names.append(name)
         self.window.action_new_code.trigger()
         self.settle()
-        self.codes[name] = str(self.window.codes.currentItem().data(ID_ROLE))
+        self.codes[name] = str(self.window.codes.current_code_id())
 
     def show(self, document: str) -> None:
         self.window.documents.setCurrentRow(row_of(self.window.documents, self.documents[document]))
         self.settle()
 
     def select_code(self, name: str) -> None:
-        self.window.codes.setCurrentRow(row_of(self.window.codes, self.codes[name]))
+        assert self.window.codes.select_code(self.codes[name])
         self.settle()
 
     def quote(self, text: str, start: int, end: int, *codes: str) -> str:
@@ -298,7 +298,7 @@ def test_navigation_is_refused_when_the_document_cannot_be_shown_faithfully(
         prompts.open = path
         window.action_open.trigger()
         settle(window, wait)
-        window.codes.setCurrentRow(0)
+        window.codes.select_code(window.codes.code_ids()[0])
         settle(window, wait)
         window.coded_quotations.setCurrentRow(0)
         window.action_go_to.trigger()

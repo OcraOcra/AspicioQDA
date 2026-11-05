@@ -45,6 +45,12 @@ class FakePrompts:
     #: What the window asked: the offered labels and preselected index, and each confirmation text.
     offered: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
     confirmation_texts: list[str] = field(default_factory=list)
+    #: Stage 5.8: answers to "Editar c\u00f3digo" (name, description, colour; None cancels) and to "Mover c\u00f3digo"
+    #: (an index into the offered parents; None cancels), and what was offered.
+    code_edits: list[tuple[str, str, str | None] | None] = field(default_factory=list)
+    edit_shown: list[tuple[str, str, str | None]] = field(default_factory=list)
+    parent_choices: list[int | None] = field(default_factory=list)
+    parents_offered: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -71,6 +77,16 @@ class FakePrompts:
     def confirm_removal(self, parent: QWidget, text: str) -> bool:
         self.confirmation_texts.append(text)
         return self.confirmations.pop(0) if self.confirmations else False
+
+    def edit_code(
+        self, parent: QWidget, name: str, description: str, color: str | None
+    ) -> tuple[str, str, str | None] | None:
+        self.edit_shown.append((name, description, color))
+        return self.code_edits.pop(0) if self.code_edits else None
+
+    def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
+        self.parents_offered.append((labels, current))
+        return self.parent_choices.pop(0) if self.parent_choices else None
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

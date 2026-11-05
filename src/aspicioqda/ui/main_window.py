@@ -34,6 +34,12 @@ range; only the latest navigation request counts, and a load that was overtaken 
 unlinks one code from the selected quotation after an explicit confirmation (choosing the code first when there are
 several); cancelling submits nothing, and a failure is reported, never retried.
 
+**Codebook (Stage 5.8).** "C\u00f3digos" is a tree (``code_tree.CodeTree``) in hierarchy order; labels name each
+code's colour in words. "Nuevo subc\u00f3digo", "Editar c\u00f3digo" (name, description, colour) and "Mover c\u00f3digo"
+(another parent or the root) send the window's view of the code, so a stale edit is refused; after a change the tree
+(keeping the selection), the coded quotations and the displayed quotations' code names reload. Codes that are not
+codable cannot be applied.
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
@@ -49,6 +55,7 @@ from PySide6.QtGui import QAction, QCloseEvent, QColor, QTextCharFormat, QTextCu
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -60,17 +67,19 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QSplitter,
     QTextEdit,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from aspicioqda.app.commands import CodingRemoval, ImportReport, QuotationReport
+from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
+from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
     AddAuthor,
@@ -80,6 +89,7 @@ from aspicioqda.ui.worker import (
     CreateProject,
     CreateQuotation,
     DocumentLoaded,
+    EditCode,
     ErrorInfo,
     ExportResults,
     ImportDocument,
@@ -89,6 +99,7 @@ from aspicioqda.ui.worker import (
     LoadDocument,
     LoadDocuments,
     LoadQuotations,
+    MoveCode,
     OpenProject,
     ProjectOpened,
     RemoveCoding,
@@ -112,6 +123,8 @@ CHANGES: Final = (
     ImportDocument,
     CreateQuotation,
     CreateCode,
+    EditCode,
+    MoveCode,
     ApplyCode,
     RemoveCoding,
     AddAuthor,
@@ -146,6 +159,16 @@ class Prompts(Protocol):
 
     def confirm_removal(self, parent: QWidget, text: str) -> bool:
         """The explicit confirmation before a coding is removed; ``False`` cancels (nothing changes)."""
+        ...
+
+    def edit_code(
+        self, parent: QWidget, name: str, description: str, color: str | None
+    ) -> tuple[str, str, str | None] | None:
+        """New name, description and colour (``None``: no colour) of a code, or ``None`` to cancel (Stage 5.8)."""
+        ...
+
+    def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
+        """The new parent for "Mover c\u00f3digo": an index into ``labels`` (0 is the root), or ``None`` to cancel."""
         ...
 
 
@@ -209,6 +232,18 @@ class QtPrompts:
         box.setEscapeButton(cancel)
         box.exec()
         return box.clickedButton() is remove
+
+    def edit_code(
+        self, parent: QWidget, name: str, description: str, color: str | None
+    ) -> tuple[str, str, str | None] | None:
+        dialog = CodeEditDialog(parent, name, description, color)
+        return dialog.values() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
+        label, ok = QInputDialog.getItem(
+            parent, messages.MOVE_CODE.rstrip("\u2026"), messages.CHOOSE_PARENT, list(labels), current, False
+        )
+        return labels.index(label) if ok and label in labels else None
 
 
 #: The export-format selector of the save dialog: one filter per format.
@@ -310,7 +345,7 @@ class MainWindow(QMainWindow):
         )
         self.document_quotations = QListWidget()
         self.document_quotations.setObjectName("documentQuotations")
-        self.codes = QListWidget()
+        self.codes = CodeTree()  # Stage 5.8: the codebook hierarchy
         self.codes.setObjectName("codes")
         self.coded_quotations = QListWidget()
         self.coded_quotations.setObjectName("codedQuotations")
@@ -360,6 +395,19 @@ class MainWindow(QMainWindow):
         self.action_go_to = self._action(toolbar, messages.GO_TO_QUOTATION, self.go_to_coded_quotation)
         self.action_add_author = self._action(toolbar, "A\u00f1adir autor\u00eda\u2026", self.add_author)
         self.action_export = self._action(toolbar, "Exportar resultados\u2026", self.export_results)
+        codebook = self.addToolBar("C\u00f3digos")
+        self.action_new_subcode = self._action(codebook, messages.NEW_SUBCODE, self.new_subcode)
+        self.action_edit_code = self._action(codebook, messages.EDIT_CODE, self.edit_code)
+        self.action_move_code = self._action(codebook, messages.MOVE_CODE, self.move_code)
+        self.codes.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also from the keyboard menu key
+        for action in (
+            self.action_new_code,
+            self.action_new_subcode,
+            self.action_edit_code,
+            self.action_move_code,
+            self.action_apply,
+        ):
+            self.codes.addAction(action)
 
         self.documents.currentItemChanged.connect(self._document_selected)
         self.document_quotations.currentItemChanged.connect(self._quotation_selected)
@@ -487,9 +535,12 @@ class MainWindow(QMainWindow):
         self.action_go_to.setEnabled(
             not self._closing and is_open and self._selected_id(self.coded_quotations) is not None
         )  # a read: allowed while a change is pending
+        code = self.codes.current_node()
+        for action in (self.action_new_subcode, self.action_edit_code, self.action_move_code):
+            action.setEnabled(free and is_open and code is not None)
         faithful = self._binding is not None and self._binding.faithful
         self.action_quote.setEnabled(free and is_open and faithful)
-        self.action_quote_code.setEnabled(free and is_open and faithful and self._selected_id(self.codes) is not None)
+        self.action_quote_code.setEnabled(free and is_open and faithful and code is not None and code.is_codable)
         self.author_combo.setEnabled(free and is_open and self.author_combo.count() > 0)
 
     def _show(self, kind: str, text: str) -> None:
@@ -548,10 +599,11 @@ class MainWindow(QMainWindow):
         self._coded = {}
         self._document_names = {}
         self._target = None
-        for widget in (self.documents, self.document_quotations, self.codes, self.coded_quotations):
+        for widget in (self.documents, self.document_quotations, self.coded_quotations):
             widget.blockSignals(True)
             widget.clear()
             widget.blockSignals(False)
+        self.codes.clear_codes()
         self.author_combo.blockSignals(True)
         self.author_combo.clear()
         self.author_combo.blockSignals(False)
@@ -737,13 +789,16 @@ class MainWindow(QMainWindow):
         """Two separate changes: create the quotation, then (only if it was saved) apply the selected code to it."""
         if not self._may_start_change():
             return
-        code = self._selected_id(self.codes)
+        code = self.codes.current_node()
         if code is None:
             self._show("refusal", messages.SELECTION["no_code"])
             return
+        if not code.is_codable:
+            self._show("refusal", messages.NOT_CODABLE)
+            return
         selected = self._selected_anchor()
         if selected is not None:
-            code_id = CodeId(code)
+            code_id = code.code_id
             self._submit(CreateQuotation(*selected), lambda value: self._quotation_created(value, code_id))
 
     @staticmethod
@@ -775,50 +830,119 @@ class MainWindow(QMainWindow):
         binding = self._binding
         if binding is not None and binding.document_id == document_id:
             self._reload_quotations(document_id, select=quotation_id)
-        code = self._selected_id(self.codes)
+        code = self.codes.current_code_id()
         if code is not None:
             self._reload_coded(CodeId(code))
 
     def _chained_code_failed(self, error: ErrorInfo) -> None:
         self._show("partial", messages.coding_failed_text(self._error_text(error)))
 
+    # --- codebook (Stage 5.8) ----------------------------------------------------------------------------------------
+
     def new_code(self) -> None:
+        """A new code at the root."""
+        self._create_code(None)
+
+    def _create_code(self, parent_id: CodeId | None) -> None:
+        """A new code at the root, or under ``parent_id`` ("Nuevo subc\u00f3digo")."""
         if not self._may_start_change() or not self._project_open:
             return
         name = self.prompts.code_name(self)
         if name is not None:
-            self._submit(CreateCode(name), lambda code_id: self._reload_codes(select=CodeId(str(code_id))))
+            self._submit(CreateCode(name, parent_id), lambda code_id: self._reload_codes(select=CodeId(str(code_id))))
+
+    def new_subcode(self) -> None:
+        parent = self.codes.current_node()
+        if parent is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        self._create_code(parent.code_id)  # the parent keeps its codings and its codability
+
+    def edit_code(self) -> None:
+        """Rename a code and set its description and colour: a global change, shown wherever the code appears."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        node = self.codes.current_node()
+        if node is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        answer = self.prompts.edit_code(self, node.name, node.description, node.color)
+        if answer is None:
+            return
+        name, description, color = answer
+        self._submit(
+            EditCode(node, name, description, color),
+            lambda value: self._code_changed(value, messages.CODE_EDITED),
+            self._code_change_failed,
+        )
+
+    def move_code(self) -> None:
+        """Put the selected code (with its subcodes and codings) under another code, or at the root."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        node = self.codes.current_node()
+        if node is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        labels, targets, current = self.codes.parent_choices(node.code_id)
+        index = self.prompts.choose_parent(self, labels, current)
+        if index is None or not 0 <= index < len(targets):
+            return
+        target = targets[index]
+        self._submit(
+            MoveCode(node, None if target is None else CodeId(target)),
+            lambda value: self._code_changed(value, messages.CODE_MOVED),
+            self._code_change_failed,
+        )
+
+    def _code_changed(self, value: object, text: str) -> None:
+        assert isinstance(value, CodeChange)
+        self._show("info", text if value.changed else messages.CODE_UNCHANGED)
+        if value.changed:
+            self._refresh_codebook()
+
+    def _code_change_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.code_change_failed_text(error, error.reason),
+        )
+        self._refresh_codebook()  # show what is stored now; never retried
+
+    def _refresh_codebook(self) -> None:
+        """After a code change: the tree (keeping the selection; that reloads its coded quotations) and the code
+        names shown on the displayed document's quotations."""
+        self._reload_codes()
+        binding = self._binding
+        if binding is not None:
+            quotation = self._selected_id(self.document_quotations)
+            self._reload_quotations(binding.document_id, None if quotation is None else QuotationId(quotation))
 
     def _reload_codes(self, select: CodeId | None = None) -> None:
         self._submit(LoadCodes(), lambda value: self._codes_loaded(value, select))
 
     def _codes_loaded(self, value: object, select: CodeId | None) -> None:
         assert isinstance(value, tuple)
-        current = select if select is not None else self._selected_id(self.codes)
-        self.codes.blockSignals(True)
-        self.codes.clear()
+        current = select if select is not None else self.codes.current_code_id()
         for node in value:
             assert isinstance(node, CodeNode)
-            self.codes.addItem(_item(node.name, node.code_id))
-        self.codes.blockSignals(False)
-        for row in range(self.codes.count()):
-            if self.codes.item(row).data(ID_ROLE) == current:
-                self.codes.setCurrentRow(row)
+        self.codes.fill(value)
+        if current is None or not self.codes.select_code(current):
+            self._code_selected(None, None)  # nothing (or a vanished code) selected: no stale coded results
 
-    def _code_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
+    def _code_selected(self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None) -> None:
         self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
         self.coded_quotations.blockSignals(False)
         self._coded = {}
         self._update_actions()
         if current is not None:
-            self._reload_coded(CodeId(str(current.data(ID_ROLE))))
+            self._reload_coded(CodeId(str(current.data(0, ID_ROLE))))
 
     def _reload_coded(self, code_id: CodeId) -> None:
         self._submit(LoadCodedQuotations(code_id), lambda value: self._coded_loaded(code_id, value))
 
     def _coded_loaded(self, code_id: CodeId, value: object) -> bool:
-        if self._selected_id(self.codes) != code_id:
+        if self.codes.current_code_id() != code_id:
             return False
         assert isinstance(value, tuple)
         keep = self._selected_id(self.coded_quotations)
@@ -901,7 +1025,7 @@ class MainWindow(QMainWindow):
             return
         choice = view.codings[0]
         if len(view.codings) > 1:
-            selected_code = self._selected_id(self.codes)
+            selected_code = self.codes.current_code_id()
             current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
             labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
             index = self.prompts.choose_coding(self, labels, current)
@@ -935,12 +1059,15 @@ class MainWindow(QMainWindow):
         if not self._may_start_change() or not self._project_open:
             return
         quotation = self._selected_id(self.document_quotations)
-        code = self._selected_id(self.codes)
+        code = self.codes.current_node()
         if quotation is None:
             self._show("refusal", messages.SELECTION["no_quotation"])
             return
         if code is None:
             self._show("refusal", messages.SELECTION["no_code"])
+            return
+        if not code.is_codable:
+            self._show("refusal", messages.NOT_CODABLE)  # a category: only its subcodes are applied
             return
         view = self._quotations.get(quotation)
         if view is None:
@@ -948,7 +1075,7 @@ class MainWindow(QMainWindow):
             return
         quotation_id, document_id = view.quotation_id, view.document_id
         self._submit(
-            ApplyCode(quotation_id, CodeId(code)), lambda _value: self._code_applied(document_id, quotation_id)
+            ApplyCode(quotation_id, code.code_id), lambda _value: self._code_applied(document_id, quotation_id)
         )
 
     def _code_applied(self, document_id: DocumentId, quotation_id: QuotationId) -> None:

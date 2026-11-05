@@ -174,7 +174,7 @@ def test_the_whole_vertical_slice_and_reopening(qapp: Any, prompts: Any, wait: W
         prompts.code_names = ["Tema"]
         window.action_new_code.trigger()
         settle(window, wait)
-        assert window.codes.count() == 1 and window.codes.currentRow() == 0
+        assert window.codes.code_count() == 1 and window.codes.current_code_id() == window.codes.code_ids()[0]
         window.document_quotations.setCurrentRow(0)
         window.action_apply.trigger()
         settle(window, wait)
@@ -194,7 +194,7 @@ def test_the_whole_vertical_slice_and_reopening(qapp: Any, prompts: Any, wait: W
         again.documents.setCurrentRow(0)
         settle(again, wait)
         assert again.text_view.toPlainText() == text and again.document_quotations.count() == 2
-        select_row(again.codes, str(again.codes.item(0).data(ID_ROLE)))
+        again.codes.select_code(again.codes.code_ids()[0])
         settle(again, wait)
         assert again.coded_quotations.count() == 1
     finally:

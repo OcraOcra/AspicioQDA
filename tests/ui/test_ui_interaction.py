@@ -147,7 +147,7 @@ def test_repeated_clicks_submit_each_change_once(window: MainWindow, prompts: An
     window.action_new_code.trigger()
     window.new_code()
     settle(window, wait)
-    assert window.codes.count() == 1 and prompts.code_names == ["Otro"]
+    assert window.codes.code_count() == 1 and prompts.code_names == ["Otro"]
 
     window.document_quotations.setCurrentRow(0)
     window.action_apply.trigger()

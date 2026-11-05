@@ -23,6 +23,7 @@ from typing import Final, Literal
 from PySide6.QtCore import QThread, Signal
 
 from aspicioqda.app.commands import (
+    CodeChange,
     CodingRemoval,
     ImportReport,
     QuotationReport,
@@ -30,7 +31,9 @@ from aspicioqda.app.commands import (
     apply_code,
     create_code,
     create_quotation_for_anchor,
+    edit_code,
     import_text_document,
+    move_code,
     remove_coding,
 )
 from aspicioqda.app.queries import (
@@ -100,6 +103,25 @@ class CreateQuotation:
 @dataclass(frozen=True, slots=True)
 class CreateCode:
     name: str
+    parent_id: CodeId | None = None  # Stage 5.8: a subcode
+
+
+@dataclass(frozen=True, slots=True)
+class EditCode:
+    """Rename a code and set its description and colour (Stage 5.8); ``expected`` is the window's view of it."""
+
+    expected: CodeNode
+    name: str
+    description: str
+    color: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MoveCode:
+    """Put a code under another code or at the root (Stage 5.8); ``expected`` is the window's view of it."""
+
+    expected: CodeNode
+    parent_id: CodeId | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +182,8 @@ type Request = (
     | LoadQuotations
     | CreateQuotation
     | CreateCode
+    | EditCode
+    | MoveCode
     | LoadCodes
     | ApplyCode
     | RemoveCoding
@@ -335,7 +359,22 @@ class SessionWorker(QThread):
                 )
                 return quotation
             case CreateCode():
-                return create_code(self._require(), request.name)
+                return create_code(self._require(), request.name, parent_id=request.parent_id)
+            case EditCode():
+                edited: CodeChange = edit_code(
+                    self._require(),
+                    request.expected.code_id,
+                    expected=request.expected,
+                    name=request.name,
+                    description=request.description,
+                    color=request.color,
+                )
+                return edited
+            case MoveCode():
+                moved: CodeChange = move_code(
+                    self._require(), request.expected.code_id, expected=request.expected, parent_id=request.parent_id
+                )
+                return moved
             case LoadCodes():
                 codes: tuple[CodeNode, ...] = code_hierarchy(self._require())
                 return codes

@@ -15,12 +15,15 @@ offsets, sizes and limits, never text, names or paths. A failed command leaves n
 - ``create_code`` / ``apply_code``: the repository's hierarchy, sibling-name, codable and duplicate rules apply.
 - ``remove_coding``: unlinks one code from one quotation (one coding row) after the mandatory pre-change backup
   (ADR-004, destructive commands; Stage 5.7). The quotation and the code are kept.
+- ``edit_code`` / ``move_code``: change one code's name, description, colour or parent (Stage 5.8) after the same
+  pre-change backup; ids, ``is_codable``, creation metadata and every coding are kept.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
+from aspicioqda.app.queries import CodeNode
 from aspicioqda.app.session import BackupOutcome, ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, InternalError, StorageError, UnsupportedContent, ValidationError
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
@@ -250,6 +253,72 @@ def create_code(
     with store.transaction() as tx:
         repo.insert_code(tx, code)
     return code.id
+
+
+@dataclass(frozen=True, slots=True)
+class CodeChange:
+    """A code edit or move (content-free): whether anything changed, and the backup used (``None`` if nothing did)."""
+
+    code_id: CodeId
+    changed: bool
+    backup: BackupOutcome | None
+
+
+def edit_code(
+    session: ProjectSession,
+    code_id: CodeId,
+    *,
+    expected: CodeNode,
+    name: str,
+    description: str,
+    color: str | None,
+) -> CodeChange:
+    """Rename a code and set its description and colour (``None`` removes it); see ``_change_code`` (Stage 5.8)."""
+    return _change_code(session, code_id, expected, name=name, description=description, color=color)
+
+
+def move_code(session: ProjectSession, code_id: CodeId, *, expected: CodeNode, parent_id: CodeId | None) -> CodeChange:
+    """Put a code under another code, or at the root (``None``); see ``_change_code`` (Stage 5.8)."""
+    return _change_code(session, code_id, expected, parent_id=parent_id)
+
+
+def _change_code(session: ProjectSession, code_id: CodeId, expected: CodeNode, **changes: Any) -> CodeChange:
+    """Change one code's name, description, colour or parent. Global by design: every coding references the code by
+    id, so they all show the new values; no coding, quotation, snapshot or other code is written.
+
+    ``expected`` is the caller's view of the code; if the stored code differs (another edit, or it is gone), the
+    request is refused (``REFERENCE_NOT_FOUND``). An invalid value (empty name, malformed colour, U+0000), a missing
+    parent, a cycle or a sibling-name conflict is refused before any backup or write. Writing over the previous values
+    cannot be undone, so, like other destructive commands (ADR-004), the verified backup of the current state is
+    reused or created first; if that fails, nothing changes. Then one transaction re-checks and writes the one row. A
+    request that changes nothing writes nothing and takes no backup.
+    """
+    store, author = session_store(session)
+    with store.read() as read:
+        stored = repo.get_code(read, code_id)
+        if stored is None or expected.code_id != code_id or _view_of(stored) != _view_of_node(expected):
+            raise ValidationError(
+                ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(code_id,), detail={"entity": "code", "reason": "changed"}
+            )
+        if all(getattr(stored, field) == value for field, value in changes.items()):
+            return CodeChange(code_id, False, None)
+        updated = replace(stored, **changes, modified_at=utc_now(), modified_by=author)  # re-validates the record
+        repo.check_code_change(read, updated)
+    try:
+        backup = session.ensure_pre_destructive_backup()
+    except StorageError as exc:
+        raise StorageError(exc.code, detail={"reason": "pre_change_backup"}) from None
+    with store.transaction() as tx:
+        repo.update_code(tx, updated, expected_modified_at=stored.modified_at)
+    return CodeChange(code_id, True, backup)
+
+
+def _view_of(code: Code) -> tuple[object, ...]:
+    return (code.parent_id, code.name, code.color, code.description, code.is_codable, code.modified_at)
+
+
+def _view_of_node(node: CodeNode) -> tuple[object, ...]:
+    return (node.parent_id, node.name, node.color, node.description, node.is_codable, node.modified_at)
 
 
 def apply_code(session: ProjectSession, quotation_id: QuotationId, code_id: CodeId) -> CodingId:

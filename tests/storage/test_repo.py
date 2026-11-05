@@ -296,11 +296,17 @@ def test_misleading_records_cannot_be_inserted(store: ProjectStore) -> None:
 
 def test_revisions_cannot_be_changed_through_the_repository() -> None:
     names = {name for name, _ in inspect.getmembers(repo, inspect.isfunction) if not name.startswith("_")}
-    # Stage 5.7: unlinking one coding (DATA_MODEL §4) is the only removal; nothing updates or removes a revision,
-    # document, quotation or code.
-    assert {name for name in names if re.match(r"(update|delete|remove|set|replace|edit)_", name)} == {"delete_coding"}
+    # Stage 5.7: unlinking one coding (DATA_MODEL §4) is the only removal. Stage 5.8: a code's name, description,
+    # colour and parent are the only stored values that change. Nothing changes or removes a revision, document or
+    # quotation.
+    changing = {name for name in names if re.match(r"(update|delete|remove|set|replace|edit)_", name)}
+    assert changing == {"delete_coding", "update_code"}
     source = inspect.getsource(repo)
-    assert not re.search(r"\bUPDATE\b|\bREPLACE\b|INSERT OR", source)
+    assert not re.search(r"\bREPLACE\b|INSERT OR", source)
+    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE"]  # one statement, in update_code
+    assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_code)) == [
+        ("code", "parent_id = ?, name = ?, color = ?, description = ?, modified_at = ?, modified_by = ?")
+    ]  # never the id, is_codable or the creation metadata
     # insert_document's own undo, and delete_coding's single row (by id, quotation and code)
     assert re.findall(r"DELETE FROM (\w+)", source) == ["document", "coding"]
     assert "DELETE FROM coding WHERE id = ? AND quotation_id = ? AND code_id = ?" in inspect.getsource(

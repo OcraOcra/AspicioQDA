@@ -18,6 +18,9 @@ Revisions are immutable: there is no function that updates or deletes a revision
 quotation must use its document's current revision (``MAX(seq)``, DATA_MODEL §3). A quotation already stored against
 an older revision is never changed or removed by this module and is still returned by the readers; flagging it is
 the integrity checker's job (DATA_MODEL §6, Step 3.5). In M1 a document has exactly one revision (ADR-005).
+
+The only other changes to stored rows are narrow: ``delete_coding`` removes one coding (Stage 5.7) and
+``update_code`` changes one code's name, description, colour and parent (Stage 5.8).
 """
 
 from collections.abc import Callable
@@ -481,6 +484,76 @@ def insert_code(tx: WriteTransaction, code: Code) -> None:
             code.modified_by,
         ),
     )
+
+
+def check_code_change(q: Reader, code: Code) -> Code:
+    """Why ``code`` (a changed version of a stored code) cannot be written, raised as a typed error; else the stored
+    code (Stage 5.8). Runs in a read or write transaction, so a command can refuse before taking a backup.
+
+    Only the name, description, colour and parent may differ: the id, ``is_codable`` and the creation metadata must
+    equal the stored ones. The parent must exist and must be neither the code itself nor one of its descendants (no
+    cycle); sibling names stay unique by exact code points. Codings are never involved: they reference the code's id.
+    """
+    q = _reader(q)
+    code = _checked(code, Code)
+    stored = get_code(q, code.id)
+    if stored is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(code.id), detail={"entity": "code"})
+    for field in ("is_codable", "created_at", "created_by"):
+        if getattr(stored, field) != getattr(code, field):
+            raise ValidationError(
+                ErrorCode.CONSTRAINT_VIOLATION, entity_ids=_ids(code.id), detail={"field": field, "reason": "immutable"}
+            )
+    if code.parent_id is not None:
+        _require(q, "code", code.parent_id, entity="parent_code")
+        ancestor: CodeId | None = code.parent_id
+        seen: set[str] = set()
+        while ancestor is not None and ancestor not in seen:  # ``seen`` also stops on an already damaged hierarchy
+            if ancestor == code.id:
+                raise ValidationError(
+                    ErrorCode.CONSTRAINT_VIOLATION,
+                    entity_ids=_ids(code.id, code.parent_id),
+                    detail={"field": "parent_id", "reason": "cycle"},
+                )
+            seen.add(ancestor)
+            rows = q.query("SELECT parent_id FROM code WHERE id = ?", (ancestor,))
+            ancestor = CodeId(rows[0][0]) if rows and rows[0][0] is not None else None
+    if q.query(
+        "SELECT 1 FROM code WHERE parent_id IS ? AND name = ? AND id <> ?", (code.parent_id, code.name, code.id)
+    ):
+        raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(code.id), detail={"entity": "code"})
+    _require_authors(q, code.modified_by)
+    return stored
+
+
+def update_code(tx: WriteTransaction, code: Code, *, expected_modified_at: Timestamp) -> None:
+    """Write a code's new name, description, colour and parent, with its new modification time and author
+    (Stage 5.8; ``check_code_change`` rules). The id, ``is_codable``, creation metadata and every coding stay as they
+    are. ``expected_modified_at`` is the caller's view: if the stored code changed since, ``REFERENCE_NOT_FOUND``
+    (``reason=changed``) and nothing is written.
+    """
+    tx = _writer(tx)
+    stored = check_code_change(tx, code)
+    if stored.modified_at != expected_modified_at:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(code.id), detail={"entity": "code", "reason": "changed"}
+        )
+    changed = tx.execute(
+        "UPDATE code SET parent_id = ?, name = ?, color = ?, description = ?, modified_at = ?, modified_by = ?"
+        " WHERE id = ? AND modified_at = ?",
+        (
+            code.parent_id,
+            code.name,
+            code.color,
+            code.description,
+            code.modified_at,
+            code.modified_by,
+            code.id,
+            expected_modified_at,
+        ),
+    )
+    if changed != 1:  # pragma: no cover - the row was checked just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "code_not_changed"})
 
 
 def get_code(q: Reader, code_id: CodeId) -> Code | None:
