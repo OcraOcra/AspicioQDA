@@ -1,0 +1,890 @@
+{
+  "corpus": {
+    "main_cp_length": 1900309,
+    "main_quotations": 5000,
+    "main_sha256": "622710d009f6fc21a0b202f17c140ab8145b52167b7b0232fb61edfbfb38b4c5",
+    "main_utf16_length": 1905898,
+    "paragraph_cp_length": 1000052,
+    "paragraph_quotations": 400,
+    "paragraph_sha256": "e90c1c6760c9d4364c2716e4dfaad97c11cbd651fdf9cfeebcf6fe8ee985d1e7"
+  },
+  "generated_utc": "2026-11-05T21:06:33Z",
+  "limitations": [
+    "wall-clock timings on one machine with other processes running; medians of the stated number of runs",
+    "run 1 is cold for the process; runs 2..n reuse warmed caches (reported separately)",
+    "viewport().grab() renders into an image; it approximates but is not the on-screen compositor path",
+    "the heartbeat timer cannot see a stall shorter than its 5 ms interval"
+  ],
+  "machine": {
+    "cpu": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "logical_cpus": 8,
+    "os": "Windows-11-10.0.26300-SP0",
+    "qpa_platform": "windows",
+    "ram_gb": 23.7,
+    "screen": {
+      "device_pixel_ratio": 1.25,
+      "logical_dpi": 96.0,
+      "size": [
+        1536,
+        864
+      ]
+    }
+  },
+  "memory_open_close_cycles": {
+    "cycles": 10,
+    "growth_first_to_last_mb": -1.0,
+    "least_squares_slope_mb_per_cycle": 0.24,
+    "method": "open - load main document - close project, one window, gc.collect() before each reading",
+    "open_ms_each_cycle": [
+      10102.2,
+      422.2,
+      544.8,
+      565.1,
+      555.8,
+      577.5,
+      562.3,
+      508.7,
+      492.1,
+      515.9
+    ],
+    "open_ms_median_cycles_2_to_n_backup_reused": 544.772,
+    "private_mb_after_each_cycle": [
+      119.0,
+      119.2,
+      117.9,
+      115.7,
+      124.9,
+      117.6,
+      124.2,
+      126.3,
+      117.5,
+      118.0
+    ],
+    "range_mb": 10.6
+  },
+  "metrics": [
+    {
+      "cold_first_run": 292.452,
+      "id": "close.total_ms",
+      "max": 305.284,
+      "median": 292.452,
+      "method": "action_close.trigger() until settled",
+      "min": 233.182,
+      "runs": [
+        292.452,
+        295.697,
+        265.393,
+        305.284,
+        233.182
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 280.545
+    },
+    {
+      "cold_first_run": 143.343,
+      "id": "jump_4000.gui_longest_stall_ms",
+      "max": 143.343,
+      "median": 108.706,
+      "method": "setCurrentRow(3999) from row 0; 'until_painted' adds processEvents and a forced viewport paint",
+      "min": 98.906,
+      "runs": [
+        143.343,
+        98.906,
+        99.757,
+        116.28,
+        108.706
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 104.231
+    },
+    {
+      "cold_first_run": 148.075,
+      "id": "jump_4000.handler_ms",
+      "max": 148.075,
+      "median": 113.296,
+      "method": "setCurrentRow(3999) from row 0; 'until_painted' adds processEvents and a forced viewport paint",
+      "min": 103.658,
+      "runs": [
+        148.075,
+        103.658,
+        104.508,
+        121.003,
+        113.296
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 108.902
+    },
+    {
+      "cold_first_run": 187.815,
+      "id": "jump_4000.until_painted_ms",
+      "max": 187.815,
+      "median": 140.118,
+      "method": "setCurrentRow(3999) from row 0; 'until_painted' adds processEvents and a forced viewport paint",
+      "min": 128.877,
+      "runs": [
+        187.815,
+        128.877,
+        133.527,
+        147.848,
+        140.118
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 136.823
+    },
+    {
+      "cold_first_run": 55.242,
+      "id": "main.first_full_paint_ms",
+      "max": 55.242,
+      "median": 12.239,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 5.534,
+      "runs": [
+        55.242,
+        5.534,
+        11.446,
+        12.239,
+        12.395
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 11.842
+    },
+    {
+      "cold_first_run": 50.252,
+      "id": "main.first_paint_longest_stall_ms",
+      "max": 50.252,
+      "median": 7.251,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 0.539,
+      "runs": [
+        50.252,
+        0.539,
+        6.452,
+        7.251,
+        7.404
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 6.851
+    },
+    {
+      "cold_first_run": 200.171,
+      "id": "main.gui_display_total_ms",
+      "max": 200.171,
+      "median": 171.18,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 156.548,
+      "runs": [
+        200.171,
+        197.761,
+        156.548,
+        171.18,
+        157.69
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 164.435
+    },
+    {
+      "cold_first_run": 929.088,
+      "id": "main.gui_document_loaded_handler_ms",
+      "max": 1022.537,
+      "median": 936.785,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 929.088,
+      "runs": [
+        929.088,
+        936.785,
+        931.245,
+        1019.799,
+        1022.537
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 978.292
+    },
+    {
+      "cold_first_run": 696.592,
+      "id": "main.gui_highlight_build_ms",
+      "max": 831.75,
+      "median": 742.523,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 696.592,
+      "runs": [
+        696.592,
+        706.857,
+        742.523,
+        779.074,
+        831.75
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 760.798
+    },
+    {
+      "cold_first_run": 728.889,
+      "id": "main.gui_quotation_list_fill_incl_highlights_ms",
+      "max": 864.822,
+      "median": 774.669,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 728.889,
+      "runs": [
+        728.889,
+        739.0,
+        774.669,
+        848.589,
+        864.822
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 811.629
+    },
+    {
+      "cold_first_run": 925.732,
+      "id": "main.load_gui_longest_stall_ms",
+      "max": 1018.953,
+      "median": 945.197,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 925.732,
+      "runs": [
+        925.732,
+        933.721,
+        945.197,
+        1016.487,
+        1018.953
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 980.842
+    },
+    {
+      "cold_first_run": 2235.07,
+      "id": "main.load_total_ms",
+      "max": 2311.366,
+      "median": 2235.07,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 2121.362,
+      "runs": [
+        2235.07,
+        2225.399,
+        2121.362,
+        2307.262,
+        2311.366
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 2266.33
+    },
+    {
+      "cold_first_run": 649.53,
+      "id": "main.worker_read_quotations_ms",
+      "max": 708.683,
+      "median": 659.526,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 631.979,
+      "runs": [
+        649.53,
+        693.765,
+        631.979,
+        659.526,
+        708.683
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 676.645
+    },
+    {
+      "cold_first_run": 199.346,
+      "id": "main.worker_read_revision_ms",
+      "max": 234.798,
+      "median": 226.487,
+      "method": "documents.setCurrentRow() until the document is displayed and every request has settled",
+      "min": 179.59,
+      "runs": [
+        199.346,
+        234.798,
+        232.346,
+        226.487,
+        179.59
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 229.416
+    },
+    {
+      "cold_first_run": 144.469,
+      "id": "memory.after_main_loaded_private_mb",
+      "max": 169.633,
+      "median": 156.691,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 144.469,
+      "runs": [
+        144.469,
+        151.566,
+        156.691,
+        163.711,
+        169.633
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 160.201
+    },
+    {
+      "cold_first_run": 184.613,
+      "id": "memory.after_main_loaded_working_set_mb",
+      "max": 208.172,
+      "median": 196.586,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 184.613,
+      "runs": [
+        184.613,
+        191.387,
+        196.586,
+        202.223,
+        208.172
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 199.404
+    },
+    {
+      "cold_first_run": 76.75,
+      "id": "memory.after_open_private_mb",
+      "max": 114.621,
+      "median": 96.387,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 76.75,
+      "runs": [
+        76.75,
+        90.07,
+        96.387,
+        102.508,
+        114.621
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 99.447
+    },
+    {
+      "cold_first_run": 98.562,
+      "id": "memory.after_paragraph_loaded_private_mb",
+      "max": 120.766,
+      "median": 110.766,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 98.562,
+      "runs": [
+        98.562,
+        102.902,
+        110.766,
+        113.309,
+        120.766
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 112.037
+    },
+    {
+      "cold_first_run": 82.02,
+      "id": "memory.after_project_close_private_mb",
+      "max": 109.082,
+      "median": 98.586,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 82.02,
+      "runs": [
+        82.02,
+        88.426,
+        98.586,
+        105.395,
+        109.082
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 101.99
+    },
+    {
+      "cold_first_run": 88.973,
+      "id": "memory.after_switch_to_small_private_mb",
+      "max": 112.098,
+      "median": 100.031,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 88.973,
+      "runs": [
+        88.973,
+        92.504,
+        100.031,
+        103.004,
+        112.098
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 101.518
+    },
+    {
+      "cold_first_run": 73.094,
+      "id": "memory.baseline_private_mb",
+      "max": 110.555,
+      "median": 92.816,
+      "method": "GetProcessMemoryInfo after gc.collect(); private bytes / working set of the whole process",
+      "min": 73.094,
+      "runs": [
+        73.094,
+        86.434,
+        92.816,
+        103.297,
+        110.555
+      ],
+      "unit": "MiB",
+      "warm_median_runs_2_to_n": 98.057
+    },
+    {
+      "cold_first_run": 49.381,
+      "id": "open.gui_longest_stall_ms",
+      "max": 59.886,
+      "median": 45.988,
+      "method": "action_open.trigger() until every request has settled (includes lock, integrity check, protective backup)",
+      "min": 45.418,
+      "runs": [
+        49.381,
+        45.988,
+        45.609,
+        45.418,
+        59.886
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 45.798
+    },
+    {
+      "cold_first_run": 9715.23,
+      "id": "open.total_ms",
+      "max": 10430.855,
+      "median": 10053.814,
+      "method": "action_open.trigger() until every request has settled (includes lock, integrity check, protective backup)",
+      "min": 8482.574,
+      "runs": [
+        9715.23,
+        10053.814,
+        10430.855,
+        8482.574,
+        10175.645
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 10114.73
+    },
+    {
+      "cold_first_run": 9375.586,
+      "id": "open.worker_session_open_ms",
+      "max": 10071.717,
+      "median": 9707.97,
+      "method": "action_open.trigger() until every request has settled (includes lock, integrity check, protective backup)",
+      "min": 8148.722,
+      "runs": [
+        9375.586,
+        9707.97,
+        10071.717,
+        8148.722,
+        9814.054
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 9761.012
+    },
+    {
+      "cold_first_run": 131.037,
+      "id": "paragraph.first_full_paint_ms",
+      "max": 131.037,
+      "median": 101.656,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 66.945,
+      "runs": [
+        131.037,
+        79.292,
+        66.945,
+        101.656,
+        122.729
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 90.474
+    },
+    {
+      "cold_first_run": 724.776,
+      "id": "paragraph.gui_display_total_ms",
+      "max": 841.349,
+      "median": 732.055,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 665.702,
+      "runs": [
+        724.776,
+        841.349,
+        823.928,
+        732.055,
+        665.702
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 777.991
+    },
+    {
+      "cold_first_run": 151.427,
+      "id": "paragraph.gui_highlight_build_ms",
+      "max": 183.723,
+      "median": 151.427,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 92.822,
+      "runs": [
+        151.427,
+        92.822,
+        170.59,
+        183.723,
+        146.272
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 158.431
+    },
+    {
+      "cold_first_run": 232.576,
+      "id": "paragraph.jump_first_gui_longest_stall_ms",
+      "max": 252.441,
+      "median": 224.698,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 175.776,
+      "runs": [
+        232.576,
+        216.686,
+        252.441,
+        175.776,
+        224.698
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 220.692
+    },
+    {
+      "cold_first_run": 380.579,
+      "id": "paragraph.jump_first_until_painted_ms",
+      "max": 387.887,
+      "median": 373.74,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 276.962,
+      "runs": [
+        380.579,
+        347.906,
+        387.887,
+        276.962,
+        373.74
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 360.823
+    },
+    {
+      "cold_first_run": 248.261,
+      "id": "paragraph.jump_last_gui_longest_stall_ms",
+      "max": 254.351,
+      "median": 248.261,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 165.299,
+      "runs": [
+        248.261,
+        248.418,
+        199.824,
+        254.351,
+        165.299
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 224.121
+    },
+    {
+      "cold_first_run": 443.849,
+      "id": "paragraph.jump_last_until_painted_ms",
+      "max": 458.562,
+      "median": 421.09,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 304.732,
+      "runs": [
+        443.849,
+        421.09,
+        384.392,
+        458.562,
+        304.732
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 402.741
+    },
+    {
+      "cold_first_run": 242.121,
+      "id": "paragraph.jump_middle_gui_longest_stall_ms",
+      "max": 242.121,
+      "median": 208.1,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 166.164,
+      "runs": [
+        242.121,
+        226.589,
+        208.1,
+        187.07,
+        166.164
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 197.585
+    },
+    {
+      "cold_first_run": 409.142,
+      "id": "paragraph.jump_middle_until_painted_ms",
+      "max": 438.678,
+      "median": 409.142,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 305.357,
+      "runs": [
+        409.142,
+        438.678,
+        414.747,
+        338.218,
+        305.357
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 376.482
+    },
+    {
+      "cold_first_run": 882.9,
+      "id": "paragraph.load_gui_longest_stall_ms",
+      "max": 998.316,
+      "median": 933.468,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 882.9,
+      "runs": [
+        882.9,
+        933.468,
+        998.316,
+        972.473,
+        917.827
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 952.97
+    },
+    {
+      "cold_first_run": 1923.628,
+      "id": "paragraph.load_total_ms",
+      "max": 2068.548,
+      "median": 2012.464,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 1903.82,
+      "runs": [
+        1923.628,
+        2012.464,
+        2054.537,
+        2068.548,
+        1903.82
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 2033.501
+    },
+    {
+      "cold_first_run": 140.827,
+      "id": "paragraph.scroll_max_frame_ms",
+      "max": 170.854,
+      "median": 157.7,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 139.794,
+      "runs": [
+        140.827,
+        139.794,
+        170.854,
+        157.7,
+        159.485
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 158.593
+    },
+    {
+      "cold_first_run": 109.747,
+      "id": "paragraph.scroll_median_frame_ms",
+      "max": 115.686,
+      "median": 109.747,
+      "method": "the one-paragraph document, same methods as the main document",
+      "min": 105.117,
+      "runs": [
+        109.747,
+        109.452,
+        105.117,
+        113.13,
+        115.686
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 111.291
+    },
+    {
+      "cold_first_run": 34.16,
+      "id": "scroll.with_highlights_max_frame_ms",
+      "max": 34.16,
+      "median": 12.656,
+      "method": "60 scroll-bar steps top to bottom, each followed by a forced full viewport paint",
+      "min": 11.969,
+      "runs": [
+        34.16,
+        12.656,
+        11.969,
+        12.425,
+        13.941
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 12.541
+    },
+    {
+      "cold_first_run": 10.2,
+      "id": "scroll.with_highlights_median_frame_ms",
+      "max": 10.396,
+      "median": 9.539,
+      "method": "60 scroll-bar steps top to bottom, each followed by a forced full viewport paint",
+      "min": 8.704,
+      "runs": [
+        10.2,
+        9.539,
+        9.205,
+        8.704,
+        10.396
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 9.372
+    },
+    {
+      "cold_first_run": 14.906,
+      "id": "scroll.without_highlights_max_frame_ms",
+      "max": 14.906,
+      "median": 9.062,
+      "method": "60 scroll-bar steps top to bottom, each followed by a forced full viewport paint",
+      "min": 8.766,
+      "runs": [
+        14.906,
+        9.017,
+        8.766,
+        9.062,
+        11.002
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 9.04
+    },
+    {
+      "cold_first_run": 6.32,
+      "id": "scroll.without_highlights_median_frame_ms",
+      "max": 7.599,
+      "median": 6.865,
+      "method": "60 scroll-bar steps top to bottom, each followed by a forced full viewport paint",
+      "min": 6.32,
+      "runs": [
+        6.32,
+        6.865,
+        6.798,
+        7.221,
+        7.599
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 7.043
+    },
+    {
+      "cold_first_run": 781.786,
+      "id": "selection_change.gui_longest_stall_ms",
+      "max": 921.099,
+      "median": 824.937,
+      "method": "document_quotations.setCurrentRow() over 20 rows; each rebuilds all highlights and scrolls",
+      "min": 755.744,
+      "runs": [
+        781.786,
+        825.067,
+        824.937,
+        755.744,
+        921.099
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 825.002
+    },
+    {
+      "cold_first_run": 786.644,
+      "id": "selection_change.handler_max_ms",
+      "max": 926.026,
+      "median": 829.833,
+      "method": "document_quotations.setCurrentRow() over 20 rows; each rebuilds all highlights and scrolls",
+      "min": 760.641,
+      "runs": [
+        786.644,
+        829.919,
+        829.833,
+        760.641,
+        926.026
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 829.876
+    },
+    {
+      "cold_first_run": 120.278,
+      "id": "selection_change.handler_median_ms",
+      "max": 149.872,
+      "median": 138.408,
+      "method": "document_quotations.setCurrentRow() over 20 rows; each rebuilds all highlights and scrolls",
+      "min": 120.278,
+      "runs": [
+        120.278,
+        149.872,
+        142.356,
+        138.408,
+        136.01
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 140.382
+    },
+    {
+      "cold_first_run": 117.36,
+      "id": "selection_change.highlight_rebuild_median_ms",
+      "max": 141.799,
+      "median": 134.923,
+      "method": "document_quotations.setCurrentRow() over 20 rows; each rebuilds all highlights and scrolls",
+      "min": 117.36,
+      "runs": [
+        117.36,
+        141.799,
+        137.593,
+        134.923,
+        131.656
+      ],
+      "unit": "ms",
+      "warm_median_runs_2_to_n": 136.258
+    },
+    {
+      "id": "isolated.fidelity_check_ms",
+      "median": 26.313,
+      "method": "one measurement on a fresh visible QPlainTextEdit (not a median)",
+      "runs": [
+        26.313
+      ],
+      "unit": "ms"
+    },
+    {
+      "id": "isolated.position_map_ms",
+      "median": 39.42,
+      "method": "one measurement on a fresh visible QPlainTextEdit (not a median)",
+      "runs": [
+        39.42
+      ],
+      "unit": "ms"
+    },
+    {
+      "id": "isolated.set_plain_text_ms",
+      "median": 121.08,
+      "method": "one measurement on a fresh visible QPlainTextEdit (not a median)",
+      "runs": [
+        121.08
+      ],
+      "unit": "ms"
+    }
+  ],
+  "not_measured": [
+    "power use; GPU or compositor timing; perceived smoothness (no human observer)",
+    "other machines, display scaling above 1.0, RTL/bidi text, IME input",
+    "Narrator or other assistive technology behaviour",
+    "memory of the Qt text layout alone (only whole-process figures are available without instrumenting Qt)",
+    "a block-scoped highlighter (not implemented; ADR-001 deviation review compares only with M0 figures)"
+  ],
+  "project_file_mb": 11.5,
+  "python_heap_one_load": {
+    "python_heap_current_mb": 13.9,
+    "python_heap_peak_mb": 27.3
+  },
+  "setup_not_viewer_performance": {
+    "batched quotations main": 29.52,
+    "batched quotations paragraph": 1.31,
+    "codes": 0.14,
+    "command sample main": 29.91,
+    "command sample paragraph": 1.73,
+    "import main": 0.23,
+    "import paragraph": 5.08,
+    "small document": 5.1,
+    "total": 74.34
+  },
+  "stack": "python-pyside6",
+  "tests": [],
+  "tool": "tools/viewer_benchmark.py (Stage 6a)",
+  "versions": {
+    "pyside6": "6.12.0",
+    "python": "3.15.2",
+    "qt": "6.12.0"
+  }
+}

@@ -4,7 +4,8 @@
 
 Standard library only. Refuses to run outside the repository's Python 3.15 venv or without isolated mode,
 then runs, in order: a source scan for forbidden calls, the research-baseline manifest check, ruff format --check,
-ruff check, mypy (strict), import-linter and pytest. Exit status 0 only if every step passes.
+ruff check, mypy (strict), import-linter, pytest and the explicit large-project pytest group (marker ``large``).
+Exit status 0 only if every step passes.
 """
 
 import hashlib
@@ -218,7 +219,9 @@ def main() -> int:
         ("ruff check", [*py, "-m", "ruff", "check", "."]),
         ("mypy", [*py, "-m", "mypy", "--config-file", "pyproject.toml"]),
         ("import-linter", [*py, "-c", _IMPORT_LINTER, "pyproject.toml"]),
-        ("pytest", [*py, "-m", "pytest"]),
+        ("pytest", [*py, "-m", "pytest", "-m", "not large"]),
+        # Stage 6a: the large-project group builds a ~1.9 M code point project (about a minute); it is its own step.
+        ("pytest large", [*py, "-m", "pytest", "-m", "large"]),
     ]
 
     results: list[tuple[str, bool]] = []

@@ -21,7 +21,9 @@ from their stored anchors (quotation id, revision id, text hash, code-point rang
 ``PositionMap``; nothing is re-anchored or recomputed from text, and the document text is never modified. Overlapping
 quotations each get their own highlight; the selected one is drawn last and stronger. Selecting a quotation in the
 list moves the cursor to it and scrolls it into view. A document whose display is not faithful (see
-``text_bridge``) gets no highlights and no navigation.
+``text_bridge``) gets no highlights and no navigation. The document view always shows its vertical scroll bar
+(disabled for short texts), so the viewport width does not change when a long document replaces a short one; otherwise
+the bar would appear after the target was scrolled to, re-wrap the text and leave the target out of view (Stage 6a).
 
 **Coding feedback.** Creating a quotation and applying a code are separate changes (separate transactions). When
 "create quotation and apply code" is used and the code application fails, the quotation stays saved and the message
@@ -354,6 +356,10 @@ class MainWindow(QMainWindow):
         self.text_view = QPlainTextEdit()
         self.text_view.setObjectName("documentText")
         self.text_view.setReadOnly(True)
+        # Keep the viewport width constant across document switches (Stage 6a). With the default "as needed" policy
+        # the bar appears only after a long document is laid out, which narrows the viewport, re-wraps the text and
+        # clamps the scroll position that navigation had just computed, leaving a late target outside the view.
+        self.text_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.text_view.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )

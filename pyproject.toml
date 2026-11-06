@@ -44,6 +44,9 @@ exclude = ['^tests/typing_negative/', '^tests/meta/probe/']
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
 xfail_strict = true
+# Stage 6a: tests that build the ~1.9 M code point project (about a minute of setup). Plain `pytest` runs them; the quality
+# gate runs them as their own explicit step (tools/check.py), so they are never silently skipped.
+markers = ["large: builds and exercises the large synthetic project (Stage 6a)"]
 
 # --- Module boundaries (ARCHITECTURE §2, ADR-001) -----------------------------------------
 [tool.importlinter]

@@ -50,3 +50,20 @@ real research document or personal data is included.
    still lists the transcript's metadata under `fixtures`; tests treat it as a documented exclusion. Needed later for the
    viewer hardening tests (Stage 6a): copy or regenerate then, with approval.
 4. **No re-verification against `ATLASti_Recon`**: the upstream origin is as stated in the spike provenance.
+
+## Stage 6a addition (2026-11-05): generated large corpus, no import
+Gap 3 above (the ~2 MB transcript for viewer hardening) was resolved by **generating** synthetic corpora inside the
+repository, with the user's approval of Stage 6a; `GEN_large_transcript` was **not** copied and nothing was read from
+`AspicioQDA_spikes` or `ATLASti_Recon`.
+
+| Item | Origin | Notes |
+|---|---|---|
+| `tools/large_corpus.py` (not under this folder) | written for Stage 6a, standard library only | Seed 20261106, counter-based SHA-256 random numbers, a small Spanish word list written for the module. The corpus is **not** the M0 `GEN_large_transcript` (different seed and generator; its recorded SHA-256 `ff9011d6…1ee6` is unrelated) |
+| main corpus | generated at run time, never stored in Git | 1,900,309 code points, 1,905,898 UTF-16 units, 2,007,635 UTF-8 bytes; SHA-256 `622710d009f6fc21a0b202f17c140ab8145b52167b7b0232fb61edfbfb38b4c5` |
+| one-paragraph corpus | generated at run time | 1,000,052 code points, 1,003,471 UTF-16 units, no line breaks; SHA-256 `e90c1c6760c9d4364c2716e4dfaad97c11cbd651fdf9cfeebcf6fe8ee985d1e7` |
+| embedded baseline fixtures | this folder's `harness/fixtures/Interview_D_unicode.canonical.txt` and `F12_Interview_Q_graphemes.canonical.txt` | Each is checked against its documented SHA-256 in `harness/quotations.json` before it is embedded (start, middle and end of the main corpus). The documented ranges D1, D2, S1, S2, S3 are shifted by the embedding offset |
+| quotation plans | generated with the corpora | 5,000 (main) and 400 (paragraph) ranges from the generator's own emission log; plan SHA-256 values are pinned in `tools/large_corpus.py` (`PINNED`) and in `tests/meta/test_large_corpus.py` |
+
+The pinned values depend on Python 3.15.2 only through `str.capitalize` and the canonical decomposition of a few Latin
+letters. They are verified by `python -I tools/large_corpus.py --verify`. The evidence is in
+`docs/evidence/stage-6a/STAGE6A_EVIDENCE.md`.

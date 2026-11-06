@@ -1,12 +1,19 @@
 """Headless Qt fixtures (Stages 5.3 to 5.5). ``QT_QPA_PLATFORM=offscreen`` is set before any QApplication exists.
 
+Opt-in native run (Stage 6a): start a *fresh* pytest process with ``ASPICIOQDA_UI_TEST_PLATFORM=windows`` to run the UI
+tests on the native Windows Qt platform (visible windows). Only ``offscreen`` (the default) and ``windows`` are
+accepted; anything else is refused. Native rendering is never the default.
+
 Synthetic projects and texts only, under pytest's ``tmp_path``. Every window is closed after its test, which shuts
 its session worker down cooperatively (the worker thread is never terminated).
 """
 
 import os
 
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
+# Only these two platforms are accepted (any other value is a KeyError); native rendering is never the default.
+os.environ["QT_QPA_PLATFORM"] = {"offscreen": "offscreen", "windows": "windows"}[
+    os.environ.get("ASPICIOQDA_UI_TEST_PLATFORM", "offscreen")
+]
 
 import time
 from collections.abc import Callable, Iterator
