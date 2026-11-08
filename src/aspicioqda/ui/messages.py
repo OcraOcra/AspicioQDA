@@ -395,3 +395,21 @@ def retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
     if error.code == "INVALID_STORED_RECORD" and reason == "code_hierarchy":
         return f"{RETRIEVAL_HIERARCHY_DAMAGED} ({error.code})"
     return refusal_text(error.code, reason, None)
+
+
+# --- the code tree refuses a damaged hierarchy (Stage 6b.1) ---------------------------------------------------------
+
+CODE_TREE_HIERARCHY_DAMAGED: Final = (
+    "La jerarqu\u00eda de c\u00f3digos del proyecto est\u00e1 da\u00f1ada (un c\u00f3digo sin superior o un ciclo). "
+    "No se muestra el \u00e1rbol de c\u00f3digos para no presentar una jerarqu\u00eda incompleta como completa; "
+    "compruebe la integridad del proyecto."
+)
+
+
+def code_tree_error_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """The code tree could not be loaded: nothing partial is shown."""
+    if error.category == "internal":
+        return f"Error interno inesperado; no se pudo cargar el \u00e1rbol de c\u00f3digos. ({error.code})"
+    if error.code == "INVALID_STORED_RECORD" and reason == "code_hierarchy":
+        return f"{CODE_TREE_HIERARCHY_DAMAGED} ({error.code})"
+    return refusal_text(error.code, reason, None)

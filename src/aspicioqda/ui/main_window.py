@@ -969,7 +969,15 @@ class MainWindow(QMainWindow):
             self._reload_quotations(binding.document_id, None if quotation is None else QuotationId(quotation))
 
     def _reload_codes(self, select: CodeId | None = None) -> None:
-        self._submit(LoadCodes(), lambda value: self._codes_loaded(value, select))
+        self._submit(LoadCodes(), lambda value: self._codes_loaded(value, select), self._codes_failed)
+
+    def _codes_failed(self, error: ErrorInfo) -> None:
+        """The hierarchy could not be loaded (for example it is damaged): no stale or partial tree stays on screen."""
+        self.codes.clear_codes()
+        self._code_selected(None, None)  # nothing selected: no coded results, counts or enabled code actions
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.code_tree_error_text(error, error.reason)
+        )
 
     def _codes_loaded(self, value: object, select: CodeId | None) -> None:
         assert isinstance(value, tuple)

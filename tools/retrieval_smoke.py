@@ -5,13 +5,15 @@ r"""Stage 6b native smoke test: the retrieval panel in the real window on the na
 Builds a small synthetic project (the same shape as the Stage 6b tests: Raiz > Hijo A > Nieto, Hijo B, Igual;
 Categoria (not codable) > Igual, Nieta; two documents with an astral character, a ZWJ sequence and a combining mark),
 opens it in a visible ``MainWindow``, selects codes, switches "Incluir subcodigos" (also rapidly), activates a result
-through a subcode that lives in another document, checks the cursor and the emphasized range against independent
+through a subcode that lives in another document, damages the code hierarchy outside the application (the tree must be
+refused and come back when repaired), checks the cursor and the emphasized range against independent
 UTF-16 positions, saves window screenshots in the scratch folder, closes the window and checks that the worker has
 ended and the project lock is free. It prints one line per check and exits non-zero if any check fails. This is a
 scripted smoke test, not a manual accessibility, screen-reader or usability test.
 """
 
 import argparse
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -72,6 +74,15 @@ def build(folder: Path) -> tuple[Path, dict[str, CodeId], dict[str, str], dict[s
         return path, c, {"uno": one, "dos": two, **{k: str(v) for k, v in q.items()}}, ranges
     finally:
         session.close()
+
+
+def damage(path: Path, parent: CodeId, child: CodeId) -> None:
+    """Set ``child``'s parent directly in the file (a damaged or repaired copy, outside the application)."""
+    raw = sqlite3.connect(path, isolation_level=None)
+    try:
+        raw.execute("UPDATE code SET parent_id = ? WHERE id = ?", (parent, child))
+    finally:
+        raw.close()
 
 
 def main(argv: list[str]) -> int:
@@ -168,6 +179,23 @@ def main(argv: list[str]) -> int:
         cursor.position() == u16(TEXT_ONE, start) and marks == [(u16(TEXT_ONE, start), u16(TEXT_ONE, end))] and visible,
     )
     window.grab().save(str(scratch / "3_navigated.png"))
+    damage(path, codes["N"], codes["A"])  # a cycle written outside the application (Stage 6b.1)
+    window._reload_codes()
+    settle(window)
+    check(
+        "damaged hierarchy: the code tree, the list and the counts are cleared",
+        window.codes.code_count() == 0 and window.coded_quotations.count() == 0 and window.coded_counts.text() == "",
+    )
+    check(
+        "damaged hierarchy: a refusal message with the stable code is shown",
+        window.banner_kind == "refusal" and "INVALID_STORED_RECORD" in window.banner.text(),
+        window.banner.text(),
+    )
+    window.grab().save(str(scratch / "4_damaged_hierarchy.png"))
+    damage(path, codes["Raiz"], codes["A"])  # the original parent again, outside the application
+    window._reload_codes()
+    settle(window)
+    check("after the repair outside, the whole tree is back (5 codes)", window.codes.code_count() == 5)
     window.close()
     check("closing ended the worker", window.worker.isFinished())
     try:

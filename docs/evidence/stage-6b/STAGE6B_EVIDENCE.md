@@ -10,7 +10,7 @@ MVP_SCOPE change. Synthetic data only. "Not measured" means exactly that.
 |---|---|
 | **What Stage 6b delivers** | A read-only application query `retrieve_by_code(session, code_id, include_subcodes)` and the "Citas codificadas" panel with an "Incluir subcódigos" toggle, a counts line, per-row match descriptions and unchanged navigation. |
 | **What it does NOT deliver (A9 remainder)** | Retrieval by **document, document group and attribute** (they need A7), quotations **in context** beyond the existing jump, retrieval tabs, any export of retrieval results, comparative retrieval (A11). A9 is therefore **not complete**. |
-| **Known limitation, separately tracked** | `queries.code_hierarchy` (the data behind the code tree) **silently omits codes that are unreachable from the roots** (a cycle or a missing parent hides the whole subtree without an error). It was deliberately **not changed** (decision D2). The new retrieval does not use it and fails closed instead. |
+| **Known limitation, separately tracked** | `queries.code_hierarchy` (the data behind the code tree) **silently omits codes that are unreachable from the roots** (a cycle or a missing parent hides the whole subtree without an error). It was deliberately **not changed** (decision D2). The new retrieval does not use it and fails closed instead. **Resolved afterwards in Stage 6b.1:** the tree fails closed too (`docs/evidence/stage-6b1/STAGE6B1_EVIDENCE.md`). |
 | **Result** | Baseline gate before the change: 1404 passed, 2 skipped, 44 large passed, 8 contracts. After: see section 10. |
 
 ## 1. Retrieval semantics (`src/aspicioqda/app/retrieval.py`)
@@ -138,7 +138,7 @@ partial file).
 
 ## 11. Remaining gaps and risks
 - **A9 remainder:** document, group and attribute filters, quotations in context, tabs, retrieval export, comparative retrieval.
-- **`queries.code_hierarchy` omission** (tracked separately, unchanged): a damaged hierarchy hides unreachable codes from the tree without any
+- **`queries.code_hierarchy` omission** (resolved in Stage 6b.1; the text below describes the state at Stage 6b): a damaged hierarchy hides unreachable codes from the tree without any
   message; such codes cannot be selected, and the retrieval refuses with-subcodes retrieval globally instead.
 - The retrieval does not re-verify snapshots against revision text (as `coded_quotations`); navigation refuses a quotation whose stored revision
   is not the one on screen.

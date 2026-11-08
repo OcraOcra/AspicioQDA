@@ -32,6 +32,7 @@ replacing; never inside the project's backup or recovery folders).
 from dataclasses import dataclass
 from pathlib import Path
 
+from aspicioqda.app.hierarchy import preorder, validated_children
 from aspicioqda.app.session import ProjectSession, session_project_path, session_store
 from aspicioqda.domain.errors import ErrorCode, IntegrityError
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, ProjectId, QuotationId, RevisionId
@@ -217,51 +218,32 @@ def codebook_export(session: ProjectSession) -> CodebookExport:
         authors = {a.id: a.display_name for a in repo.list_authors(read)}
         codes = repo.list_codes(read)
         counts = repo.coding_counts(read)
-    by_id = {c.id: c for c in codes}
-    children: dict[CodeId | None, list[CodeId]] = {}
-    for code in sorted(codes, key=lambda c: (c.name, c.id)):
-        if code.parent_id is not None and code.parent_id not in by_id:
-            raise IntegrityError(
-                ErrorCode.INVALID_STORED_RECORD,
-                entity_ids=(code.id,),
-                detail={"entity": "code", "reason": "code_hierarchy"},
-            )
-        children.setdefault(code.parent_id, []).append(code.id)
+    children = validated_children(codes)  # the shared check: a missing parent or a cycle is an IntegrityError
+    position = {c.id: index for siblings in children.values() for index, c in enumerate(siblings, start=1)}
+    numbers: dict[CodeId, str] = {}
     ordered: list[ExportCode] = []
-
-    def visit(parent: CodeId | None, prefix: str, depth: int) -> None:
-        for index, code_id in enumerate(children.get(parent, []), start=1):
-            code = by_id[code_id]
-            number = f"{prefix}{index}"
-            ordered.append(
-                ExportCode(
-                    code.id,
-                    code.parent_id,
-                    number,
-                    depth,
-                    code.name,
-                    code.description,
-                    code.color,
-                    code.is_codable,
-                    len(children.get(code.id, [])),
-                    counts.get(code.id, 0),
-                    code.created_at,
-                    code.created_by,
-                    authors[code.created_by],
-                    code.modified_at,
-                    code.modified_by,
-                    authors[code.modified_by],
-                )
+    for code, depth in preorder(children):
+        number = f"{numbers[code.parent_id]}." if code.parent_id is not None else ""
+        numbers[code.id] = number = f"{number}{position[code.id]}"
+        ordered.append(
+            ExportCode(
+                code.id,
+                code.parent_id,
+                number,
+                depth,
+                code.name,
+                code.description,
+                code.color,
+                code.is_codable,
+                len(children.get(code.id, [])),
+                counts.get(code.id, 0),
+                code.created_at,
+                code.created_by,
+                authors[code.created_by],
+                code.modified_at,
+                code.modified_by,
+                authors[code.modified_by],
             )
-            visit(code.id, f"{number}.", depth + 1)
-
-    visit(None, "", 0)
-    if len(ordered) != len(codes):  # some codes are not reachable from a root: a cycle
-        unreachable = sorted(set(by_id) - {c.code_id for c in ordered})
-        raise IntegrityError(
-            ErrorCode.INVALID_STORED_RECORD,
-            entity_ids=tuple(unreachable[:20]),
-            detail={"entity": "code", "reason": "code_hierarchy"},
         )
     return CodebookExport(project.id, project.name, project.description, tuple(ordered))
 

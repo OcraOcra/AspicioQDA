@@ -39,17 +39,14 @@ limitation).
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
 
+from aspicioqda.app.hierarchy import preorder, validated_children
 from aspicioqda.app.queries import QuotationView, _coding_views, _view
 from aspicioqda.app.session import ProjectSession, session_store
-from aspicioqda.domain.errors import ErrorCode, IntegrityError, ValidationError
+from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import CodeId, CodingId, QuotationId
 from aspicioqda.domain.records import Code, Coding
 from aspicioqda.storage import repo
-
-#: At most this many offending code ids are reported when the hierarchy is damaged.
-MAX_REPORTED_CODES: Final = 20
 
 
 class MatchKind(StrEnum):
@@ -99,46 +96,16 @@ class CodeRetrieval:
     descendant_codes: int
 
 
-def _damaged(ids: set[CodeId] | list[CodeId]) -> IntegrityError:
-    return IntegrityError(
-        ErrorCode.INVALID_STORED_RECORD,
-        entity_ids=tuple(sorted(ids)[:MAX_REPORTED_CODES]),
-        detail={"entity": "code", "reason": "code_hierarchy"},
-    )
-
-
 def _descendants(codes: list[Code], selected: Code) -> list[tuple[Code, int, tuple[str, ...]]]:
-    """The descendants of ``selected`` in pre-order (siblings by name, then id) with their depth and name path, after
-    validating the **whole** hierarchy. Iterative; nothing is repaired."""
-    by_id = {code.id: code for code in codes}
-    missing = [code.id for code in codes if code.parent_id is not None and code.parent_id not in by_id]
-    if missing:
-        raise _damaged(missing)
-    children: dict[CodeId | None, list[Code]] = {}
-    for code in sorted(codes, key=lambda c: (c.name, c.id)):
-        children.setdefault(code.parent_id, []).append(code)
-    reached: set[CodeId] = set()
-    pending = list(reversed(children.get(None, [])))
-    while pending:
-        code = pending.pop()
-        if code.id in reached:
-            continue
-        reached.add(code.id)
-        pending.extend(reversed(children.get(code.id, [])))
-    if len(reached) != len(by_id):  # a cycle: its codes (and everything below them) are not reachable from a root
-        raise _damaged(set(by_id) - reached)
+    """The descendants of ``selected`` in pre-order with their depth and name path, after validating the **whole**
+    hierarchy through the shared ``app.hierarchy`` (nothing is repaired)."""
+    children = validated_children(codes)
+    paths: dict[CodeId, tuple[str, ...]] = {selected.id: (selected.name,)}
     found: list[tuple[Code, int, tuple[str, ...]]] = []
-    seen: set[CodeId] = {selected.id}
-    walk: list[tuple[Code, int, tuple[str, ...]]] = [
-        (child, 1, (selected.name, child.name)) for child in reversed(children.get(selected.id, []))
-    ]
-    while walk:
-        code, depth, path = walk.pop()
-        if code.id in seen:  # cannot happen after the check above; stay safe rather than loop
-            raise _damaged([code.id])
-        seen.add(code.id)
-        found.append((code, depth, path))
-        walk.extend((child, depth + 1, (*path, child.name)) for child in reversed(children.get(code.id, [])))
+    for code, depth in preorder(children, selected.id, 1):
+        assert code.parent_id is not None  # below the selected code, so it has a parent
+        paths[code.id] = (*paths[code.parent_id], code.name)
+        found.append((code, depth, paths[code.id]))
     return found
 
 

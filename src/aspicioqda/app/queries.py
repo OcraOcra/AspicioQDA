@@ -6,6 +6,7 @@ revisions, quotations and codes are always included, so the UI never has to gues
 
 from dataclasses import dataclass
 
+from aspicioqda.app.hierarchy import preorder, validated_children
 from aspicioqda.app.session import ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId
@@ -176,22 +177,17 @@ def quotations_by_document(session: ProjectSession, document_id: DocumentId) -> 
 
 
 def code_hierarchy(session: ProjectSession) -> tuple[CodeNode, ...]:
-    """Every code in deterministic pre-order (parents first; siblings by exact code-point name, then id)."""
+    """Every code in deterministic pre-order (parents first; siblings by exact code-point name, then id).
+
+    Fail closed (Stage 6b.1): the whole stored hierarchy is validated first (``app.hierarchy``). A missing parent, a
+    cycle or any code unreachable from the roots is an ``IntegrityError`` (``INVALID_STORED_RECORD``,
+    ``reason=code_hierarchy``) and nothing is returned, so a partial tree is never presented as the complete one.
+    Nothing is repaired or written.
+    """
     store, _author = session_store(session)
     with store.read() as read:
         codes = repo.list_codes(read)
-    children: dict[CodeId | None, list[Code]] = {}
-    for code in codes:
-        children.setdefault(code.parent_id, []).append(code)
-    nodes: list[CodeNode] = []
-
-    def visit(parent: CodeId | None, depth: int) -> None:
-        for code in sorted(children.get(parent, []), key=lambda c: (c.name, c.id)):
-            nodes.append(_node(code, depth))
-            visit(code.id, depth + 1)
-
-    visit(None, 0)
-    return tuple(nodes)
+    return tuple(_node(code, depth) for code, depth in preorder(validated_children(codes)))
 
 
 def coded_quotations(session: ProjectSession, code_id: CodeId) -> tuple[QuotationView, ...]:
