@@ -312,8 +312,8 @@ def test_rapid_code_and_toggle_changes_apply_only_the_latest(
     wait(lambda: window.idle)
     runs = states(window, "LoadCodeRetrieval")
     assert len(runs) == 5 and runs[0][-1] == "discarded" and runs[1][-1] == "discarded"  # obsolete: never applied
-    assert runs[2][-1] == "completed"  # (Hijo A, on) is also the final state, so this reply is still valid
-    assert runs[3][-1] == "discarded" and runs[4][-1] == "completed"
+    # strict latest request wins (Stage 6b.2): request 3 has the final key but is not the newest request
+    assert [entry[-1] for entry in runs] == ["discarded"] * 4 + ["completed"]
     assert window.codes.current_code_id() == info.codes["A"] and window.include_subcodes.isChecked()
     assert set(ids(window.coded_quotations)) == {info.q[n] for n in "abchl"}
     assert window.coded_counts.text() == counts_text(5, 3, 2, 6)

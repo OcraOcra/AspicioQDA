@@ -46,10 +46,13 @@ codable cannot be applied.
 (``app.retrieval.retrieve_by_code``): each distinct quotation once, with the matching codings marked as direct or
 as a subcode (with its path below the selected code) and the counts above the list. "Incluir subc\u00f3digos"
 (off by default, session state only, reset when the project closes) adds the codings of every descendant code; a
-damaged code hierarchy refuses the retrieval (nothing partial is shown). A reply is applied only if the selected
-code **and** the toggle still equal the request's, so a late reply never replaces a newer selection or toggle
-state. Navigation, removal of a coding and the highlights work as before. Retrieval by document, group or
-attribute is not part of this panel (the rest of A9).
+damaged code hierarchy refuses the retrieval (nothing partial is shown). **Strict latest request wins:** every
+retrieval request gets the next number of a per-panel sequence, and anything that clears or resets the panel (a new
+selection, the toggle, a failed tree load, a project closure) advances it too; a reply, success or error, is applied
+only if it is the reply to the newest request of that sequence **and** the selected code and the toggle still equal
+the request's. Once a newer request exists an older reply cannot change the list, the counts, the banner or the
+selection, even when its code and toggle happen to be the current ones. Navigation, removal of a coding and the
+highlights work as before. Retrieval by document, group or attribute is not part of this panel (the rest of A9).
 
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
@@ -348,6 +351,8 @@ class MainWindow(QMainWindow):
         self._coded: dict[str, QuotationView] = {}
         #: The codings that matched for each listed quotation (Stage 6b).
         self._coded_matches: dict[str, tuple[MatchedCoding, ...]] = {}
+        #: The panel's retrieval sequence (Stage 6b.2): advanced by every request and every clearing of the panel.
+        self._retrieval_seq = 0
         self._document_names: dict[str, str] = {}
         #: The quotation the user last asked to navigate to: (document id, quotation id). Only the latest request
         #: counts; it is applied once that document is shown from its most recent load.
@@ -644,6 +649,7 @@ class MainWindow(QMainWindow):
         self._acting_author = None
         self._coded = {}
         self._coded_matches = {}
+        self._retrieval_seq += 1  # replies still on their way belong to the closed project
         self.include_subcodes.blockSignals(True)
         self.include_subcodes.setChecked(False)  # the toggle is session state: a new project starts unchecked
         self.include_subcodes.blockSignals(False)
@@ -989,29 +995,32 @@ class MainWindow(QMainWindow):
             self._code_selected(None, None)  # nothing (or a vanished code) selected: no stale coded results
 
     def _code_selected(self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None) -> None:
-        self.coded_quotations.blockSignals(True)
-        self.coded_quotations.clear()
-        self.coded_quotations.blockSignals(False)
-        self._coded = {}
-        self._coded_matches = {}
-        self.coded_counts.setText("")
+        self._clear_coded()  # also invalidates every retrieval request still on its way
         self._update_actions()
         if current is not None:
             self._reload_coded(CodeId(str(current.data(0, ID_ROLE))))
 
     def _reload_coded(self, code_id: CodeId) -> None:
         include = self.include_subcodes.isChecked()
+        self._retrieval_seq += 1
+        seq = self._retrieval_seq  # this request's identity
         self._submit(
             LoadCodeRetrieval(code_id, include),
-            lambda value: self._coded_loaded(code_id, include, value),
-            lambda error: self._retrieval_failed(code_id, include, error),
+            lambda value: self._coded_loaded(code_id, include, seq, value),
+            lambda error: self._retrieval_failed(code_id, include, seq, error),
         )
 
-    def _retrieval_is_current(self, code_id: CodeId, include: bool) -> bool:
-        """A retrieval reply counts only for the selected code and toggle state it was requested for (latest wins)."""
-        return self.codes.current_code_id() == code_id and self.include_subcodes.isChecked() == include
+    def _retrieval_is_current(self, code_id: CodeId, include: bool, seq: int) -> bool:
+        """A retrieval reply counts only if it answers the newest request of the panel (``seq``); the selected code
+        and the toggle must also still equal the request's (additional safeguards, not substitutes)."""
+        return (
+            seq == self._retrieval_seq
+            and self.codes.current_code_id() == code_id
+            and self.include_subcodes.isChecked() == include
+        )
 
     def _clear_coded(self) -> None:
+        self._retrieval_seq += 1  # a reply to any earlier request must not repopulate the cleared panel
         self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
         self.coded_quotations.blockSignals(False)
@@ -1019,9 +1028,9 @@ class MainWindow(QMainWindow):
         self._coded_matches = {}
         self.coded_counts.setText("")
 
-    def _coded_loaded(self, code_id: CodeId, include: bool, value: object) -> bool:
-        if not self._retrieval_is_current(code_id, include):
-            return False  # the selection or the toggle changed meanwhile: this reply is obsolete
+    def _coded_loaded(self, code_id: CodeId, include: bool, seq: int, value: object) -> bool:
+        if not self._retrieval_is_current(code_id, include, seq):
+            return False  # a newer request exists, or the selection or the toggle changed: this reply is obsolete
         assert isinstance(value, CodeRetrieval)
         keep = self._selected_id(self.coded_quotations)
         self.coded_quotations.blockSignals(True)
@@ -1056,9 +1065,10 @@ class MainWindow(QMainWindow):
         self._update_actions()
         return True
 
-    def _retrieval_failed(self, code_id: CodeId, include: bool, error: ErrorInfo) -> None:
-        """A refused retrieval (for example a damaged hierarchy): no outdated or partial result stays on screen."""
-        if not self._retrieval_is_current(code_id, include):
+    def _retrieval_failed(self, code_id: CodeId, include: bool, seq: int, error: ErrorInfo) -> None:
+        """A refused retrieval (for example a damaged hierarchy): no outdated or partial result stays on screen.
+        An error of an obsolete request is discarded exactly like an obsolete success."""
+        if not self._retrieval_is_current(code_id, include, seq):
             return
         self._clear_coded()
         self._update_actions()
