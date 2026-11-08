@@ -12,6 +12,7 @@ journal-bearing and future files but does not refuse on schema or integrity prob
 """
 
 import os
+import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from aspicioqda.domain.errors import AppError, ErrorCode, IntegrityError, Storag
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
 from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import Code, Coding, Document, Quotation, SourceRevision, Timestamp
-from aspicioqda.storage import integrity, repo
+from aspicioqda.storage import integrity, repo, schema
 from aspicioqda.storage.connection import ProjectStore, open_existing
 from aspicioqda.storage.integrity import (
     Check,
@@ -589,3 +590,530 @@ def test_reports_and_errors_hold_no_content(
     for secret in secret_strings:
         assert secret not in rendered
     assert os.fspath(sample.path) not in rendered
+
+
+# --- golden schema v1 reports (Stage A7.1) --------------------------------------------------------------------------
+# The reports below are literal values captured from the checker as it was before it became schema-version-aware
+# (commit e833fb2). They are NOT computed by the code under test. A change to any of them is a change of the v1
+# integrity contract, which migrating v1 projects depends on (``check_full_v1``).
+
+G_DOC1 = DocumentId("11111111-1111-4111-8111-111111111111")
+G_REV1 = RevisionId("22222222-2222-4222-8222-222222222222")
+G_DOC2 = DocumentId("33333333-3333-4333-8333-333333333333")
+G_REV2 = RevisionId("44444444-4444-4444-8444-444444444444")
+G_QUO = QuotationId("55555555-5555-4555-8555-555555555555")
+G_ROOT = CodeId("66666666-6666-4666-8666-666666666666")
+G_CHILD = CodeId("77777777-7777-4777-8777-777777777777")
+G_GRAND = CodeId("88888888-8888-4888-8888-888888888888")
+G_OTHER = CodeId("99999999-9999-4999-8999-999999999999")
+G_CODING = CodingId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+G_REV3 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+G_DOC3 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+G_TEXT = "Entrevista 7: Jose\N{COMBINING ACUTE ACCENT} dijo \U0001f6b2 esto."
+
+type Shape = tuple[
+    str,
+    tuple[str, ...],
+    tuple[tuple[str, str, str | None, int], ...],
+    bool,
+    bool,
+    tuple[tuple[str, int], ...],
+]
+
+
+def shape(report: IntegrityReport) -> Shape:
+    """Every field of a report as plain literals (no enum or dataclass), in the order the report holds them."""
+    return (
+        report.level,
+        tuple(c.value for c in report.checks),
+        tuple((v.code.value, v.entity_kind.value, v.entity_id, v.count) for v in report.violations),
+        report.complete,
+        report.truncated,
+        tuple((c.value, n) for c, n in report.totals),
+    )
+
+
+@pytest.fixture
+def golden(created_project: ProjectFactory, lock_for: LockFor) -> Path:
+    """A schema-v1 project with fixed ids and text: two documents, a quotation, four codes, one coding."""
+    path = created_project()
+    store = open_project(path, lock=lock_for(path))
+    try:
+        doc1 = Document(G_DOC1, "Entrevista", "", T, A, T, A)
+        raw = G_TEXT.encode("utf-8")
+        rev1 = SourceRevision(
+            G_REV1, G_DOC1, 1, raw, sha256_bytes(raw), "entrevista.txt", "txt", None, "utf-8", False,
+            "none", G_TEXT, sha256_text(G_TEXT), len(G_TEXT), False, T,
+        )  # fmt: skip
+        doc2 = Document(G_DOC2, "Notas", "", T, A, T, A)
+        rev2 = SourceRevision(
+            G_REV2, G_DOC2, 1, b"texto sin citas", sha256_bytes(b"texto sin citas"), "notas.txt", "txt", None,
+            "utf-8", False, "none", "texto sin citas", sha256_text("texto sin citas"), 15, True, T,
+        )  # fmt: skip
+        quo = Quotation(
+            G_QUO, G_DOC1, CpRange(G_REV1, rev1.text_sha256, CodePoint(0), CodePoint(10)), G_TEXT[0:10], "", T, A, T, A
+        )
+        codes = (
+            Code(G_ROOT, None, "Raiz", None, "", True, T, A, T, A),
+            Code(G_CHILD, G_ROOT, "Hijo", None, "", True, T, A, T, A),
+            Code(G_GRAND, G_CHILD, "Nieto", None, "", True, T, A, T, A),
+            Code(G_OTHER, None, "Otra rama", None, "", True, T, A, T, A),
+        )
+        with store.transaction() as tx:
+            repo.insert_document(tx, doc1, rev1)
+            repo.insert_document(tx, doc2, rev2)
+            repo.insert_quotation(tx, quo)
+            for code in codes:
+                repo.insert_code(tx, code)
+            repo.insert_coding(tx, Coding(G_CODING, G_QUO, G_ROOT, T, A))
+    finally:
+        store.close()
+    return path
+
+
+def _second_revision() -> tuple[str, tuple[Any, ...]]:
+    text = "segunda version"
+    raw = text.encode("utf-8")
+    return (
+        "INSERT INTO source_revision (id, document_id, seq, original_bytes, original_sha256, original_filename,"
+        " source_format, extractor_version, encoding, had_bom, eol_style, text, text_sha256, cp_length, nfc_stable,"
+        " created_at) VALUES (?, ?, 2, ?, ?, 'v2.txt', 'txt', NULL, 'utf-8', 0, 'none', ?, ?, ?, 1, ?)",
+        (G_REV3, G_DOC1, raw, sha256_bytes(raw), text, sha256_text(text), len(text), T),
+    )
+
+
+GOLDEN_DAMAGE: dict[str, tuple[str | tuple[str, tuple[Any, ...]], ...]] = {
+    "clean": (),
+    "text_digest": (("UPDATE source_revision SET text = ? WHERE id = ?", ("X" + G_TEXT[1:], G_REV1)),),
+    "original_bytes": (("UPDATE source_revision SET original_bytes = ? WHERE id = ?", (b"otros bytes", G_REV2)),),
+    "revision_shape": (
+        (
+            "INSERT INTO document (id, name, created_at, created_by, modified_at, modified_by)"
+            " VALUES (?, 'Huerfano', ?, ?, ?, ?)",
+            (G_DOC3, T, A, T, A),
+        ),
+        ("UPDATE source_revision SET seq = 3 WHERE id = ?", (G_REV2,)),
+    ),
+    "file_name_path": (("UPDATE source_revision SET original_filename = 'C:/carpeta/x.txt' WHERE id = ?", (G_REV2,)),),
+    "range_beyond": (
+        "PRAGMA ignore_check_constraints = ON",
+        ("UPDATE quotation SET end_cp = 999, text_snapshot = ? WHERE id = ?", ("x" * 999, G_QUO)),
+    ),
+    "cycle": (("UPDATE code SET parent_id = ? WHERE id = ?", (G_GRAND, G_ROOT)),),
+    "non_codable": (("UPDATE code SET is_codable = 0 WHERE id = ?", (G_ROOT,)),),
+    "historical_revision": (_second_revision(),),
+    "missing_parent": ("PRAGMA foreign_keys = OFF", ("DELETE FROM code WHERE id = ?", (G_ROOT,))),
+    "invalid_utf8": (("UPDATE code SET description = CAST(x'ff' AS TEXT) WHERE id = ?", (G_OTHER,)),),
+    "nul_in_text": (
+        "PRAGMA ignore_check_constraints = ON",
+        ("UPDATE document SET name = 'a' || char(0) || 'b' WHERE id = ?", (G_DOC2,)),
+    ),
+    "unexpected_schema": (
+        "CREATE TABLE extra (x TEXT)",
+        "CREATE TRIGGER t AFTER INSERT ON author BEGIN SELECT 1; END",
+    ),
+    "several": (
+        ("UPDATE source_revision SET text = ? WHERE id = ?", ("X" + G_TEXT[1:], G_REV1)),
+        ("UPDATE code SET parent_id = ? WHERE id = ?", (G_GRAND, G_ROOT)),
+        ("UPDATE code SET is_codable = 0 WHERE id = ?", (G_OTHER,)),
+        ("UPDATE source_revision SET original_filename = '..' WHERE id = ?", (G_REV2,)),
+        _second_revision(),
+    ),
+}
+
+FAST_NAMES = ("schema", "quick_check", "foreign_keys", "project_info", "revisions", "quotation_ranges", "review_items")
+FULL_NAMES = (
+    "schema",
+    "integrity_check",
+    "foreign_keys",
+    "project_info",
+    "revisions",
+    "quotation_ranges",
+    "review_items",
+    "revision_content",
+    "text_encoding",
+    "snapshots",
+    "code_hierarchy",
+    "file_names",
+)
+
+
+def rep(
+    level: str,
+    violations: tuple[tuple[str, str, str | None, int], ...] = (),
+    totals: tuple[tuple[str, int], ...] = (),
+    *,
+    checks: tuple[str, ...] | None = None,
+    complete: bool = True,
+) -> Shape:
+    """A literal report: the fixed list of checks of its level unless the run stopped early."""
+    names = checks if checks is not None else (FAST_NAMES if level == "fast" else FULL_NAMES)
+    return (level, names, violations, complete, False, totals)
+
+
+# name -> (check_fast, check_full, check_full_v1), captured before the refactor.
+GOLDEN_REPORTS: dict[str, tuple[Shape, Shape, Shape]] = {
+    "clean": (
+        rep("fast", (), ()),
+        rep("full", (), ()),
+        rep("full", (), ()),
+    ),
+    "text_digest": (
+        rep("fast", (), ()),
+        rep(
+            "full",
+            (
+                ("SNAPSHOT_MISMATCH", "quotation", "55555555-5555-4555-8555-555555555555", 1),
+                ("TEXT_DIGEST_MISMATCH", "source_revision", "22222222-2222-4222-8222-222222222222", 1),
+            ),
+            (("SNAPSHOT_MISMATCH", 1), ("TEXT_DIGEST_MISMATCH", 1)),
+        ),
+        rep(
+            "full",
+            (
+                ("SNAPSHOT_MISMATCH", "quotation", "55555555-5555-4555-8555-555555555555", 1),
+                ("TEXT_DIGEST_MISMATCH", "source_revision", "22222222-2222-4222-8222-222222222222", 1),
+            ),
+            (("SNAPSHOT_MISMATCH", 1), ("TEXT_DIGEST_MISMATCH", 1)),
+        ),
+    ),
+    "original_bytes": (
+        rep("fast", (), ()),
+        rep(
+            "full",
+            (("ORIGINAL_DIGEST_MISMATCH", "source_revision", "44444444-4444-4444-8444-444444444444", 1),),
+            (("ORIGINAL_DIGEST_MISMATCH", 1),),
+        ),
+        rep(
+            "full",
+            (("ORIGINAL_DIGEST_MISMATCH", "source_revision", "44444444-4444-4444-8444-444444444444", 1),),
+            (("ORIGINAL_DIGEST_MISMATCH", 1),),
+        ),
+    ),
+    "revision_shape": (
+        rep(
+            "fast",
+            (
+                ("DOCUMENT_WITHOUT_REVISION", "document", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 1),
+                ("REVISION_SEQUENCE_GAP", "document", "33333333-3333-4333-8333-333333333333", 1),
+            ),
+            (("DOCUMENT_WITHOUT_REVISION", 1), ("REVISION_SEQUENCE_GAP", 1)),
+        ),
+        rep(
+            "full",
+            (
+                ("DOCUMENT_WITHOUT_REVISION", "document", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 1),
+                ("REVISION_SEQUENCE_GAP", "document", "33333333-3333-4333-8333-333333333333", 1),
+            ),
+            (("DOCUMENT_WITHOUT_REVISION", 1), ("REVISION_SEQUENCE_GAP", 1)),
+        ),
+        rep(
+            "full",
+            (
+                ("DOCUMENT_WITHOUT_REVISION", "document", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 1),
+                ("REVISION_SEQUENCE_GAP", "document", "33333333-3333-4333-8333-333333333333", 1),
+            ),
+            (("DOCUMENT_WITHOUT_REVISION", 1), ("REVISION_SEQUENCE_GAP", 1)),
+        ),
+    ),
+    "file_name_path": (
+        rep("fast", (), ()),
+        rep(
+            "full",
+            (("FILENAME_NOT_BARE", "source_revision", "44444444-4444-4444-8444-444444444444", 1),),
+            (("FILENAME_NOT_BARE", 1),),
+        ),
+        rep(
+            "full",
+            (("FILENAME_NOT_BARE", "source_revision", "44444444-4444-4444-8444-444444444444", 1),),
+            (("FILENAME_NOT_BARE", 1),),
+        ),
+    ),
+    "range_beyond": (
+        rep(
+            "fast",
+            (("QUOTATION_OUT_OF_RANGE", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_OUT_OF_RANGE", 1),),
+        ),
+        rep(
+            "full",
+            (("QUOTATION_OUT_OF_RANGE", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_OUT_OF_RANGE", 1),),
+        ),
+        rep(
+            "full",
+            (("QUOTATION_OUT_OF_RANGE", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_OUT_OF_RANGE", 1),),
+        ),
+    ),
+    "cycle": (
+        rep("fast", (), ()),
+        rep(
+            "full",
+            (
+                ("CODE_CYCLE", "code", "66666666-6666-4666-8666-666666666666", 1),
+                ("CODE_CYCLE", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("CODE_CYCLE", "code", "88888888-8888-4888-8888-888888888888", 1),
+            ),
+            (("CODE_CYCLE", 3),),
+        ),
+        rep(
+            "full",
+            (
+                ("CODE_CYCLE", "code", "66666666-6666-4666-8666-666666666666", 1),
+                ("CODE_CYCLE", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("CODE_CYCLE", "code", "88888888-8888-4888-8888-888888888888", 1),
+            ),
+            (("CODE_CYCLE", 3),),
+        ),
+    ),
+    "non_codable": (
+        rep(
+            "fast",
+            (("CODING_ON_NON_CODABLE_CODE", "coding", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1),),
+            (("CODING_ON_NON_CODABLE_CODE", 1),),
+        ),
+        rep(
+            "full",
+            (("CODING_ON_NON_CODABLE_CODE", "coding", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1),),
+            (("CODING_ON_NON_CODABLE_CODE", 1),),
+        ),
+        rep(
+            "full",
+            (("CODING_ON_NON_CODABLE_CODE", "coding", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1),),
+            (("CODING_ON_NON_CODABLE_CODE", 1),),
+        ),
+    ),
+    "historical_revision": (
+        rep(
+            "fast",
+            (("QUOTATION_ON_HISTORICAL_REVISION", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_ON_HISTORICAL_REVISION", 1),),
+        ),
+        rep(
+            "full",
+            (("QUOTATION_ON_HISTORICAL_REVISION", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_ON_HISTORICAL_REVISION", 1),),
+        ),
+        rep(
+            "full",
+            (("QUOTATION_ON_HISTORICAL_REVISION", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_ON_HISTORICAL_REVISION", 1),),
+        ),
+    ),
+    "missing_parent": (
+        rep(
+            "fast",
+            (
+                ("FOREIGN_KEY_BROKEN", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("FOREIGN_KEY_BROKEN", "coding", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1),
+            ),
+            (("FOREIGN_KEY_BROKEN", 2),),
+        ),
+        rep(
+            "full",
+            (
+                ("FOREIGN_KEY_BROKEN", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("FOREIGN_KEY_BROKEN", "coding", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1),
+            ),
+            (("FOREIGN_KEY_BROKEN", 2),),
+        ),
+        rep(
+            "full",
+            (
+                ("FOREIGN_KEY_BROKEN", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("FOREIGN_KEY_BROKEN", "coding", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1),
+            ),
+            (("FOREIGN_KEY_BROKEN", 2),),
+        ),
+    ),
+    "invalid_utf8": (
+        rep("fast", (), ()),
+        rep("full", (("TEXT_NOT_UTF8", "code", "99999999-9999-4999-8999-999999999999", 1),), (("TEXT_NOT_UTF8", 1),)),
+        rep("full", (("TEXT_NOT_UTF8", "code", "99999999-9999-4999-8999-999999999999", 1),), (("TEXT_NOT_UTF8", 1),)),
+    ),
+    "nul_in_text": (
+        rep("fast", (("STORED_VALUE_CONSTRAINT", "document", None, 1),), (("STORED_VALUE_CONSTRAINT", 1),)),
+        rep(
+            "full",
+            (
+                ("STORED_VALUE_CONSTRAINT", "document", None, 1),
+                ("TEXT_CONTAINS_NUL", "document", "33333333-3333-4333-8333-333333333333", 1),
+            ),
+            (("STORED_VALUE_CONSTRAINT", 1), ("TEXT_CONTAINS_NUL", 1)),
+        ),
+        rep(
+            "full",
+            (
+                ("STORED_VALUE_CONSTRAINT", "document", None, 1),
+                ("TEXT_CONTAINS_NUL", "document", "33333333-3333-4333-8333-333333333333", 1),
+            ),
+            (("STORED_VALUE_CONSTRAINT", 1), ("TEXT_CONTAINS_NUL", 1)),
+        ),
+    ),
+    "unexpected_schema": (
+        rep(
+            "fast",
+            (("SCHEMA_MISMATCH", "schema", None, 2),),
+            (("SCHEMA_MISMATCH", 1),),
+            checks=("schema",),
+            complete=False,
+        ),
+        rep(
+            "full",
+            (("SCHEMA_MISMATCH", "schema", None, 2),),
+            (("SCHEMA_MISMATCH", 1),),
+            checks=("schema",),
+            complete=False,
+        ),
+        rep(
+            "full",
+            (("SCHEMA_MISMATCH", "schema", None, 2),),
+            (("SCHEMA_MISMATCH", 1),),
+            checks=("schema",),
+            complete=False,
+        ),
+    ),
+    "several": (
+        rep(
+            "fast",
+            (("QUOTATION_ON_HISTORICAL_REVISION", "quotation", "55555555-5555-4555-8555-555555555555", 1),),
+            (("QUOTATION_ON_HISTORICAL_REVISION", 1),),
+        ),
+        rep(
+            "full",
+            (
+                ("CODE_CYCLE", "code", "66666666-6666-4666-8666-666666666666", 1),
+                ("CODE_CYCLE", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("CODE_CYCLE", "code", "88888888-8888-4888-8888-888888888888", 1),
+                ("FILENAME_NOT_BARE", "source_revision", "44444444-4444-4444-8444-444444444444", 1),
+                ("SNAPSHOT_MISMATCH", "quotation", "55555555-5555-4555-8555-555555555555", 1),
+                ("TEXT_DIGEST_MISMATCH", "source_revision", "22222222-2222-4222-8222-222222222222", 1),
+                ("QUOTATION_ON_HISTORICAL_REVISION", "quotation", "55555555-5555-4555-8555-555555555555", 1),
+            ),
+            (
+                ("CODE_CYCLE", 3),
+                ("FILENAME_NOT_BARE", 1),
+                ("QUOTATION_ON_HISTORICAL_REVISION", 1),
+                ("SNAPSHOT_MISMATCH", 1),
+                ("TEXT_DIGEST_MISMATCH", 1),
+            ),
+        ),
+        rep(
+            "full",
+            (
+                ("CODE_CYCLE", "code", "66666666-6666-4666-8666-666666666666", 1),
+                ("CODE_CYCLE", "code", "77777777-7777-4777-8777-777777777777", 1),
+                ("CODE_CYCLE", "code", "88888888-8888-4888-8888-888888888888", 1),
+                ("FILENAME_NOT_BARE", "source_revision", "44444444-4444-4444-8444-444444444444", 1),
+                ("SNAPSHOT_MISMATCH", "quotation", "55555555-5555-4555-8555-555555555555", 1),
+                ("TEXT_DIGEST_MISMATCH", "source_revision", "22222222-2222-4222-8222-222222222222", 1),
+                ("QUOTATION_ON_HISTORICAL_REVISION", "quotation", "55555555-5555-4555-8555-555555555555", 1),
+            ),
+            (
+                ("CODE_CYCLE", 3),
+                ("FILENAME_NOT_BARE", 1),
+                ("QUOTATION_ON_HISTORICAL_REVISION", 1),
+                ("SNAPSHOT_MISMATCH", 1),
+                ("TEXT_DIGEST_MISMATCH", 1),
+            ),
+        ),
+    ),
+}
+
+
+def _golden_shapes(path: Path, lock_for: LockFor) -> tuple[Shape, Shape, Shape]:
+    """The three reports of one file: ``check_fast``, ``check_full`` and ``check_full_v1``, each on a fresh opening."""
+    shapes: list[Shape] = []
+    for run in (check_fast, check_full, integrity.check_full_v1):
+        store = open_existing(path, max_user_version=1, lock=lock_for(path))
+        try:
+            shapes.append(shape(run(store)))
+        finally:
+            store.close()
+    return shapes[0], shapes[1], shapes[2]
+
+
+def _damaged_copy(golden: Path, tmp_path: Path, name: str) -> Path:
+    copy = tmp_path / f"{name}.aspicio"
+    shutil.copyfile(golden, copy)
+    tamper(copy, *GOLDEN_DAMAGE[name])
+    return copy
+
+
+def test_every_golden_scenario_has_a_literal_report() -> None:
+    assert GOLDEN_DAMAGE.keys() == GOLDEN_REPORTS.keys()
+    assert {"clean", "cycle", "several", "unexpected_schema", "missing_parent"} <= GOLDEN_REPORTS.keys()
+
+
+@pytest.mark.parametrize("name", list(GOLDEN_DAMAGE))
+def test_v1_reports_equal_the_literal_golden_reports(
+    golden: Path, lock_for: LockFor, tmp_path: Path, name: str
+) -> None:
+    """Fast, full and full-v1 reports (checks, violations and their order, counts, totals) equal the literals."""
+    fast, full, full_v1 = _golden_shapes(_damaged_copy(golden, tmp_path, name), lock_for)
+    expected_fast, expected_full, expected_full_v1 = GOLDEN_REPORTS[name]
+    assert fast == expected_fast
+    assert full == expected_full
+    assert full_v1 == expected_full_v1
+
+
+@pytest.mark.parametrize("name", list(GOLDEN_DAMAGE))
+def test_check_full_v1_stays_pinned_to_v1_when_the_current_version_moves(
+    golden: Path, lock_for: LockFor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    copy = _damaged_copy(golden, tmp_path, name)
+    store = open_existing(copy, max_user_version=1, lock=lock_for(copy))
+    try:
+        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)  # as if a later schema had been introduced
+        assert shape(integrity.check_full_v1(store)) == GOLDEN_REPORTS[name][2]
+    finally:
+        monkeypatch.undo()
+        store.close()
+
+
+@pytest.mark.parametrize("version", [0, 2, 3, -1, 99, True, 1.0, "1", None])
+def test_unsupported_versions_are_refused_and_never_read_as_v1(golden: Path, lock_for: LockFor, version: Any) -> None:
+    store = open_existing(golden, max_user_version=1, lock=lock_for(golden))
+    try:
+        for skip_open_checks in (True, False):
+            for level in ("fast", "full"):
+                with pytest.raises(ValueError):
+                    integrity._run(store, level, skip_open_checks=skip_open_checks, version=version)
+        with pytest.raises(ValueError):
+            integrity._text_columns(version)
+        with store.read() as read, pytest.raises(ValueError):
+            integrity._application(read, integrity._Collector(), full=True, version=version)
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("skip_open_checks", [True, False])
+def test_the_current_version_checkers_refuse_a_version_without_checks(
+    golden: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch, skip_open_checks: bool
+) -> None:
+    """With ``skip_open_checks`` the schema comparison is skipped; the version must still be refused, not read as v1."""
+    store = open_existing(golden, max_user_version=1, lock=lock_for(golden))
+    try:
+        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+        with pytest.raises(ValueError):
+            check_fast(store, skip_open_checks=skip_open_checks)
+        with pytest.raises(ValueError):
+            check_full(store)
+    finally:
+        monkeypatch.undo()
+        store.close()
+
+
+def test_only_schema_v1_has_text_columns() -> None:
+    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {integrity.V1} == {1}
+    assert integrity._text_columns(1) is integrity._TEXT_COLUMNS_V1
+    assert set(integrity._text_columns(1)) == {
+        EntityKind.AUTHOR,
+        EntityKind.PROJECT_INFO,
+        EntityKind.DOCUMENT,
+        EntityKind.SOURCE_REVISION,
+        EntityKind.QUOTATION,
+        EntityKind.CODE,
+        EntityKind.CODING,
+    }

@@ -200,6 +200,16 @@ def check_full(store: ProjectStore) -> IntegrityReport:
 V1: Final = 1
 
 
+def _require_supported(version: object) -> None:
+    """Refuse a schema version this module has no invariants for (Stage A7.1).
+
+    Application checks are written per schema version. A version without an entry is never read as schema v1: the
+    caller gets a ``ValueError`` before any query runs. A later schema adds its entry together with its checks.
+    """
+    if type(version) is not int or version not in _TEXT_COLUMNS_BY_VERSION:
+        raise ValueError("no integrity checks exist for this schema version")
+
+
 def check_full_v1(store: ProjectStore) -> IntegrityReport:
     """The full check of a **schema v1** project, pinned to v1 (Stage 4, Step 4.2b).
 
@@ -235,13 +245,14 @@ class _Collector:
 def _run(
     store: ProjectStore, level: Literal["fast", "full"], *, skip_open_checks: bool, version: int
 ) -> IntegrityReport:
+    _require_supported(version)
     found = _Collector()
     complete = True
     with store.read() as read:
         if not skip_open_checks:
             complete = _structure(read, found, full=level == "full", version=version)
         if complete:
-            _application(read, found, full=level == "full")
+            _application(read, found, full=level == "full", version=version)
     ordered = sorted(
         found.violations,
         key=lambda v: (list(Severity).index(v.severity), v.code.value, v.entity_kind.value, v.entity_id or ""),
@@ -310,7 +321,9 @@ def _foreign_keys(read: ReadTransaction, found: _Collector) -> None:
         found.add(ViolationCode.FOREIGN_KEY_BROKEN, kind or EntityKind.DATABASE, entity_id)
 
 
-def _application(read: ReadTransaction, found: _Collector, *, full: bool) -> None:
+def _application(read: ReadTransaction, found: _Collector, *, full: bool, version: int) -> None:
+    """The application invariants of schema ``version`` (only schema v1 exists; see ``_require_supported``)."""
+    _require_supported(version)
     found.checks.append(Check.PROJECT_INFO)
     rows = read.query("SELECT count(*) FROM project_info")[0][0]
     if rows != 1:
@@ -351,7 +364,7 @@ def _application(read: ReadTransaction, found: _Collector, *, full: bool) -> Non
 
     if full:
         _revision_content(read, found)
-        _text_encoding(read, found)
+        _text_encoding(read, found, version)
         _snapshots(read, found)
         _code_cycles(read, found)
         _file_names(read, found)
@@ -388,8 +401,8 @@ def _revision_content(read: ReadTransaction, found: _Collector) -> None:
             found.add(ViolationCode.CP_LENGTH_MISMATCH, kind, rev_id)
 
 
-# Every TEXT column except source_revision.text (checked above, one revision at a time).
-_TEXT_COLUMNS: Final = {
+# Every TEXT column of schema v1 except source_revision.text (checked above, one revision at a time).
+_TEXT_COLUMNS_V1: Final = {
     EntityKind.AUTHOR: ("id", "display_name"),
     EntityKind.PROJECT_INFO: ("id", "name", "description", "created_at", "created_by", "modified_at", "modified_by"),
     EntityKind.DOCUMENT: ("id", "name", "description", "created_at", "created_by", "modified_at", "modified_by"),
@@ -432,11 +445,19 @@ _TEXT_COLUMNS: Final = {
     EntityKind.CODING: ("id", "quotation_id", "code_id", "created_at", "created_by"),
 }
 
+#: The text columns each supported schema version checks. A version missing here is refused (``_require_supported``).
+_TEXT_COLUMNS_BY_VERSION: Final = {V1: _TEXT_COLUMNS_V1}
 
-def _text_encoding(read: ReadTransaction, found: _Collector) -> None:
+
+def _text_columns(version: int) -> dict[EntityKind, tuple[str, ...]]:
+    _require_supported(version)
+    return _TEXT_COLUMNS_BY_VERSION[version]
+
+
+def _text_encoding(read: ReadTransaction, found: _Collector, version: int) -> None:
     """Every other stored text value must be strict UTF-8 (so it can be read back) without U+0000."""
     found.checks.append(Check.TEXT_ENCODING)
-    for kind, columns in _TEXT_COLUMNS.items():
+    for kind, columns in _text_columns(version).items():
         selected = ", ".join(f"CAST({column} AS BLOB)" for column in columns)
         for row in read.query(f"SELECT {selected} FROM {kind.value} ORDER BY rowid"):
             values = [value for value in row if value is not None]

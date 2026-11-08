@@ -1,6 +1,9 @@
-"""The migration engine (Step 3.6) on synthetic projects and TEST-ONLY schema versions 2 and 3.
+"""The migration engine (Step 3.6) on synthetic projects and TEST-ONLY schema versions above production's latest.
 
-``TEST_V2`` and ``TEST_V3`` exist only in this file: production has no migration and ``CURRENT_SCHEMA_VERSION`` is 1.
+``TEST_A`` and ``TEST_B`` exist only in this file. They are production's own chain (``PRODUCTION_MIGRATIONS``, empty
+while ``CURRENT_SCHEMA_VERSION`` is 1) followed by one or two test-only steps, so their versions are relative to the
+newest production version (``V_BASE``): ``V_A = V_BASE + 1`` and ``V_B = V_BASE + 2``. Today that is 2 and 3; a real
+production migration moves all of them up without touching the tests (Stage A7.1).
 Since Step 4.2b every migration takes a real, verified pre-migration backup (``storage.backup``) and its evidence is
 issued by the engine itself; ``AUTO`` runs do exactly that. Gate tests use the internal entry points
 (``_take_pre_migration_backup``, ``_migrate_with_evidence``), which ``tools/check.py`` forbids in ``src``. The test
@@ -60,52 +63,70 @@ POLICY = PROJECT_POLICY
 
 # --- test-only schema versions ----------------------------------------------------------------------------------
 
-V2_STEP = Migration(
-    1,
-    2,
-    "test_add_memo",
-    (
-        "CREATE TABLE memo (\n  id TEXT NOT NULL PRIMARY KEY CHECK (instr(id, char(0)) = 0),\n"
-        "  title TEXT NOT NULL CHECK (instr(title, char(0)) = 0),\n"
-        "  created_by TEXT NOT NULL REFERENCES author(id) ON DELETE RESTRICT CHECK (instr(created_by, char(0)) = 0)\n"
-        ") STRICT",
-        "CREATE INDEX memo_by_author ON memo (created_by)",
-        "ALTER TABLE code ADD COLUMN note TEXT NOT NULL DEFAULT '' CHECK (instr(note, char(0)) = 0)",
-    ),
+_STEP_A_STATEMENTS: Final = (
+    "CREATE TABLE memo (\n  id TEXT NOT NULL PRIMARY KEY CHECK (instr(id, char(0)) = 0),\n"
+    "  title TEXT NOT NULL CHECK (instr(title, char(0)) = 0),\n"
+    "  created_by TEXT NOT NULL REFERENCES author(id) ON DELETE RESTRICT CHECK (instr(created_by, char(0)) = 0)\n"
+    ") STRICT",
+    "CREATE INDEX memo_by_author ON memo (created_by)",
+    "ALTER TABLE code ADD COLUMN note TEXT NOT NULL DEFAULT '' CHECK (instr(note, char(0)) = 0)",
 )
-V3_STEP = Migration(
-    2,
-    3,
-    "test_add_memo_link",
-    (
-        "CREATE TABLE memo_link (\n  memo_id TEXT NOT NULL REFERENCES memo(id) ON DELETE CASCADE,\n"
-        "  code_id TEXT NOT NULL REFERENCES code(id) ON DELETE CASCADE,\n  PRIMARY KEY (memo_id, code_id)\n) STRICT",
-        "UPDATE code SET note = 'migrado'",
-    ),
+_STEP_B_STATEMENTS: Final = (
+    "CREATE TABLE memo_link (\n  memo_id TEXT NOT NULL REFERENCES memo(id) ON DELETE CASCADE,\n"
+    "  code_id TEXT NOT NULL REFERENCES code(id) ON DELETE CASCADE,\n  PRIMARY KEY (memo_id, code_id)\n) STRICT",
+    "UPDATE code SET note = 'migrado'",
 )
+
+#: The newest production schema version (1 while production has no migration).
+V_BASE: Final = PRODUCTION_MIGRATIONS.latest
+#: The versions the first and the second test-only step reach.
+V_A: Final = V_BASE + 1
+V_B: Final = V_BASE + 2
+
+
+def make_test_steps(base: int) -> tuple[Migration, Migration]:
+    """The two test-only steps, starting from schema version ``base`` (the newest version of the chain below them)."""
+    return (
+        Migration(base, base + 1, "test_add_memo", _STEP_A_STATEMENTS),
+        Migration(base + 1, base + 2, "test_add_memo_link", _STEP_B_STATEMENTS),
+    )
+
+
+STEP_A, STEP_B = make_test_steps(V_BASE)
 
 
 def report(*violations: Violation, complete: bool = True, level: str = "full") -> IntegrityReport:
     return IntegrityReport(level, (), tuple(violations), complete)  # type: ignore[arg-type]
 
 
-def check_test_v2(store: ProjectStore) -> IntegrityReport:
-    """Test-only application checker of synthetic schema v2: its exact schema, and every code note is a string."""
+def check_test_a(store: ProjectStore) -> IntegrityReport:
+    """Test-only application checker of the first test version: its exact schema, and every code note is a string."""
     with store.read() as read:
-        missing, unexpected, changed = schema.compare_schema(read, TEST_V3.expected_schema(2))
+        missing, unexpected, changed = schema.compare_schema(read, TEST_B.expected_schema(V_A))
         if missing or unexpected or changed:
             return report(Violation(ViolationCode.SCHEMA_MISMATCH, EntityKind.SCHEMA))
         bad = read.query("SELECT count(*) FROM code WHERE typeof(note) <> 'text'")[0][0]
     return report(*([Violation(ViolationCode.STORED_VALUE_CONSTRAINT, EntityKind.CODE, count=bad)] if bad else []))
 
 
-V1_CHECK = (1, check_full_v1)
-TEST_V2 = MigrationRegistry((V2_STEP,), source_checks=(V1_CHECK,))
-TEST_V3 = MigrationRegistry((V2_STEP, V3_STEP), source_checks=(V1_CHECK, (2, check_test_v2)))
+#: Production's own source checkers (one per production version a project may be migrated from).
+PRODUCTION_CHECKS: Final = PRODUCTION_MIGRATIONS.source_checks
+
+
+def chain(
+    *steps: Migration, checks: tuple[tuple[int, Any], ...] = PRODUCTION_CHECKS, base: MigrationRegistry | None = None
+) -> MigrationRegistry:
+    """A registry that is ``base`` (production's chain by default) followed by test-only ``steps``."""
+    below = PRODUCTION_MIGRATIONS if base is None else base
+    return MigrationRegistry((*below.migrations, *steps), source_checks=checks)
+
+
+TEST_A = chain(STEP_A)
+TEST_B = chain(STEP_A, STEP_B, checks=(*PRODUCTION_CHECKS, (V_A, check_test_a)))
 
 
 def registry_with(*statements: str) -> MigrationRegistry:
-    return MigrationRegistry((Migration(1, 2, "test_step", statements),), source_checks=(V1_CHECK,))
+    return chain(Migration(V_BASE, V_A, "test_step", statements))
 
 
 # --- project locks (Stage 4, Step 4.1b) ----------------------------------------------------------------------------
@@ -182,12 +203,12 @@ def run(path: Path, registry: MigrationRegistry, evidence: object = AUTO, **kwar
     return migrations._migrate(path, registry, lock=held(path), policy=kwargs.get("policy", POLICY))
 
 
-def open_source(path: Path, registry: MigrationRegistry = TEST_V3) -> ProjectStore:
+def open_source(path: Path, registry: MigrationRegistry = TEST_B) -> ProjectStore:
     store, _ = migrations._open_for_migration(path, registry, lock=held(path), policy=POLICY)
     return store
 
 
-def prepared(path: Path, registry: MigrationRegistry = TEST_V2) -> tuple[ProjectStore, BackupRecord, VerifiedBackup]:
+def prepared(path: Path, registry: MigrationRegistry = TEST_A) -> tuple[ProjectStore, BackupRecord, VerifiedBackup]:
     """An open migration store, its fresh pre-migration backup and the evidence issued for it."""
     store = open_source(path, registry)
     record, evidence = migrations._take_pre_migration_backup(store, registry, lock=held(path))
@@ -210,7 +231,7 @@ def backup_file(path: Path, record: BackupRecord) -> Path:
     return Path(f"{path}.backups") / record.file_name
 
 
-def data(path: Path, registry: MigrationRegistry = TEST_V3) -> dict[str, Any]:
+def data(path: Path, registry: MigrationRegistry = TEST_B) -> dict[str, Any]:
     """Everything stored, read back through the repository (records re-verify digests and lengths on load)."""
     store = open_existing(path, lock=held(path), max_user_version=registry.latest)
     try:
@@ -264,23 +285,58 @@ def test_production_registry_is_empty_and_matches_schema_v1() -> None:
 
 
 def test_test_chain_keeps_order_and_builds_each_version() -> None:
-    assert TEST_V3.latest == 3
-    assert TEST_V3.steps(1, 3) == (V2_STEP, V3_STEP)
-    assert TEST_V3.steps(2, 3) == (V3_STEP,)
-    assert TEST_V3.statements_for(3) == schema.SCHEMA_V1 + V2_STEP.statements + V3_STEP.statements
-    names = {name for _k, name, _t, _s in TEST_V3.expected_schema(3)}
+    assert TEST_B.latest == V_B == PRODUCTION_MIGRATIONS.latest + 2
+    assert TEST_B.steps(V_BASE, V_B) == (STEP_A, STEP_B)
+    assert TEST_B.steps(V_A, V_B) == (STEP_B,)
+    assert TEST_B.statements_for(V_B) == (
+        PRODUCTION_MIGRATIONS.statements_for(V_BASE) + STEP_A.statements + STEP_B.statements
+    )
+    names = {name for _k, name, _t, _s in TEST_B.expected_schema(V_B)}
     assert {"memo", "memo_by_author", "memo_link"} <= names
-    assert TEST_V3.expected_schema(1) == schema.expected_schema(1)  # a newer chain never loosens version 1
+    # a newer chain never loosens the production versions beneath it
+    assert TEST_B.expected_schema(V_BASE) == PRODUCTION_MIGRATIONS.expected_schema(V_BASE)
 
 
+def test_test_chains_sit_on_top_of_the_production_chain() -> None:
+    assert (PRODUCTION_MIGRATIONS.latest, V_BASE + 1, V_BASE + 2) == (V_BASE, V_A, V_B)
+    assert (STEP_A.from_version, STEP_A.to_version) == (V_BASE, V_A)
+    assert (STEP_B.from_version, STEP_B.to_version) == (V_A, V_B)
+    below = len(PRODUCTION_MIGRATIONS.migrations)
+    for registry in (TEST_A, TEST_B):
+        assert registry.migrations[:below] == PRODUCTION_MIGRATIONS.migrations
+        assert registry.source_checks[: len(PRODUCTION_CHECKS)] == PRODUCTION_CHECKS
+    assert TEST_A.latest == V_A and TEST_B.latest == V_B
+    assert TEST_B.source_checks[len(PRODUCTION_CHECKS) :] == ((V_A, check_test_a),)
+
+
+@pytest.mark.parametrize("production_steps", [0, 1, 4])
+def test_test_steps_follow_whatever_the_production_chain_has(production_steps: int) -> None:
+    """The same helpers build valid chains on a hypothetical production chain of any length (versions are relative)."""
+    production = MigrationRegistry(
+        tuple(Migration(n, n + 1, f"production_step_{n}", ("SELECT 1",)) for n in range(1, production_steps + 1))
+    )
+    first, second = make_test_steps(production.latest)
+    registry = chain(first, second, base=production, checks=())
+    assert registry.latest == production.latest + 2 == production_steps + 3
+    assert registry.steps(production.latest, registry.latest) == (first, second)
+    assert (first.from_version, second.to_version) == (production.latest, registry.latest)
+    assert registry.statements_for(registry.latest) == (
+        production.statements_for(production.latest) + first.statements + second.statements
+    )
+    names = {name for _kind, name, _table, _sql in registry.expected_schema(registry.latest)}
+    assert {"memo", "memo_link"} <= names  # the whole chain builds a real schema, whatever its length
+
+
+# The next cases test how ``Migration`` and ``MigrationRegistry`` validate their own input: their versions are the rules
+# themselves (a registry always starts at schema 1), not the production chain's length, so they stay absolute.
 @pytest.mark.parametrize(
     "build",
     [
         lambda: MigrationRegistry((Migration(2, 3, "a", ("SELECT 1",)),)),  # gap: must start at schema 1
         lambda: MigrationRegistry((Migration(1, 2, "a", ("SELECT 1",)), Migration(1, 2, "b", ("SELECT 1",)))),
-        lambda: MigrationRegistry((V3_STEP, V2_STEP)),  # out of order
+        lambda: MigrationRegistry((STEP_B, STEP_A)),  # out of order
         lambda: MigrationRegistry((Migration(1, 2, "a", ("SELECT 1",)), Migration(2, 3, "a", ("SELECT 1",)))),
-        lambda: MigrationRegistry([V2_STEP]),  # type: ignore[arg-type]
+        lambda: MigrationRegistry([STEP_A]),  # type: ignore[arg-type]
         lambda: MigrationRegistry(("CREATE TABLE x (y)",)),  # type: ignore[arg-type]
         lambda: Migration(2, 1, "reversed", ("SELECT 1",)),
         lambda: Migration(1, 3, "skips", ("SELECT 1",)),
@@ -305,9 +361,9 @@ def test_invalid_definitions_are_refused(build: Callable[[], object]) -> None:
 
 def test_steps_outside_the_chain_are_refused() -> None:
     with pytest.raises(ValueError):
-        TEST_V2.steps(1, 3)
+        TEST_A.steps(V_BASE, V_B)
     with pytest.raises(ValueError):
-        TEST_V2.steps(2, 1)
+        TEST_A.steps(V_A, V_BASE)
 
 
 # --- the backup gate ----------------------------------------------------------------------------------------------
@@ -331,7 +387,7 @@ def test_evidence_cannot_be_built_by_callers(project: Path, tmp_path: Path) -> N
 
 
 def test_missing_evidence_refuses_before_any_change(project: Path) -> None:
-    refused(project, lambda: with_evidence(project, TEST_V2, None), ValidationError, ErrorCode.BACKUP_EVIDENCE_REQUIRED)
+    refused(project, lambda: with_evidence(project, TEST_A, None), ValidationError, ErrorCode.BACKUP_EVIDENCE_REQUIRED)
 
 
 def test_forged_copied_or_wrong_type_evidence_is_refused(project: Path) -> None:
@@ -345,7 +401,7 @@ def test_forged_copied_or_wrong_type_evidence_is_refused(project: Path) -> None:
         for fake in fakes:
 
             def use(fake: object = fake) -> object:
-                return attempt(store, TEST_V2, fake)
+                return attempt(store, TEST_A, fake)
 
             error = refused(project, use, InternalError, None)
             assert error.code is ErrorCode.BACKUP_EVIDENCE_INVALID and error.detail == {"reason": "not_issued"}
@@ -356,10 +412,10 @@ def test_forged_copied_or_wrong_type_evidence_is_refused(project: Path) -> None:
 def test_evidence_from_another_session_is_refused(project: Path) -> None:
     first, record, evidence = prepared(project)
     first.close()
-    second = open_source(project, TEST_V2)
+    second = open_source(project, TEST_A)
     try:
         error = refused(
-            project, lambda: attempt(second, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+            project, lambda: attempt(second, TEST_A, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
         )
         assert error.detail == {"reason": "store_session"}
     finally:
@@ -374,8 +430,8 @@ def test_evidence_from_another_session_is_refused(project: Path) -> None:
          "changed_since_backup"),
         ("UPDATE project_info SET id = '6b0f2c7e-8d9a-4b12-a354-6f708192a3b5'", ValidationError,
          ErrorCode.BACKUP_EVIDENCE_MISMATCH, "project_id"),
-        ("PRAGMA user_version = 2", IntegrityError, ErrorCode.MIGRATION_PRECONDITION_FAILED,
-         "application_check_unavailable"),  # the stored version now claims v2: judged as a v2 source, unchecked
+        (f"PRAGMA user_version = {V_A}", IntegrityError, ErrorCode.MIGRATION_PRECONDITION_FAILED,
+         "application_check_unavailable"),  # the stored version now claims the next one: judged as that source
     ],
     ids=["other-connection-commit", "project-id", "schema-version"],
 )  # fmt: skip
@@ -387,7 +443,7 @@ def test_a_source_changed_after_the_backup_is_refused(
         tamper(project, statement)  # another program, ignoring the advisory lock
         before = file_state(project)
         with pytest.raises(error) as caught:
-            attempt(store, TEST_V2, evidence)
+            attempt(store, TEST_A, evidence)
         assert caught.value.code is code and caught.value.detail["reason"] == reason
         assert file_state(project) == before  # refused before any change
     finally:
@@ -409,7 +465,7 @@ def test_a_replaced_project_file_stops_the_migration(project: Path, monkeypatch:
         before = file_state(project)
         monkeypatch.setattr(os, "lstat", other_file)
         with pytest.raises(StorageError) as caught:
-            attempt(store, TEST_V2, evidence)
+            attempt(store, TEST_A, evidence)
         monkeypatch.undo()
         assert caught.value.code is ErrorCode.LOCK_LOST and not store.is_usable  # the store refuses before writing
         assert file_state(project) == before
@@ -422,20 +478,20 @@ def test_evidence_is_single_use(project: Path) -> None:
     try:
         tamper(project, "UPDATE project_info SET description = 'x'")
         with pytest.raises(ValidationError):
-            attempt(store, TEST_V2, evidence)  # verified, found stale, consumed
+            attempt(store, TEST_A, evidence)  # verified, found stale, consumed
         tamper(project, "UPDATE project_info SET description = ''")
-        error = refused(project, lambda: attempt(store, TEST_V2, evidence), InternalError, None)
+        error = refused(project, lambda: attempt(store, TEST_A, evidence), InternalError, None)
         assert error.code is ErrorCode.BACKUP_EVIDENCE_INVALID and error.detail == {"reason": "already_used"}
     finally:
         store.close()
 
 
 def test_evidence_cannot_be_reused_after_a_successful_run(project: Path) -> None:
-    store, _record, evidence = prepared(project, TEST_V3)
+    store, _record, evidence = prepared(project, TEST_B)
     try:
-        assert attempt(store, TEST_V2, evidence).to_version == 2
+        assert attempt(store, TEST_A, evidence).to_version == V_A
         with pytest.raises(InternalError) as caught:
-            attempt(store, TEST_V3, evidence)
+            attempt(store, TEST_B, evidence)
         assert caught.value.detail == {"reason": "already_used"}
     finally:
         store.close()
@@ -477,7 +533,7 @@ def test_a_missing_or_altered_artifact_is_refused(project: Path, damage: Callabl
     try:
         damage(backup_file(project, record))
         error = refused(
-            project, lambda: attempt(store, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+            project, lambda: attempt(store, TEST_A, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
         )
         assert error.detail == {"reason": reason}
     finally:
@@ -489,7 +545,7 @@ def test_an_artifact_open_for_writing_is_refused(project: Path) -> None:
     try:
         with open(backup_file(project, record), "r+b"):
             error = refused(
-                project, lambda: attempt(store, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+                project, lambda: attempt(store, TEST_A, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
             )
         assert error.detail == {"reason": "artifact_in_use"}
     finally:
@@ -503,7 +559,7 @@ def test_an_artifact_outside_the_project_backup_folder_is_refused(
     try:
         monkeypatch.setattr(migrations, "backup_folder_for", lambda path: tmp_path / "otra-carpeta")
         error = refused(
-            project, lambda: attempt(store, TEST_V2, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
+            project, lambda: attempt(store, TEST_A, evidence), ValidationError, ErrorCode.BACKUP_EVIDENCE_MISMATCH
         )
         assert error.detail == {"reason": "artifact_relocated"}
     finally:
@@ -527,7 +583,7 @@ def test_the_backup_is_held_for_the_whole_run(project: Path, monkeypatch: pytest
         return real_execute(self, sql, parameters)
 
     monkeypatch.setattr(WriteTransaction, "execute", during_step_3)
-    assert run(project, TEST_V3).to_version == 3
+    assert run(project, TEST_B).to_version == V_B
     monkeypatch.undo()
     assert blocked == ["refused", "refused", "refused"]  # not deletable, writable or renamable during the run
     open(artifact[0], "r+b").close()  # released afterwards
@@ -537,24 +593,24 @@ def test_the_backup_is_held_for_the_whole_run(project: Path, monkeypatch: pytest
 
 
 def test_a_not_run_application_check_does_not_disqualify_the_backup(project: Path) -> None:
-    assert run(project, TEST_V2).to_version == 2
-    result = run(project, TEST_V3)
-    assert result.backup is not None and result.backup.schema_version == 2
+    assert run(project, TEST_A).to_version == V_A
+    result = run(project, TEST_B)
+    assert result.backup is not None and result.backup.schema_version == V_A
     assert (result.backup.verification, result.backup.application_check) == (
         Verification.STORAGE,
-        ApplicationCheck.NOT_RUN,  # synthetic v2 is not the current version: no backup-side application check
+        ApplicationCheck.NOT_RUN,  # the first test version is not the current one: no backup-side application check
     )
-    assert result.to_version == 3
+    assert result.to_version == V_B
 
 
 def test_application_violations_refuse_the_migration_and_keep_the_backup(project: Path) -> None:
     tamper(project, "UPDATE source_revision SET original_sha256 = '" + "0" * 64 + "'")
     before = file_state(project)
     with pytest.raises(IntegrityError) as caught:
-        run(project, TEST_V2)
+        run(project, TEST_A)
     assert caught.value.code is ErrorCode.MIGRATION_PRECONDITION_FAILED
     assert caught.value.detail["reason"] == "application_violations"
-    assert file_state(project) == before and read_header(project).user_version == 1
+    assert file_state(project) == before and read_header(project).user_version == V_BASE
     (entry,) = inspect_backups(project, lock=held(project)).backups
     assert entry.status == "recorded" and entry.record is not None
     assert entry.record.purpose is BackupPurpose.MIGRATION
@@ -570,14 +626,14 @@ def test_review_only_findings_allow_the_migration_and_nothing_is_reanchored(proj
         project,
         f"INSERT INTO source_revision (id, seq, {columns}) SELECT '{new_id()}', 2, {columns} FROM source_revision",
     )
-    store = open_source(project, TEST_V2)
+    store = open_source(project, TEST_A)
     try:
         review = check_full_v1(store)
     finally:
         store.close()
     assert review.needs_review and review.is_sound  # quotations now point at a historical revision
     quotations_before = data(project)["quotations"]
-    assert run(project, TEST_V2).to_version == 2
+    assert run(project, TEST_A).to_version == V_A
     assert data(project)["quotations"] == quotations_before  # still bound to the old revision: never re-anchored
 
 
@@ -601,8 +657,8 @@ def test_review_only_findings_allow_the_migration_and_nothing_is_reanchored(proj
     ids=["unavailable", "incomplete", "fast-only", "not-a-report", "error", "corruption", "violation"],
 )
 def test_the_source_checker_decides_eligibility(project: Path, checker: Any, reason: str) -> None:
-    checks = () if checker is None else ((1, checker),)
-    registry = MigrationRegistry((V2_STEP,), source_checks=checks)
+    checks = () if checker is None else ((V_BASE, checker),)
+    registry = chain(STEP_A, checks=checks)
     error = refused(project, lambda: run(project, registry), IntegrityError, ErrorCode.MIGRATION_PRECONDITION_FAILED)
     assert error.detail["reason"] == reason
     (entry,) = inspect_backups(project, lock=held(project)).backups  # the backup was taken first and is kept
@@ -611,16 +667,16 @@ def test_the_source_checker_decides_eligibility(project: Path, checker: Any, rea
 
 def test_review_reported_by_a_checker_does_not_block(project: Path) -> None:
     review = report(Violation(ViolationCode.QUOTATION_ON_HISTORICAL_REVISION, EntityKind.QUOTATION, new_id()))
-    registry = MigrationRegistry((V2_STEP,), source_checks=((1, lambda store: review),))
-    assert run(project, registry).to_version == 2
+    registry = chain(STEP_A, checks=((V_BASE, lambda store: review),))
+    assert run(project, registry).to_version == V_A
 
 
 def test_the_v1_checker_keeps_v1_semantics_whatever_the_current_version(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store = open_source(project, TEST_V2)
+    store = open_source(project, TEST_A)
     try:
-        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)  # as if schema v2 had been introduced
+        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)  # as if the next schema version had been introduced
         assert check_full_v1(store).is_clean  # still compares with schema v1
         with pytest.raises(ValueError):
             integrity.check_full(store)  # the current-version checker follows CURRENT_SCHEMA_VERSION
@@ -628,25 +684,25 @@ def test_the_v1_checker_keeps_v1_semantics_whatever_the_current_version(
         monkeypatch.undo()
         store.close()
     assert PRODUCTION_MIGRATIONS.source_check(1) is check_full_v1
-    assert PRODUCTION_MIGRATIONS.source_check(2) is None
-    assert TEST_V3.source_check(2) is check_test_v2
+    assert PRODUCTION_MIGRATIONS.source_check(V_A) is None
+    assert TEST_B.source_check(V_A) is check_test_a
 
 
 @pytest.mark.parametrize(
     "checks",
     [
-        [(1, check_full_v1)],
+        [(V_BASE, check_full_v1)],
         ((0, check_full_v1),),
-        ((3, check_full_v1),),
-        ((1, check_full_v1), (1, check_full_v1)),
-        ((1, "check"),),
-        ((1,),),
-        (("1", check_full_v1),),
+        ((V_A + 1, check_full_v1),),
+        ((V_BASE, check_full_v1), (V_BASE, check_full_v1)),
+        ((V_BASE, "check"),),
+        ((V_BASE,),),
+        ((str(V_BASE), check_full_v1),),
     ],
 )
 def test_invalid_source_checks_are_refused(checks: Any) -> None:
     with pytest.raises(ValueError):
-        MigrationRegistry((V2_STEP,), source_checks=checks)
+        chain(STEP_A, checks=checks)
 
 
 def test_preconditions_are_checked_before_any_change(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -664,7 +720,7 @@ def test_preconditions_are_checked_before_any_change(project: Path, monkeypatch:
 
     monkeypatch.setattr(migrations, "_check_source", check)
     monkeypatch.setattr(migrations, "_apply_step", step)
-    run(project, TEST_V3)
+    run(project, TEST_B)
     assert order == ["source_check", "step", "step"]
 
 
@@ -672,15 +728,16 @@ def test_preconditions_are_checked_before_any_change(project: Path, monkeypatch:
 
 
 def test_a_failed_later_step_reports_the_reached_version(project: Path) -> None:
-    broken = MigrationRegistry(
-        (V2_STEP, Migration(2, 3, "test_broken", ("CREATE TABLE roto (",))),
-        source_checks=(V1_CHECK, (2, check_test_v2)),
+    broken = chain(
+        STEP_A,
+        Migration(V_A, V_B, "test_broken", ("CREATE TABLE roto (",)),
+        checks=(*PRODUCTION_CHECKS, (V_A, check_test_a)),
     )
     with pytest.raises(InternalError) as caught:
         run(project, broken)
     assert caught.value.code is ErrorCode.SQL_ERROR
-    assert caught.value.detail["reached_version"] == 2 and caught.value.detail["failed_step"] == "test_broken"
-    assert read_header(project).user_version == 2  # step 2 legitimately committed
+    assert caught.value.detail["reached_version"] == V_A and caught.value.detail["failed_step"] == "test_broken"
+    assert read_header(project).user_version == V_A  # the first test step legitimately committed
 
 
 def test_another_connection_committing_between_steps_stops_the_run(
@@ -696,14 +753,14 @@ def test_another_connection_committing_between_steps_stops_the_run(
 
     monkeypatch.setattr(migrations, "_apply_step", then_interfere)
     with pytest.raises(IntegrityError) as caught:
-        run(project, TEST_V3)
+        run(project, TEST_B)
     assert caught.value.code is ErrorCode.MIGRATION_PRECONDITION_FAILED
     assert caught.value.detail == {
         "reason": "source_changed_during_migration",
-        "reached_version": 2,
+        "reached_version": V_A,
         "failed_step": "test_add_memo_link",
     }
-    assert read_header(project).user_version == 2
+    assert read_header(project).user_version == V_A
 
 
 def test_an_unknown_commit_outcome_in_a_later_step_is_reported_as_uncertain(
@@ -718,8 +775,8 @@ def test_an_unknown_commit_outcome_in_a_later_step_is_reported_as_uncertain(
 
     monkeypatch.setattr(migrations, "_apply_step", uncertain)
     with pytest.raises(StorageError) as caught:
-        run(project, TEST_V3)
-    assert caught.value.detail["reached_version"] == 2 and caught.value.detail["next_version_uncertain"] is True
+        run(project, TEST_B)
+    assert caught.value.detail["reached_version"] == V_A and caught.value.detail["next_version_uncertain"] is True
 
 
 def test_ordinary_opening_never_calls_the_migration_engine(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -728,7 +785,7 @@ def test_ordinary_opening_never_calls_the_migration_engine(project: Path, monkey
 
     for name in ("_migrate", "_migrate_with_evidence", "_take_pre_migration_backup", "_apply_step"):
         monkeypatch.setattr(migrations, name, forbidden)
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)
     with pytest.raises(UnsupportedContent) as caught:
         open_project(project, lock=held(project))
     assert caught.value.code is ErrorCode.MIGRATION_REQUIRED
@@ -740,27 +797,27 @@ def test_ordinary_opening_never_calls_the_migration_engine(project: Path, monkey
 
 def test_migration_to_v2_keeps_every_record(project: Path) -> None:
     before = data(project)
-    result = run(project, TEST_V2, AUTO)
-    assert result == MigrationResult(1, 2, ("test_add_memo",))
+    result = run(project, TEST_A, AUTO)
+    assert result == MigrationResult(V_BASE, V_A, ("test_add_memo",))
     after = data(project)
-    assert after["version"] == read_header(project).user_version == 2
+    assert after["version"] == read_header(project).user_version == V_A
     assert {k: v for k, v in after.items() if k not in {"version", "schema"}} == {
         k: v for k, v in before.items() if k not in {"version", "schema"}
     }
-    assert tuple(after["schema"]) == TEST_V2.expected_schema(2)
+    assert tuple(after["schema"]) == TEST_A.expected_schema(V_A)
     assert not Path(f"{project}-journal").exists()
     # Already current for this chain: nothing to do, no evidence needed, nothing written.
     state = file_state(project)
-    assert run(project, TEST_V2, None) == MigrationResult(2, 2, ())
+    assert run(project, TEST_A, None) == MigrationResult(V_A, V_A, ())
     assert file_state(project) == state
 
 
 def test_two_steps_run_in_order_with_one_evidence(project: Path) -> None:
     before = data(project)
-    result = run(project, TEST_V3, AUTO)
-    assert result == MigrationResult(1, 3, ("test_add_memo", "test_add_memo_link"))
+    result = run(project, TEST_B, AUTO)
+    assert result == MigrationResult(V_BASE, V_B, ("test_add_memo", "test_add_memo_link"))
     after = data(project)
-    assert after["version"] == 3 and tuple(after["schema"]) == TEST_V3.expected_schema(3)
+    assert after["version"] == V_B and tuple(after["schema"]) == TEST_B.expected_schema(V_B)
     assert after["quotations"] == before["quotations"] and after["revisions"] == before["revisions"]
     conn = sqlite3.connect(project, autocommit=True)
     try:
@@ -771,7 +828,7 @@ def test_two_steps_run_in_order_with_one_evidence(project: Path) -> None:
 
 def test_ordinary_opening_never_migrates(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # A newer file than this build knows is refused, even when it is a valid migrated project.
-    run(project, TEST_V2, AUTO)
+    run(project, TEST_A, AUTO)
     state = file_state(project)
     with pytest.raises(UnsupportedContent) as future:
         open_project(project, lock=held(project))
@@ -783,17 +840,17 @@ def test_older_file_is_refused_by_open_project_and_left_alone(
     created_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = created_project()
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)
     state = file_state(path)
     with pytest.raises(UnsupportedContent) as older:
         open_project(path, lock=held(path))
     assert older.value.code is ErrorCode.MIGRATION_REQUIRED
-    assert file_state(path) == state and read_header(path).user_version == 1
+    assert file_state(path) == state and read_header(path).user_version == V_BASE
 
 
 def test_production_migration_has_nothing_to_do(project: Path) -> None:
     state = file_state(project)
-    assert migrate_project(project, lock=held(project)) == MigrationResult(1, 1, ())
+    assert migrate_project(project, lock=held(project)) == MigrationResult(V_BASE, V_BASE, ())
     assert file_state(project) == state
 
 
@@ -801,9 +858,7 @@ def test_production_migration_has_nothing_to_do(project: Path) -> None:
 
 
 def test_failure_in_the_middle_of_ddl_rolls_back(project: Path) -> None:
-    broken = MigrationRegistry(
-        (Migration(1, 2, "test_broken", (*V2_STEP.statements[:2], "CREATE TABLE roto (")),), source_checks=(V1_CHECK,)
-    )
+    broken = chain(Migration(V_BASE, V_A, "test_broken", (*STEP_A.statements[:2], "CREATE TABLE roto (")))
     evidence = AUTO
     refused(project, lambda: run(project, broken, evidence), InternalError, ErrorCode.SQL_ERROR)
 
@@ -818,7 +873,7 @@ def test_verification_failure_before_commit_rolls_back(project: Path, monkeypatc
 
     monkeypatch.setattr(migrations, "_require_schema", failing)
     evidence = AUTO
-    refused(project, lambda: run(project, TEST_V2, evidence), IntegrityError, ErrorCode.MIGRATION_VERIFICATION_FAILED)
+    refused(project, lambda: run(project, TEST_A, evidence), IntegrityError, ErrorCode.MIGRATION_VERIFICATION_FAILED)
 
 
 def test_deferred_foreign_key_violation_is_caught_before_commit(project: Path) -> None:
@@ -859,7 +914,7 @@ def test_interrupted_step_rolls_back(
 
     monkeypatch.setattr(WriteTransaction, "execute", interrupting)
     evidence = AUTO
-    refused(project, lambda: run(project, TEST_V2, evidence), interrupt, None)
+    refused(project, lambda: run(project, TEST_A, evidence), interrupt, None)
     assert calls["n"] >= 2  # the first DDL statement had run before the interruption
 
 
@@ -874,24 +929,24 @@ def test_a_failed_later_step_keeps_the_last_committed_version(project: Path, mon
     monkeypatch.setattr(WriteTransaction, "execute", failing_step_3)
     before = data(project)
     with pytest.raises(RuntimeError) as caught:
-        run(project, TEST_V3, AUTO)
+        run(project, TEST_B, AUTO)
     monkeypatch.undo()
-    assert "migration reached_version=2 failed_step=test_add_memo_link" in caught.value.__notes__
+    assert f"migration reached_version={V_A} failed_step=test_add_memo_link" in caught.value.__notes__
     after = data(project)
-    assert after["version"] == 2 and tuple(after["schema"]) == TEST_V3.expected_schema(2)  # step 2 committed only
+    assert after["version"] == V_A and tuple(after["schema"]) == TEST_B.expected_schema(V_A)  # first step only
     assert after["quotations"] == before["quotations"] and after["codings"] == before["codings"]
 
 
 def test_unexpected_starting_version_inside_the_step(project: Path) -> None:
-    store, _project_id = migrations._open_for_migration(project, TEST_V3, lock=held(project), policy=POLICY)
+    store, _project_id = migrations._open_for_migration(project, TEST_B, lock=held(project), policy=POLICY)
     try:
         with pytest.raises(IntegrityError) as caught:
-            migrations._apply_step(store, TEST_V3, V3_STEP, evidence=None, first=False)
+            migrations._apply_step(store, TEST_B, STEP_B, evidence=None, first=False)
     finally:
         store.close()
     assert caught.value.code is ErrorCode.MIGRATION_PRECONDITION_FAILED
-    assert caught.value.detail == {"reason": "user_version", "found": 1, "expected": 2}
-    assert read_header(project).user_version == 1
+    assert caught.value.detail == {"reason": "user_version", "found": V_BASE, "expected": V_A}
+    assert read_header(project).user_version == V_BASE
 
 
 # --- source preconditions -----------------------------------------------------------------------------------------
@@ -907,10 +962,10 @@ def tamper(path: Path, *statements: str) -> None:
 
 
 def test_future_version_is_refused(project: Path) -> None:
-    run(project, TEST_V3, AUTO)
+    run(project, TEST_B, AUTO)
     state = file_state(project)
     with pytest.raises(UnsupportedContent) as caught:
-        run(project, TEST_V2, None)
+        run(project, TEST_A, None)
     assert caught.value.code is ErrorCode.FUTURE_SCHEMA_VERSION
     assert file_state(project) == state
 
@@ -918,15 +973,15 @@ def test_future_version_is_refused(project: Path) -> None:
 def test_unexpected_source_schema_is_refused(project: Path) -> None:
     tamper(project, "CREATE TABLE extra (x TEXT)")
     evidence = AUTO
-    error = refused(project, lambda: run(project, TEST_V2, evidence), IntegrityError, ErrorCode.SCHEMA_MISMATCH)
+    error = refused(project, lambda: run(project, TEST_A, evidence), IntegrityError, ErrorCode.SCHEMA_MISMATCH)
     assert error.detail["reason"] == "source_schema"
 
 
 def test_version_number_without_its_schema_is_refused(project: Path) -> None:
-    tamper(project, "PRAGMA user_version = 2")  # claims v2, holds v1: a newer number never loosens the check
+    tamper(project, f"PRAGMA user_version = {V_A}")  # claims the next version, holds the old schema
     state = file_state(project)
     with pytest.raises(IntegrityError) as caught:
-        run(project, TEST_V3, AUTO)
+        run(project, TEST_B, AUTO)
     assert caught.value.code is ErrorCode.SCHEMA_MISMATCH
     assert file_state(project) == state
 
@@ -935,7 +990,7 @@ def test_foreign_key_inconsistency_is_refused(project: Path) -> None:
     tamper(project, "DELETE FROM code WHERE parent_id IS NOT NULL")  # foreign keys OFF: its coding now dangles
     state = file_state(project)
     with pytest.raises(IntegrityError) as caught:
-        run(project, TEST_V2, AUTO)
+        run(project, TEST_A, AUTO)
     assert caught.value.code is ErrorCode.DATABASE_CORRUPT
     assert caught.value.detail == {"check": "foreign_key_check", "violations": 1}
     assert file_state(project) == state
@@ -957,14 +1012,14 @@ def test_hot_journal_is_never_recovered_for_migration(project: Path, snapshot: S
     held(crashed)  # nobody else owns the crashed copy, yet its journal is refused
     before = snapshot(project.parent)
     with pytest.raises(StorageError) as caught:
-        run(crashed, TEST_V2, None)
+        run(crashed, TEST_A, None)
     assert caught.value.code is ErrorCode.RECOVERY_REQUIRED
     assert snapshot(project.parent) == before
 
 
 def test_policy_is_the_hardened_project_policy(project: Path) -> None:
     store, _ = migrations._open_for_migration(
-        project, TEST_V2, lock=held(project), policy=ConnectionPolicy(busy_timeout_ms=50)
+        project, TEST_A, lock=held(project), policy=ConnectionPolicy(busy_timeout_ms=50)
     )
     try:
         with store.read() as read:
@@ -982,10 +1037,10 @@ def test_policy_is_the_hardened_project_policy(project: Path) -> None:
 def test_errors_hold_no_content_or_paths(project: Path, secret_strings: tuple[str, ...]) -> None:
     errors: list[AppError] = []
     attempts: list[Callable[[], object]] = [
-        lambda: with_evidence(project, TEST_V2, None),
-        lambda: run(project, MigrationRegistry((V2_STEP,))),  # no source check for v1
+        lambda: with_evidence(project, TEST_A, None),
+        lambda: run(project, chain(STEP_A, checks=())),  # no source check for the starting version
         lambda: run(project, registry_with("CREATE TABLE roto ("), AUTO),
-        lambda: run(project.with_name("falta.aspicio"), TEST_V2, None),
+        lambda: run(project.with_name("falta.aspicio"), TEST_A, None),
     ]
     for attempt in attempts:
         try:
@@ -994,7 +1049,7 @@ def test_errors_hold_no_content_or_paths(project: Path, secret_strings: tuple[st
             errors.append(exc)
     tamper(project, f'CREATE TABLE "{SECRET_CODE}" ("{SECRET_TEXT}" TEXT)')
     try:
-        run(project, TEST_V2, AUTO)
+        run(project, TEST_A, AUTO)
     except AppError as exc:
         errors.append(exc)
     assert len(errors) == 5
@@ -1010,6 +1065,6 @@ def test_a_migration_never_recomputes_nfc_stable(project: Path) -> None:
     stays exactly as stored through a migration, and no check reports it."""
     tamper(project, "UPDATE source_revision SET nfc_stable = 1 - nfc_stable")
     before = data(project)["revisions"]
-    assert run(project, TEST_V2).to_version == 2
+    assert run(project, TEST_A).to_version == V_A
     after = data(project)["revisions"]
     assert after == before and [r.nfc_stable for r in after] == [r.nfc_stable for r in before]
