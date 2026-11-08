@@ -128,6 +128,7 @@ BUSY: Final = {
     "ExportCodebook": "Exportando el libro de c\u00f3digos\u2026",
     "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
     "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
+    "LoadCodeRetrieval": "Buscando las citas codificadas\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -352,3 +353,45 @@ def busy_text(running: str | None, first_queued: str | None, queued: int) -> str
     if first_queued is not None:
         return f"{first_queued} (en espera)"
     return ""
+
+
+# --- retrieval by code, optionally with subcodes (Stage 6b) ---------------------------------------------------------
+
+INCLUDE_SUBCODES: Final = "Incluir subc\u00f3digos"
+RETRIEVAL_HIERARCHY_DAMAGED: Final = (
+    "La jerarqu\u00eda de c\u00f3digos del proyecto est\u00e1 da\u00f1ada (un c\u00f3digo sin superior o un ciclo). "
+    "No se muestran resultados parciales; compruebe la integridad del proyecto."
+)
+CATEGORY_NOT_APPLIED: Final = "categor\u00eda: no se aplica directamente"
+
+
+def retrieval_counts_text(
+    total: int, direct: int, subcode_only: int, matching_codings: int, *, include_subcodes: bool, codable: bool
+) -> str:
+    """The result counts under "Citas codificadas": distinct quotations and matching codings (never mixed up)."""
+    if include_subcodes:
+        text = (
+            f"Citas: {total} (directas: {direct}; solo por subc\u00f3digos: {subcode_only})"
+            f" \u00b7 Codificaciones coincidentes: {matching_codings}"
+        )
+    else:
+        text = f"Citas: {total} \u00b7 Codificaciones: {matching_codings}"
+    return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
+
+
+def retrieval_match_text(matches: list[tuple[bool, tuple[str, ...]]]) -> str:
+    """Which codings matched: ``(is_direct, path)`` per coding; a subcode shows its path below the selected code."""
+    separator = " \u203a "
+    parts = [
+        f"{path[0]} (directa)" if direct else f"{separator.join(path[1:])} (subc\u00f3digo)" for direct, path in matches
+    ]
+    return "Coincide: " + "; ".join(parts)
+
+
+def retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """A refused or failed retrieval: no (partial) result is shown."""
+    if error.category == "internal":
+        return f"Error interno inesperado; no se pudieron buscar las citas. ({error.code})"
+    if error.code == "INVALID_STORED_RECORD" and reason == "code_hierarchy":
+        return f"{RETRIEVAL_HIERARCHY_DAMAGED} ({error.code})"
+    return refusal_text(error.code, reason, None)

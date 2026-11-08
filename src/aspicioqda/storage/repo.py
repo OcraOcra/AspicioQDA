@@ -23,7 +23,7 @@ The only other changes to stored rows are narrow: ``delete_coding`` removes one 
 ``update_code`` changes one code's name, description, colour and parent (Stage 5.8).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from typing import Any, Final
 
@@ -86,6 +86,25 @@ _CODE_COLUMNS: Final = (
     "id, parent_id, name, color, description, is_codable, created_at, created_by, modified_at, modified_by"
 )
 _CODING_COLUMNS: Final = "id, quotation_id, code_id, created_at, created_by"
+
+#: Most ids bound in one ``IN (...)`` statement by the batch readers; longer id lists are read in several statements
+#: whose rows are merged and ordered afterwards (Stage 6b). Far below SQLite's limit on bound parameters.
+QUERY_CHUNK: Final = 400
+
+
+def _placeholders(count: int) -> str:
+    """``count`` positional parameter marks; fixed text, the values are always bound."""
+    return ",".join("?" * count)
+
+
+def _chunked(values: Sequence[str], size: int | None) -> Iterator[list[str]]:
+    """The distinct values (first occurrence kept) in groups of at most ``size`` (default ``QUERY_CHUNK``)."""
+    width = QUERY_CHUNK if size is None else size
+    if width < 1:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "chunk_size"})
+    distinct = list(dict.fromkeys(values))
+    for start in range(0, len(distinct), width):
+        yield distinct[start : start + width]
 
 
 # --- guards -------------------------------------------------------------------------------------------------------
@@ -455,6 +474,28 @@ def list_quotations_for_code(q: Reader, code_id: CodeId) -> list[Quotation]:
     return [_load("quotation", row, _quotation) for row in rows]
 
 
+def list_quotations_by_ids(
+    q: Reader, quotation_ids: Sequence[QuotationId], *, chunk: int | None = None
+) -> list[Quotation]:
+    """The listed quotations in the order of ``list_quotations_for_code``: documents by creation time then id, then
+    start, end and quotation id (Stage 6b).
+
+    Read-only. The ids are read in statements of at most ``QUERY_CHUNK`` ids (``chunk`` overrides it for tests) and the
+    rows are merged and ordered afterwards, so the result does not depend on how the ids were split; a repeated id is
+    read once and an id that does not exist is simply absent. Quotations bound to an older revision are included as
+    stored: nothing is re-anchored or filtered.
+    """
+    found: list[Quotation] = []
+    for ids in _chunked(quotation_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT {_QUOTATION_COLUMNS} FROM quotation WHERE id IN ({_placeholders(len(ids))})", tuple(ids)
+        )
+        found.extend(_load("quotation", row, _quotation) for row in rows)
+    created = {str(row[0]): str(row[1]) for row in _reader(q).query("SELECT id, created_at FROM document")}
+    found.sort(key=lambda x: (created.get(x.document_id, ""), x.document_id, x.anchor.start, x.anchor.end, x.id))
+    return found
+
+
 # --- codes and codings ----------------------------------------------------------------------------------------------
 
 
@@ -632,3 +673,33 @@ def list_codings_for_document(q: Reader, document_id: DocumentId) -> list[Coding
         (document_id,),
     )
     return [_load("coding", row, _coding) for row in rows]
+
+
+def list_codings_for_codes(q: Reader, code_ids: Sequence[CodeId], *, chunk: int | None = None) -> list[Coding]:
+    """The codings that apply any of ``code_ids`` (each coding once), by creation time then id (Stage 6b).
+
+    Read-only; ids are read in chunks as in ``list_quotations_by_ids`` and the merged rows are ordered afterwards, so
+    the result is the same however the ids are split. Codes without codings contribute nothing.
+    """
+    found: list[Coding] = []
+    for ids in _chunked(code_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT {_CODING_COLUMNS} FROM coding WHERE code_id IN ({_placeholders(len(ids))})", tuple(ids)
+        )
+        found.extend(_load("coding", row, _coding) for row in rows)
+    found.sort(key=lambda c: (c.created_at, c.id))
+    return found
+
+
+def list_codings_for_quotations(
+    q: Reader, quotation_ids: Sequence[QuotationId], *, chunk: int | None = None
+) -> list[Coding]:
+    """Every coding of the listed quotations (each coding once), by creation time then id (Stage 6b)."""
+    found: list[Coding] = []
+    for ids in _chunked(quotation_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT {_CODING_COLUMNS} FROM coding WHERE quotation_id IN ({_placeholders(len(ids))})", tuple(ids)
+        )
+        found.extend(_load("coding", row, _coding) for row in rows)
+    found.sort(key=lambda c: (c.created_at, c.id))
+    return found

@@ -42,6 +42,15 @@ code's colour in words. "Nuevo subc\u00f3digo", "Editar c\u00f3digo" (name, desc
 (keeping the selection), the coded quotations and the displayed quotations' code names reload. Codes that are not
 codable cannot be applied.
 
+**Retrieval by code (Stage 6b).** The "Citas codificadas" panel lists the quotations of the selected code
+(``app.retrieval.retrieve_by_code``): each distinct quotation once, with the matching codings marked as direct or
+as a subcode (with its path below the selected code) and the counts above the list. "Incluir subc\u00f3digos"
+(off by default, session state only, reset when the project closes) adds the codings of every descendant code; a
+damaged code hierarchy refuses the retrieval (nothing partial is shown). A reply is applied only if the selected
+code **and** the toggle still equal the request's, so a late reply never replaces a newer selection or toggle
+state. Navigation, removal of a coding and the highlights work as before. Retrieval by document, group or
+attribute is not part of this panel (the rest of A9).
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
@@ -56,6 +65,7 @@ from PySide6.QtCore import QEventLoop, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -76,6 +86,7 @@ from PySide6.QtWidgets import (
 
 from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
+from aspicioqda.app.retrieval import CodeRetrieval, MatchedCoding, MatchKind
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
@@ -98,7 +109,7 @@ from aspicioqda.ui.worker import (
     ExportResults,
     ImportDocument,
     LoadAuthors,
-    LoadCodedQuotations,
+    LoadCodeRetrieval,
     LoadCodes,
     LoadDocument,
     LoadDocuments,
@@ -335,6 +346,8 @@ class MainWindow(QMainWindow):
         self._acting_author: AuthorId | None = None
         #: The coded quotations listed for the selected code, by quotation id (Stage 5.7).
         self._coded: dict[str, QuotationView] = {}
+        #: The codings that matched for each listed quotation (Stage 6b).
+        self._coded_matches: dict[str, tuple[MatchedCoding, ...]] = {}
         self._document_names: dict[str, str] = {}
         #: The quotation the user last asked to navigate to: (document id, quotation id). Only the latest request
         #: counts; it is applied once that document is shown from its most recent load.
@@ -369,6 +382,12 @@ class MainWindow(QMainWindow):
         self.codes.setObjectName("codes")
         self.coded_quotations = QListWidget()
         self.coded_quotations.setObjectName("codedQuotations")
+        self.coded_quotations.setWordWrap(True)  # Stage 6b: the match description must not be cut off
+        self.include_subcodes = QCheckBox(messages.INCLUDE_SUBCODES)  # Stage 6b: unchecked by default, session only
+        self.include_subcodes.setObjectName("includeSubcodes")
+        self.coded_counts = QLabel("")
+        self.coded_counts.setObjectName("codedCounts")
+        self.coded_counts.setWordWrap(True)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -378,6 +397,9 @@ class MainWindow(QMainWindow):
             ("Citas codificadas", self.coded_quotations),
         ):
             right_layout.addWidget(QLabel(title))
+            if widget is self.coded_quotations:
+                right_layout.addWidget(self.include_subcodes)
+                right_layout.addWidget(self.coded_counts)
             right_layout.addWidget(widget)
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -435,6 +457,7 @@ class MainWindow(QMainWindow):
         self.codes.currentItemChanged.connect(self._code_selected)
         self.coded_quotations.currentItemChanged.connect(lambda *_args: self._update_actions())
         self.coded_quotations.itemActivated.connect(self._coded_activated)  # double-click or Enter
+        self.include_subcodes.toggled.connect(self._include_subcodes_toggled)
         self.author_combo.currentIndexChanged.connect(self._author_chosen)
 
         self.worker = SessionWorker()
@@ -564,6 +587,7 @@ class MainWindow(QMainWindow):
         self.action_quote.setEnabled(free and is_open and faithful)
         self.action_quote_code.setEnabled(free and is_open and faithful and code is not None and code.is_codable)
         self.author_combo.setEnabled(free and is_open and self.author_combo.count() > 0)
+        self.include_subcodes.setEnabled(not self._closing and is_open and code is not None)  # a read
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -619,6 +643,11 @@ class MainWindow(QMainWindow):
         self._quotations = {}
         self._acting_author = None
         self._coded = {}
+        self._coded_matches = {}
+        self.include_subcodes.blockSignals(True)
+        self.include_subcodes.setChecked(False)  # the toggle is session state: a new project starts unchecked
+        self.include_subcodes.blockSignals(False)
+        self.coded_counts.setText("")
         self._document_names = {}
         self._target = None
         for widget in (self.documents, self.document_quotations, self.coded_quotations):
@@ -956,31 +985,85 @@ class MainWindow(QMainWindow):
         self.coded_quotations.clear()
         self.coded_quotations.blockSignals(False)
         self._coded = {}
+        self._coded_matches = {}
+        self.coded_counts.setText("")
         self._update_actions()
         if current is not None:
             self._reload_coded(CodeId(str(current.data(0, ID_ROLE))))
 
     def _reload_coded(self, code_id: CodeId) -> None:
-        self._submit(LoadCodedQuotations(code_id), lambda value: self._coded_loaded(code_id, value))
+        include = self.include_subcodes.isChecked()
+        self._submit(
+            LoadCodeRetrieval(code_id, include),
+            lambda value: self._coded_loaded(code_id, include, value),
+            lambda error: self._retrieval_failed(code_id, include, error),
+        )
 
-    def _coded_loaded(self, code_id: CodeId, value: object) -> bool:
-        if self.codes.current_code_id() != code_id:
-            return False
-        assert isinstance(value, tuple)
+    def _retrieval_is_current(self, code_id: CodeId, include: bool) -> bool:
+        """A retrieval reply counts only for the selected code and toggle state it was requested for (latest wins)."""
+        return self.codes.current_code_id() == code_id and self.include_subcodes.isChecked() == include
+
+    def _clear_coded(self) -> None:
+        self.coded_quotations.blockSignals(True)
+        self.coded_quotations.clear()
+        self.coded_quotations.blockSignals(False)
+        self._coded = {}
+        self._coded_matches = {}
+        self.coded_counts.setText("")
+
+    def _coded_loaded(self, code_id: CodeId, include: bool, value: object) -> bool:
+        if not self._retrieval_is_current(code_id, include):
+            return False  # the selection or the toggle changed meanwhile: this reply is obsolete
+        assert isinstance(value, CodeRetrieval)
         keep = self._selected_id(self.coded_quotations)
         self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
         self._coded = {}
-        for view in value:
-            assert isinstance(view, QuotationView)
+        self._coded_matches = {}
+        for item in value.quotations:
+            view = item.view
             self._coded[view.quotation_id] = view
+            self._coded_matches[view.quotation_id] = item.matched
             name = self._document_names.get(view.document_id, "")
-            self.coded_quotations.addItem(_item(f"{name} \u00b7 {_quotation_label(view)}", view.quotation_id))
+            text = f"{name} \u00b7 {_quotation_label(view)}"
+            if include:
+                matches = [(m.match is MatchKind.DIRECT, m.path) for m in item.matched]
+                text += f"\n{messages.retrieval_match_text(matches)}"
+            row = _item(text, view.quotation_id)
+            row.setToolTip(text)
+            self.coded_quotations.addItem(row)
             if view.quotation_id == keep:
                 self.coded_quotations.setCurrentRow(self.coded_quotations.count() - 1)
         self.coded_quotations.blockSignals(False)
+        self.coded_counts.setText(
+            messages.retrieval_counts_text(
+                value.total_quotations,
+                value.direct_quotations,
+                value.subcode_only_quotations,
+                value.matching_codings,
+                include_subcodes=include,
+                codable=value.is_codable,
+            )
+        )
         self._update_actions()
         return True
+
+    def _retrieval_failed(self, code_id: CodeId, include: bool, error: ErrorInfo) -> None:
+        """A refused retrieval (for example a damaged hierarchy): no outdated or partial result stays on screen."""
+        if not self._retrieval_is_current(code_id, include):
+            return
+        self._clear_coded()
+        self._update_actions()
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.retrieval_error_text(error, error.reason)
+        )
+
+    def _include_subcodes_toggled(self, _checked: bool) -> None:
+        self._clear_coded()  # results of the other setting must not stay on screen while the new ones are loading
+        self._update_actions()
+        code = self.codes.current_code_id()
+        if code is not None and self._project_open and not self._closing:
+            self._reload_coded(CodeId(code))
 
     # --- navigation from coded results to the source passage (Stage 5.7) ---------------------------------------------
 

@@ -48,6 +48,7 @@ from aspicioqda.app.queries import (
     list_documents,
     quotations_by_document,
 )
+from aspicioqda.app.retrieval import CodeRetrieval, retrieve_by_code
 from aspicioqda.app.session import BackupOutcome, BackupWarning, ProjectSession, SessionOpened, SessionRefusal
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId
@@ -151,6 +152,14 @@ class LoadCodedQuotations:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadCodeRetrieval:
+    """Stage 6b: the quotations of ``code_id``, optionally with its subcodes (a read; replies ``CodeRetrieval``)."""
+
+    code_id: CodeId
+    include_subcodes: bool
+
+
+@dataclass(frozen=True, slots=True)
 class LoadAuthors:
     pass
 
@@ -197,6 +206,7 @@ type Request = (
     | ApplyCode
     | RemoveCoding
     | LoadCodedQuotations
+    | LoadCodeRetrieval
     | LoadAuthors
     | SelectAuthor
     | AddAuthor
@@ -397,6 +407,9 @@ class SessionWorker(QThread):
                 return removal
             case LoadCodedQuotations():
                 return coded_quotations(self._require(), request.code_id)
+            case LoadCodeRetrieval():
+                retrieval: CodeRetrieval = retrieve_by_code(self._require(), request.code_id, request.include_subcodes)
+                return retrieval
             case LoadAuthors():
                 return list_authors(self._require())
             case SelectAuthor():
