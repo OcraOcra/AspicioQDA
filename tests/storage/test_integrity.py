@@ -143,7 +143,7 @@ def check(lock_for: LockFor) -> Iterator[Callable[[Path, str], IntegrityReport]]
     stores: list[ProjectStore] = []
 
     def run(path: Path, level: str) -> IntegrityReport:
-        store = open_existing(path, max_user_version=1, lock=lock_for(path))
+        store = open_existing(path, max_user_version=schema.CURRENT_SCHEMA_VERSION, lock=lock_for(path))
         stores.append(store)
         return check_full(store) if level == "full" else check_fast(store)
 
@@ -467,7 +467,7 @@ def _root(path: Path, name: str) -> int:
 def test_page_corruption(sample: Sample, check: Callable[[Path, str], IntegrityReport], lock_for: LockFor) -> None:
     _flip(sample.path, _root(sample.path, "author"), 0, 0x00)  # not a valid b-tree page type
     for level in ("fast", "full"):
-        store = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
+        store = open_existing(sample.path, max_user_version=schema.CURRENT_SCHEMA_VERSION, lock=lock_for(sample.path))
         try:
             report = check_full(store) if level == "full" else check_fast(store)
             # SQLite aborts the check on this page: reported, and the connection is not trusted any more.
@@ -504,14 +504,14 @@ def test_unexpected_schema_stops_the_check(sample: Sample, check: Callable[[Path
 
 
 def test_unreadable_databases_raise_typed_errors(sample: Sample, lock_for: LockFor) -> None:
-    store = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
+    store = open_existing(sample.path, max_user_version=schema.CURRENT_SCHEMA_VERSION, lock=lock_for(sample.path))
     store.close()
     with pytest.raises(StorageError) as closed:
         check_full(store)
     assert closed.value.code is ErrorCode.CONNECTION_UNUSABLE
     _flip(sample.path, 1, 100, 0x00)  # the schema table's own page: nothing can be read
     with pytest.raises(IntegrityError) as broken:
-        damaged = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
+        damaged = open_existing(sample.path, max_user_version=schema.CURRENT_SCHEMA_VERSION, lock=lock_for(sample.path))
         try:
             check_full(damaged)
         finally:
@@ -574,7 +574,7 @@ def test_reports_and_errors_hold_no_content(
     errors: list[AppError] = []
     _flip(sample.path, 1, 100, 0x00)
     try:
-        store = open_existing(sample.path, max_user_version=1, lock=lock_for(sample.path))
+        store = open_existing(sample.path, max_user_version=schema.CURRENT_SCHEMA_VERSION, lock=lock_for(sample.path))
         try:
             check_full(store)
         finally:
@@ -634,10 +634,20 @@ def shape(report: IntegrityReport) -> Shape:
 
 
 @pytest.fixture
-def golden(created_project: ProjectFactory, lock_for: LockFor) -> Path:
-    """A schema-v1 project with fixed ids and text: two documents, a quotation, four codes, one coding."""
-    path = created_project()
-    store = open_project(path, lock=lock_for(path))
+def golden(created_v1_project: ProjectFactory, lock_for: LockFor) -> Path:
+    """A genuine schema-v1 project with fixed ids and text: two documents, a quotation, four codes, one coding.
+
+    Built by ``create_v1_project`` and filled through ``open_project`` while the current version is named v1 (the
+    patch is undone before the fixture returns), so it stays a v1 project after production moves to a later schema.
+    """
+    path = created_v1_project()
+    patch = pytest.MonkeyPatch()  # private: ``undo`` below restores only this patch, never the test's own
+    patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 1)
+    try:
+        store = open_project(path, lock=lock_for(path))
+    except BaseException:
+        patch.undo()
+        raise
     try:
         doc1 = Document(G_DOC1, "Entrevista", "", T, A, T, A)
         raw = G_TEXT.encode("utf-8")
@@ -668,6 +678,7 @@ def golden(created_project: ProjectFactory, lock_for: LockFor) -> Path:
             repo.insert_coding(tx, Coding(G_CODING, G_QUO, G_ROOT, T, A))
     finally:
         store.close()
+        patch.undo()
     return path
 
 
@@ -1023,9 +1034,15 @@ GOLDEN_REPORTS: dict[str, tuple[Shape, Shape, Shape]] = {
 
 
 def _golden_shapes(path: Path, lock_for: LockFor) -> tuple[Shape, Shape, Shape]:
-    """The three reports of one file: ``check_fast``, ``check_full`` and ``check_full_v1``, each on a fresh opening."""
+    """The three reports of one file, each on a fresh opening: the fast and the full check of schema v1 (what
+    ``check_fast`` and ``check_full`` ran while v1 was the current version) and ``check_full_v1``."""
+    runs: tuple[Callable[[ProjectStore], IntegrityReport], ...] = (
+        lambda store: integrity._run(store, "fast", skip_open_checks=False, version=1),
+        lambda store: integrity._run(store, "full", skip_open_checks=False, version=1),
+        integrity.check_full_v1,
+    )
     shapes: list[Shape] = []
-    for run in (check_fast, check_full, integrity.check_full_v1):
+    for run in runs:
         store = open_existing(path, max_user_version=1, lock=lock_for(path))
         try:
             shapes.append(shape(run(store)))
@@ -1065,14 +1082,16 @@ def test_check_full_v1_stays_pinned_to_v1_when_the_current_version_moves(
     copy = _damaged_copy(golden, tmp_path, name)
     store = open_existing(copy, max_user_version=1, lock=lock_for(copy))
     try:
-        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)  # as if a later schema had been introduced
+        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", schema.CURRENT_SCHEMA_VERSION + 1)  # a later schema
         assert shape(integrity.check_full_v1(store)) == GOLDEN_REPORTS[name][2]
     finally:
         monkeypatch.undo()
         store.close()
 
 
-@pytest.mark.parametrize("version", [0, 2, 3, -1, 99, True, 1.0, "1", None])
+@pytest.mark.parametrize(
+    "version", [0, schema.CURRENT_SCHEMA_VERSION + 1, schema.CURRENT_SCHEMA_VERSION + 2, -1, 99, True, 1.0, "1", None]
+)
 def test_unsupported_versions_are_refused_and_never_read_as_v1(golden: Path, lock_for: LockFor, version: Any) -> None:
     store = open_existing(golden, max_user_version=1, lock=lock_for(golden))
     try:
@@ -1095,7 +1114,7 @@ def test_the_current_version_checkers_refuse_a_version_without_checks(
     """With ``skip_open_checks`` the schema comparison is skipped; the version must still be refused, not read as v1."""
     store = open_existing(golden, max_user_version=1, lock=lock_for(golden))
     try:
-        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+        monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", schema.CURRENT_SCHEMA_VERSION + 1)
         with pytest.raises(ValueError):
             check_fast(store, skip_open_checks=skip_open_checks)
         with pytest.raises(ValueError):

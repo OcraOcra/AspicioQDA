@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from tests.storage.migration_support import NOTE_STATEMENTS, V_A, V_BASE, chain, single_step
 
 from aspicioqda.domain.errors import AppError, ErrorCode, IntegrityError, InternalError, StorageError
 from aspicioqda.domain.ids import AuthorId, ProjectId
@@ -26,7 +27,6 @@ from aspicioqda.storage import migrations, project_file, schema
 from aspicioqda.storage.connection import PROJECT_POLICY, open_existing
 from aspicioqda.storage.fsops import FileIdentity
 from aspicioqda.storage.header import companion_path, find_sidecars
-from aspicioqda.storage.integrity import check_full_v1
 from aspicioqda.storage.locking import (
     ProjectLock,
     acquire_project_lock,
@@ -34,7 +34,7 @@ from aspicioqda.storage.locking import (
     host_id_for,
     lock_path_for,
 )
-from aspicioqda.storage.migrations import Migration, MigrationRegistry, migrate_project
+from aspicioqda.storage.migrations import migrate_project
 from aspicioqda.storage.project_file import create_project, open_project
 
 if sys.platform != "win32":  # pragma: no cover
@@ -228,7 +228,7 @@ def test_a_store_in_a_transaction_keeps_its_lock_when_the_block_fails(project: P
 def test_opening_without_the_right_lock_is_refused(project: Path, folder: Path) -> None:
     before = project.read_bytes()
     refused(lambda: open_project(project, lock=None), ErrorCode.LOCK_REQUIRED, "missing")  # type: ignore[arg-type]
-    refused(lambda: open_existing(project, lock="x", max_user_version=1), ErrorCode.LOCK_REQUIRED, "missing")  # type: ignore[arg-type]
+    refused(lambda: open_existing(project, lock="x", max_user_version=V_BASE), ErrorCode.LOCK_REQUIRED, "missing")  # type: ignore[arg-type]
     with acquire_project_lock(folder / "otro.aspicio", retry_seconds=0) as other:
         refused(lambda: open_project(project, lock=other), ErrorCode.LOCK_REQUIRED, "wrong_project")
     released = acquire_project_lock(project, retry_seconds=0)
@@ -421,10 +421,8 @@ def test_refused_openings_leak_no_handles(project: Path) -> None:
 
 # --- migration under the lock ---------------------------------------------------------------------------------------
 
-TEST_V2: Final = MigrationRegistry(
-    (Migration(1, 2, "test_add_note", ("CREATE TABLE note (id TEXT PRIMARY KEY NOT NULL) STRICT",)),),
-    source_checks=((1, check_full_v1),),
-)
+#: A synthetic one-step chain on top of production's newest version (``V_BASE``): versions are relative.
+TEST_NEXT: Final = chain(single_step("test_add_note", *NOTE_STATEMENTS))
 
 
 def test_migration_requires_the_matching_lock(project: Path, folder: Path) -> None:
@@ -432,14 +430,14 @@ def test_migration_requires_the_matching_lock(project: Path, folder: Path) -> No
     refused(lambda: migrate_project(project, lock=None), ErrorCode.LOCK_REQUIRED, "missing")  # type: ignore[arg-type]
     with acquire_project_lock(folder / "otro.aspicio", retry_seconds=0) as other:
         refused(
-            lambda: migrations._migrate(project, TEST_V2, lock=other, policy=PROJECT_POLICY),
+            lambda: migrations._migrate(project, TEST_NEXT, lock=other, policy=PROJECT_POLICY),
             ErrorCode.LOCK_REQUIRED,
             "wrong_project",
         )
     released = acquire_project_lock(project, retry_seconds=0)
     released.release()
     refused(
-        lambda: migrations._open_for_migration(project, TEST_V2, lock=released, policy=PROJECT_POLICY),
+        lambda: migrations._open_for_migration(project, TEST_NEXT, lock=released, policy=PROJECT_POLICY),
         ErrorCode.LOCK_REQUIRED,
         "released",
     )
@@ -448,25 +446,23 @@ def test_migration_requires_the_matching_lock(project: Path, folder: Path) -> No
 
 def test_migration_runs_under_the_lock_and_returns_it_unused(project: Path) -> None:
     with acquire_project_lock(project, retry_seconds=0) as lock:
-        assert migrate_project(project, lock=lock) == migrations.MigrationResult(1, 1, ())
-        result = migrations._migrate(project, TEST_V2, lock=lock, policy=PROJECT_POLICY)
-        assert result.to_version == 2
+        assert migrate_project(project, lock=lock) == migrations.MigrationResult(V_BASE, V_BASE, ())
+        result = migrations._migrate(project, TEST_NEXT, lock=lock, policy=PROJECT_POLICY)
+        assert result.to_version == V_A
         assert lock.held and lock.open_stores == 0  # the migration store was closed; the caller keeps the lock
 
 
 def test_failed_migration_keeps_the_lock_and_closes_its_store(project: Path) -> None:
-    broken = MigrationRegistry(
-        (Migration(1, 2, "test_broken", ("CREATE TABLE roto (",)),), source_checks=((1, check_full_v1),)
-    )
+    broken = chain(single_step("test_broken", "CREATE TABLE roto ("))
     with acquire_project_lock(project, retry_seconds=0) as lock:
         with pytest.raises(InternalError):
             migrations._migrate(project, broken, lock=lock, policy=PROJECT_POLICY)
         assert lock.held and lock.open_stores == 0
-        assert schema.CURRENT_SCHEMA_VERSION == 1 and migrations.PRODUCTION_MIGRATIONS.latest == 1
+        assert schema.CURRENT_SCHEMA_VERSION == V_BASE == migrations.PRODUCTION_MIGRATIONS.latest
 
 
 def test_ordinary_opening_still_never_migrates(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)
     before = project.read_bytes()
     with acquire_project_lock(project, retry_seconds=0) as lock:
         refused(lambda: open_project(project, lock=lock), ErrorCode.MIGRATION_REQUIRED)

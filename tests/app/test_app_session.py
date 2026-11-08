@@ -140,7 +140,7 @@ def test_storage_refusals_are_typed_and_nothing_is_recovered_or_migrated(
         elif setup == "future":
             raw_sql(project_path, "PRAGMA user_version = 7")
         else:
-            monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+            monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", schema.CURRENT_SCHEMA_VERSION + 1)  # older file
     before = project_path.read_bytes() if project_path.exists() else None
     refusal = refused(ProjectSession.open(project_path)).refusal
     assert refusal.kind is kind

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from tests.storage.migration_support import V_A, V_BASE, chain, single_step
 
 from aspicioqda.domain.errors import AppError, ErrorCode, StorageError
 from aspicioqda.domain.ids import new_id
@@ -29,9 +30,9 @@ from aspicioqda.storage.fsops import (
     release_sqlite_lock_bytes,
     try_hold_sqlite_lock_bytes,
 )
-from aspicioqda.storage.integrity import check_full_v1
+from aspicioqda.storage.integrity import check_full
 from aspicioqda.storage.locking import ProjectLock
-from aspicioqda.storage.migrations import Migration, MigrationRegistry, migrate_project
+from aspicioqda.storage.migrations import migrate_project
 from aspicioqda.storage.project_file import open_project
 from aspicioqda.storage.recovery import (
     JournalState,
@@ -49,7 +50,10 @@ type ProjectFactory = Callable[..., Path]
 
 SECRET_NAME: Final = "Entrevistas confidenciales Participante 7"
 SECRET_AUTHOR: Final = "Investigadora Secreta Rojas"
-V2: Final = Migration(1, 2, "test_add_memo", ("CREATE TABLE memo (id TEXT PRIMARY KEY NOT NULL) STRICT",))
+PROBE_DDL: Final = "CREATE TABLE test_probe (id TEXT PRIMARY KEY NOT NULL) STRICT"
+#: A synthetic migration step on top of production's newest version (``V_BASE``), which is the version of every
+#: project ``created_project`` builds; versions here are relative so a real production migration changes nothing.
+NEXT_STEP: Final = single_step("test_add_probe", PROBE_DDL)
 
 
 def sha(path: Path) -> str:
@@ -330,7 +334,7 @@ def test_successful_recovery_by_sqlite_with_exact_forensic_copy(hot: Path, origi
     database_before, journal_before = pair(hot)
     outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock))
     assert outcome.status is RecoveryStatus.RECOVERED and outcome.provenance == "this_recovery"
-    assert (outcome.committed_version, outcome.migration_required, outcome.reason) == (1, False, None)
+    assert (outcome.committed_version, outcome.migration_required, outcome.reason) == (V_BASE, False, None)
     assert outcome.marker == "removed" and not marker_of(hot).exists()  # finalized as the last step
     assert not journal_of(hot).exists() and sha(hot) == sha(original)  # SQLite restored the committed state
     folder = outcome.preservation.path
@@ -568,7 +572,7 @@ def test_post_recovery_application_violation_is_not_verified(original: Path, loc
     assert (outcome.status, outcome.reason, outcome.committed_version) == (
         RecoveryStatus.ATTEMPTED_NOT_VERIFIED,
         "application_violations",  # a document without any revision (DATA_MODEL §3)
-        1,
+        V_BASE,
     )
     assert outcome.preservation.path.exists()
 
@@ -600,21 +604,21 @@ def test_post_recovery_integrity_failure_is_not_verified(
 def test_an_older_committed_version_is_recovered_and_still_needs_migration(
     original: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    registry = MigrationRegistry((V2,), source_checks=((1, check_full_v1),))
+    registry = chain(NEXT_STEP)
     crashed = crash_copy(
         original,
         original.with_name("migracion.aspicio"),
-        "CREATE TABLE memo (id TEXT PRIMARY KEY NOT NULL) STRICT",
-        "PRAGMA user_version = 2",
+        PROBE_DDL,
+        f"PRAGMA user_version = {V_A}",
     )  # a crash in the middle of a migration step
     lock = lock_for(crashed)
     outcome = recover_project(crashed, lock=lock, authorization=approved(crashed, lock), registry=registry)
     assert (outcome.status, outcome.committed_version, outcome.migration_required) == (
         RecoveryStatus.RECOVERED,
-        1,
+        V_BASE,
         True,
     )
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)
     refused(lambda: open_project(crashed, lock=lock), ErrorCode.MIGRATION_REQUIRED)  # the normal migration path
 
 
@@ -627,7 +631,11 @@ def test_a_provisional_header_version_is_never_decisive(original: Path, lock_for
     inspection = inspect_journal(crashed, lock=lock)
     assert inspection.state is JournalState.HOT and inspection.provisional_version == 9  # not refused for it
     outcome = recover_project(crashed, lock=lock, authorization=approve_recovery(inspection, lock=lock))
-    assert (outcome.status, outcome.provisional_version, outcome.committed_version) == (RecoveryStatus.RECOVERED, 9, 1)
+    assert (outcome.status, outcome.provisional_version, outcome.committed_version) == (
+        RecoveryStatus.RECOVERED,
+        9,
+        V_BASE,
+    )
 
 
 def test_an_unsupported_future_committed_version_is_not_opened(original: Path, lock_for: LockFor) -> None:
@@ -648,7 +656,7 @@ def test_an_unsupported_future_committed_version_is_not_opened(original: Path, l
 
 def test_a_missing_version_checker_is_not_verified(hot: Path, lock_for: LockFor) -> None:
     lock = lock_for(hot)
-    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock), registry=MigrationRegistry(()))
+    outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock), registry=chain(checks=()))
     assert (outcome.status, outcome.reason) == (RecoveryStatus.ATTEMPTED_NOT_VERIFIED, "application_check_unavailable")
 
 
@@ -838,7 +846,7 @@ def test_an_interruption_after_the_rollback_stays_blocked_until_finalized(
     lock = lock_for(hot)
     refused(lambda: open_project(hot, lock=lock), ErrorCode.RECOVERY_REQUIRED, "recovery_pending")
     verification = finalize(hot, lock)
-    assert (verification.provenance, verification.committed_version) == ("uncertain", 1)
+    assert (verification.provenance, verification.committed_version) == ("uncertain", V_BASE)
     assert not marker_of(hot).exists() and sha(hot) == sha(original)
     open_project(hot, lock=lock).close()
     [preserved] = list(Path(f"{hot}.recovery").iterdir())  # the evidence stays after finalization
@@ -856,7 +864,7 @@ def test_failed_post_recovery_checks_keep_the_marker(hot: Path, lock_for: LockFo
             raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
         return "not a report"
 
-    registry = MigrationRegistry((), source_checks=((1, checker),))  # type: ignore[arg-type]
+    registry = chain(checks=((V_BASE, checker),))
     outcome = recover_project(hot, lock=lock, authorization=approved(hot, lock), registry=registry)
     assert outcome.status is RecoveryStatus.ATTEMPTED_NOT_VERIFIED and outcome.marker == "retained"
     assert outcome.reason in {"application_check_error", "application_check_incomplete"}
@@ -884,7 +892,7 @@ def test_a_marker_that_cannot_be_removed_safely_stays(
             RecoveryStatus.ATTEMPTED_NOT_VERIFIED,
             "marker_removal_failed",
             "retained",
-            1,
+            V_BASE,
         )
     else:  # the verification opening itself refuses a marker that is not the published one
         assert (outcome.status, outcome.reason, outcome.marker) == (
@@ -951,7 +959,9 @@ def test_the_verification_opening_requires_the_exact_marker(original: Path, lock
     marker_of(original).write_bytes(marker_of(original).read_bytes() + b" ")  # same file object, other content
     for _ in ("changed", "absent"):
         refused(
-            lambda: connection.open_pending_for_verification(original, lock=lock, marker=expected, max_user_version=1),
+            lambda: connection.open_pending_for_verification(
+                original, lock=lock, marker=expected, max_user_version=V_BASE
+            ),
             ErrorCode.RECOVERY_REQUIRED,
             "recovery_marker_mismatch",
         )
@@ -1429,7 +1439,7 @@ def test_an_inert_journal_is_set_aside_after_preservation_and_full_verification(
         True,
     )
     assert outcome.status.value == "inert_journal_set_aside" and type(outcome) is recovery.InertResolutionOutcome
-    assert (outcome.committed_version, outcome.migration_required) == (1, False)
+    assert (outcome.committed_version, outcome.migration_required) == (V_BASE, False)
     assert not journal_of(inert).exists() and not marker_of(inert).exists()
     aside = aside_of(outcome, inert)
     assert sha(aside) == journal_before and aside.stat().st_ino == journal_identity  # moved, never rewritten
@@ -1440,7 +1450,7 @@ def test_an_inert_journal_is_set_aside_after_preservation_and_full_verification(
     assert manifest["probe"] == "SQLITE_OK" and manifest["not_a_backup"] is True
     store = open_project(inert, lock=lock)  # normal opening restored only now
     try:
-        report = check_full_v1(store)
+        report = check_full(store)
     finally:
         store.close()
     assert report.complete and report.is_sound and not report.violations
@@ -1449,12 +1459,12 @@ def test_an_inert_journal_is_set_aside_after_preservation_and_full_verification(
 def test_an_inert_journal_during_a_migration_step_keeps_the_committed_version(
     original: Path, lock_for: LockFor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    registry = MigrationRegistry((V2,), source_checks=((1, check_full_v1),))
+    registry = chain(NEXT_STEP)
     crashed = inert_copy(
         original,
         original.with_name("migracion-inerte.aspicio"),
-        "CREATE TABLE memo (id TEXT PRIMARY KEY NOT NULL) STRICT",
-        "PRAGMA user_version = 2",
+        PROBE_DDL,
+        f"PRAGMA user_version = {V_A}",
     )
     lock = lock_for(crashed)
     outcome = recovery.resolve_inert_journal(
@@ -1462,10 +1472,10 @@ def test_an_inert_journal_during_a_migration_step_keeps_the_committed_version(
     )
     assert (outcome.status, outcome.committed_version, outcome.migration_required) == (
         recovery.InertResolutionStatus.SET_ASIDE,
-        1,
+        V_BASE,
         True,
     )
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)
     refused(lambda: open_project(crashed, lock=lock), ErrorCode.MIGRATION_REQUIRED)  # never migrated implicitly
 
 

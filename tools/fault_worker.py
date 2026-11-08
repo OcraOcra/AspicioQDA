@@ -25,9 +25,9 @@ from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
 from aspicioqda.storage import backup, migrations, project_file, recovery, schema
 from aspicioqda.storage.backup import BackupPurpose, create_verified_backup
 from aspicioqda.storage.connection import PROJECT_POLICY
-from aspicioqda.storage.integrity import EntityKind, IntegrityReport, Violation, ViolationCode, check_full_v1
+from aspicioqda.storage.integrity import EntityKind, IntegrityReport, Violation, ViolationCode
 from aspicioqda.storage.locking import ProjectLock, acquire_project_lock
-from aspicioqda.storage.migrations import Migration, MigrationRegistry
+from aspicioqda.storage.migrations import PRODUCTION_MIGRATIONS, Migration, MigrationRegistry
 from aspicioqda.storage.project_file import create_project, open_project
 from aspicioqda.storage.transaction import TransactionManager
 
@@ -37,22 +37,37 @@ CREATED = Timestamp("2026-11-04T09:15:00.250Z")
 SPILL_ROWS = 1500
 SPILL_TEXT = "x" * 2000
 
-#: Test-only migration chain (the production registry stays empty; CURRENT_SCHEMA_VERSION stays 1).
-STEP_2 = Migration(1, 2, "fault_add_memo", ("CREATE TABLE memo (id TEXT PRIMARY KEY NOT NULL) STRICT",))
-STEP_3 = Migration(2, 3, "fault_add_note", ("CREATE TABLE note (id TEXT PRIMARY KEY NOT NULL) STRICT",))
+#: Test-only migration chain: production's own chain followed by two synthetic steps, so its versions are relative to
+#: ``PRODUCTION_MIGRATIONS.latest`` (1 while production has no migration; nothing here assumes that). The synthetic
+#: tables are named ``test_*`` so they can never collide with a production table.
+FAULT_BASE = PRODUCTION_MIGRATIONS.latest
+FAULT_VERSION_A = FAULT_BASE + 1
+FAULT_VERSION_B = FAULT_BASE + 2
+STEP_A = Migration(
+    FAULT_BASE, FAULT_VERSION_A, "fault_add_probe", ("CREATE TABLE test_probe (id TEXT PRIMARY KEY NOT NULL) STRICT",)
+)
+STEP_B = Migration(
+    FAULT_VERSION_A,
+    FAULT_VERSION_B,
+    "fault_add_note",
+    ("CREATE TABLE test_note (id TEXT PRIMARY KEY NOT NULL) STRICT",),
+)
 
 
-def _check_v2(store: Any) -> IntegrityReport:
-    """Test-only application checker of synthetic schema v2: exactly its schema (as ``tests/storage``'s v2 checker)."""
+def _check_a(store: Any) -> IntegrityReport:
+    """Test-only application checker of the first synthetic version: exactly its schema (as ``tests/storage``'s)."""
     with store.read() as read:
-        missing, unexpected, changed = schema.compare_schema(read, TEST_CHAIN.expected_schema(2))
+        missing, unexpected, changed = schema.compare_schema(read, TEST_CHAIN.expected_schema(FAULT_VERSION_A))
     violations = (
         (Violation(ViolationCode.SCHEMA_MISMATCH, EntityKind.SCHEMA),) if missing or unexpected or changed else ()
     )
     return IntegrityReport("full", (), violations, True)
 
 
-TEST_CHAIN = MigrationRegistry((STEP_2, STEP_3), source_checks=((1, check_full_v1), (2, _check_v2)))
+TEST_CHAIN = MigrationRegistry(
+    (*PRODUCTION_MIGRATIONS.migrations, STEP_A, STEP_B),
+    source_checks=(*PRODUCTION_MIGRATIONS.source_checks, (FAULT_VERSION_A, _check_a)),
+)
 
 
 def say(line: str) -> None:
@@ -161,7 +176,7 @@ def migrate(project: Path, variant: str) -> None:
     second = {"active": False}
 
     def step_two(store: Any, registry: Any, step: Migration, *args: Any, **kwargs: Any) -> bool:
-        if step.from_version == 2:
+        if step.from_version == FAULT_VERSION_A:
             second["active"] = True
             return True
         return False

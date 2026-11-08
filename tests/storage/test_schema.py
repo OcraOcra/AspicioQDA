@@ -164,7 +164,7 @@ def test_schema_v1_is_frozen() -> None:
     assert all(not statement.rstrip().endswith(";") for statement in SCHEMA_V1)  # one statement each
 
 
-@pytest.mark.parametrize("version", [0, 2, -1, True])
+@pytest.mark.parametrize("version", [0, CURRENT_SCHEMA_VERSION + 1, -1, True])
 def test_unknown_versions_have_no_statements(version: int) -> None:
     with pytest.raises(ValueError, match="unknown schema version"):
         statements_for(version)

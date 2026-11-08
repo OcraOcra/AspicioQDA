@@ -105,7 +105,7 @@ def test_create_close_reopen_keeps_every_value_exactly(tmp_path: Path, lock_for:
     store = create_project(target, info, author, lock=lock_for(target))
     try:
         assert store.is_usable
-        assert store.header is not None and store.header.user_version == 1
+        assert store.header is not None and store.header.user_version == schema.CURRENT_SCHEMA_VERSION
     finally:
         store.close()
     expected = [(P, UNICODE_NAME, DESCRIPTION, T, A, T, A, A, UNICODE_AUTHOR)]
@@ -120,7 +120,7 @@ def test_created_file_identity_and_schema(created_project: ProjectFactory) -> No
     header = read_header(path)
     assert (header.application_id, header.user_version, header.encoding_name, header.is_wal) == (
         APPLICATION_ID,
-        1,
+        schema.CURRENT_SCHEMA_VERSION,
         "UTF-8",
         False,
     )
@@ -130,7 +130,7 @@ def test_created_file_identity_and_schema(created_project: ProjectFactory) -> No
         journal = conn.execute("PRAGMA journal_mode").fetchone()
     finally:
         conn.close()
-    assert tuple(actual) == expected_schema(1)
+    assert tuple(actual) == expected_schema(schema.CURRENT_SCHEMA_VERSION)
     assert journal == ("delete",)
 
 
@@ -473,9 +473,10 @@ def test_unset_and_future_versions_are_refused(
     tamper(unset, "PRAGMA user_version = 0")
     refused(unset, snapshot, lock_for, ValidationError, ErrorCode.NOT_A_PROJECT)
     future = created_project("futuro.aspicio")
-    tamper(future, "PRAGMA user_version = 2")
+    current = schema.CURRENT_SCHEMA_VERSION
+    tamper(future, f"PRAGMA user_version = {current + 1}")
     error = refused(future, snapshot, lock_for, UnsupportedContent, ErrorCode.FUTURE_SCHEMA_VERSION)
-    assert error.detail == {"found": 2, "supported": 1}
+    assert error.detail == {"found": current + 1, "supported": current}
 
 
 def test_older_version_requires_a_migration_and_nothing_is_applied(
@@ -485,10 +486,11 @@ def test_older_version_requires_a_migration_and_nothing_is_applied(
     lock_for: LockFor,
 ) -> None:
     path = created_project()
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    created = schema.CURRENT_SCHEMA_VERSION  # the version the project was built with
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", created + 1)
     error = refused(path, snapshot, lock_for, UnsupportedContent, ErrorCode.MIGRATION_REQUIRED)
-    assert error.detail == {"found": 1, "current": 2}
-    assert read_header(path).user_version == 1
+    assert error.detail == {"found": created, "current": created + 1}
+    assert read_header(path).user_version == created
 
 
 def _hot_journal_copy(path: Path) -> Path:
@@ -668,8 +670,9 @@ def test_errors_never_contain_names_or_paths(
     capture(lambda: open_project(target, lock=lock_for(target)))
     tamper(target, f'DROP TABLE "{secret_project}"', "PRAGMA user_version = 9")
     capture(lambda: open_project(target, lock=lock_for(target)))
-    tamper(target, "PRAGMA user_version = 1")
-    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
+    created = schema.CURRENT_SCHEMA_VERSION  # the version the project was built with
+    tamper(target, f"PRAGMA user_version = {created}")
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", created + 1)
     capture(lambda: open_project(target, lock=lock_for(target)))
     assert [e.code for e in errors if isinstance(e, AppError)] == [
         ErrorCode.ALREADY_EXISTS,

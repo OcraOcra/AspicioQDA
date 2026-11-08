@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from tests.storage.migration_support import create_v1_project
 
 from aspicioqda.domain.ids import AuthorId, ProjectId
 from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
@@ -165,6 +166,23 @@ def created_project(tmp_path: Path, lock_for: LockFor) -> Callable[..., Path]:
         path.parent.mkdir(parents=True, exist_ok=True)
         store = create_project(path, make_info(**kwargs), make_author(), lock=lock_for(path))
         store.close()
+        return path
+
+    return factory
+
+
+@pytest.fixture
+def created_v1_project(tmp_path: Path, lock_for: LockFor) -> Callable[..., Path]:
+    """Factory: create a genuine schema-v1 project (``migration_support.create_v1_project``), close it, return its path.
+
+    Like ``created_project``, which builds whatever version production currently has. Use this one for tests that
+    migrate *from* v1. The project's lock stays held by ``lock_for`` for the rest of the test.
+    """
+
+    def factory(name: str = "proyecto.aspicio", **kwargs: str) -> Path:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        create_v1_project(path, make_info(**kwargs), make_author(), lock=lock_for(path)).close()
         return path
 
     return factory

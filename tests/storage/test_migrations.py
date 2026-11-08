@@ -3,7 +3,8 @@
 ``TEST_A`` and ``TEST_B`` exist only in this file. They are production's own chain (``PRODUCTION_MIGRATIONS``, empty
 while ``CURRENT_SCHEMA_VERSION`` is 1) followed by one or two test-only steps, so their versions are relative to the
 newest production version (``V_BASE``): ``V_A = V_BASE + 1`` and ``V_B = V_BASE + 2``. Today that is 2 and 3; a real
-production migration moves all of them up without touching the tests (Stage A7.1).
+production migration moves all of them up without touching the tests (Stage A7.1). The shared definitions (versions,
+steps, ``chain``, ``create_v1_project``) live in ``tests/storage/migration_support.py`` (Stage A7.2a).
 Since Step 4.2b every migration takes a real, verified pre-migration backup (``storage.backup``) and its evidence is
 issued by the engine itself; ``AUTO`` runs do exactly that. Gate tests use the internal entry points
 (``_take_pre_migration_backup``, ``_migrate_with_evidence``), which ``tools/check.py`` forbids in ``src``. The test
@@ -21,6 +22,18 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from tests.storage.migration_support import (
+    PROBE_A_NAME,
+    PROBE_B_NAME,
+    PRODUCTION_CHECKS,
+    PRODUCTION_SOURCE_CHECK,
+    V_A,
+    V_B,
+    V_BASE,
+    chain,
+    create_v1_project,
+    make_test_steps,
+)
 
 from aspicioqda.domain.digests import sha256_bytes, sha256_text
 from aspicioqda.domain.errors import (
@@ -32,13 +45,13 @@ from aspicioqda.domain.errors import (
     UnsupportedContent,
     ValidationError,
 )
-from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, ProjectId, QuotationId, RevisionId, new_id
 from aspicioqda.domain.offsets import CodePoint, CpRange
-from aspicioqda.domain.records import Code, Coding, Document, Quotation, SourceRevision, Timestamp
-from aspicioqda.storage import integrity, migrations, repo, schema
+from aspicioqda.domain.records import Author, Code, Coding, Document, ProjectInfo, Quotation, SourceRevision, Timestamp
+from aspicioqda.storage import integrity, migrations, project_file, repo, schema
 from aspicioqda.storage.backup import ApplicationCheck, BackupPurpose, BackupRecord, Verification, inspect_backups
 from aspicioqda.storage.connection import PROJECT_POLICY, ConnectionPolicy, ProjectStore, open_existing
-from aspicioqda.storage.header import read_header
+from aspicioqda.storage.header import APPLICATION_ID, read_header
 from aspicioqda.storage.integrity import EntityKind, IntegrityReport, Violation, ViolationCode, check_full_v1
 from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.migrations import (
@@ -49,7 +62,7 @@ from aspicioqda.storage.migrations import (
     VerifiedBackup,
     migrate_project,
 )
-from aspicioqda.storage.project_file import open_project
+from aspicioqda.storage.project_file import create_project, open_project
 from aspicioqda.storage.transaction import WriteTransaction
 
 type ProjectFactory = Callable[..., Path]
@@ -63,37 +76,6 @@ POLICY = PROJECT_POLICY
 
 # --- test-only schema versions ----------------------------------------------------------------------------------
 
-_STEP_A_STATEMENTS: Final = (
-    "CREATE TABLE memo (\n  id TEXT NOT NULL PRIMARY KEY CHECK (instr(id, char(0)) = 0),\n"
-    "  title TEXT NOT NULL CHECK (instr(title, char(0)) = 0),\n"
-    "  created_by TEXT NOT NULL REFERENCES author(id) ON DELETE RESTRICT CHECK (instr(created_by, char(0)) = 0)\n"
-    ") STRICT",
-    "CREATE INDEX memo_by_author ON memo (created_by)",
-    "ALTER TABLE code ADD COLUMN note TEXT NOT NULL DEFAULT '' CHECK (instr(note, char(0)) = 0)",
-)
-_STEP_B_STATEMENTS: Final = (
-    "CREATE TABLE memo_link (\n  memo_id TEXT NOT NULL REFERENCES memo(id) ON DELETE CASCADE,\n"
-    "  code_id TEXT NOT NULL REFERENCES code(id) ON DELETE CASCADE,\n  PRIMARY KEY (memo_id, code_id)\n) STRICT",
-    "UPDATE code SET note = 'migrado'",
-)
-
-#: The newest production schema version (1 while production has no migration).
-V_BASE: Final = PRODUCTION_MIGRATIONS.latest
-#: The versions the first and the second test-only step reach.
-V_A: Final = V_BASE + 1
-V_B: Final = V_BASE + 2
-
-
-def make_test_steps(base: int) -> tuple[Migration, Migration]:
-    """The two test-only steps, starting from schema version ``base`` (the newest version of the chain below them)."""
-    return (
-        Migration(base, base + 1, "test_add_memo", _STEP_A_STATEMENTS),
-        Migration(base + 1, base + 2, "test_add_memo_link", _STEP_B_STATEMENTS),
-    )
-
-
-STEP_A, STEP_B = make_test_steps(V_BASE)
-
 
 def report(*violations: Violation, complete: bool = True, level: str = "full") -> IntegrityReport:
     return IntegrityReport(level, (), tuple(violations), complete)  # type: ignore[arg-type]
@@ -105,22 +87,11 @@ def check_test_a(store: ProjectStore) -> IntegrityReport:
         missing, unexpected, changed = schema.compare_schema(read, TEST_B.expected_schema(V_A))
         if missing or unexpected or changed:
             return report(Violation(ViolationCode.SCHEMA_MISMATCH, EntityKind.SCHEMA))
-        bad = read.query("SELECT count(*) FROM code WHERE typeof(note) <> 'text'")[0][0]
+        bad = read.query("SELECT count(*) FROM code WHERE typeof(test_note) <> 'text'")[0][0]
     return report(*([Violation(ViolationCode.STORED_VALUE_CONSTRAINT, EntityKind.CODE, count=bad)] if bad else []))
 
 
-#: Production's own source checkers (one per production version a project may be migrated from).
-PRODUCTION_CHECKS: Final = PRODUCTION_MIGRATIONS.source_checks
-
-
-def chain(
-    *steps: Migration, checks: tuple[tuple[int, Any], ...] = PRODUCTION_CHECKS, base: MigrationRegistry | None = None
-) -> MigrationRegistry:
-    """A registry that is ``base`` (production's chain by default) followed by test-only ``steps``."""
-    below = PRODUCTION_MIGRATIONS if base is None else base
-    return MigrationRegistry((*below.migrations, *steps), source_checks=checks)
-
-
+STEP_A, STEP_B = make_test_steps(V_BASE)
 TEST_A = chain(STEP_A)
 TEST_B = chain(STEP_A, STEP_B, checks=(*PRODUCTION_CHECKS, (V_A, check_test_a)))
 
@@ -292,7 +263,7 @@ def test_test_chain_keeps_order_and_builds_each_version() -> None:
         PRODUCTION_MIGRATIONS.statements_for(V_BASE) + STEP_A.statements + STEP_B.statements
     )
     names = {name for _k, name, _t, _s in TEST_B.expected_schema(V_B)}
-    assert {"memo", "memo_by_author", "memo_link"} <= names
+    assert {"test_probe", "test_probe_by_author", "test_probe_link"} <= names
     # a newer chain never loosens the production versions beneath it
     assert TEST_B.expected_schema(V_BASE) == PRODUCTION_MIGRATIONS.expected_schema(V_BASE)
 
@@ -324,7 +295,89 @@ def test_test_steps_follow_whatever_the_production_chain_has(production_steps: i
         production.statements_for(production.latest) + first.statements + second.statements
     )
     names = {name for _kind, name, _table, _sql in registry.expected_schema(registry.latest)}
-    assert {"memo", "memo_link"} <= names  # the whole chain builds a real schema, whatever its length
+    assert {"test_probe", "test_probe_link"} <= names  # the whole chain builds a real schema, whatever its length
+
+
+def identity() -> tuple[ProjectInfo, Author]:
+    """A fixed project record and author for projects this module creates itself."""
+    info = ProjectInfo(ProjectId("6b0f2c7e-8d9a-4b12-a354-6f708192a3b4"), "Proyecto", "", T, A, T, A)
+    return info, Author(A, "Autor\u00eda")
+
+
+def test_create_v1_project_builds_a_genuine_v1_project(created_v1_project: ProjectFactory) -> None:
+    path = created_v1_project()
+    header = read_header(path)
+    assert (header.application_id, header.user_version, header.encoding_name, header.is_wal) == (
+        APPLICATION_ID,
+        1,
+        "UTF-8",
+        False,
+    )
+    conn = sqlite3.connect(path, autocommit=True)
+    try:
+        actual = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name").fetchall()
+    finally:
+        conn.close()
+    assert tuple(actual) == schema.build_schema(schema.SCHEMA_V1)  # exactly the frozen v1 objects, SQL text included
+    store = open_existing(path, lock=held(path), max_user_version=1)
+    try:
+        report = check_full_v1(store)
+    finally:
+        store.close()
+    assert report.level == "full" and report.complete and report.is_clean
+    assert not Path(f"{path}-journal").exists()
+
+
+def test_create_v1_project_applies_version_one_only_for_its_own_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int] = []
+    real = project_file._initialize
+
+    def spy(tx: WriteTransaction, info: Any, author: Any) -> None:
+        seen.append(schema.CURRENT_SCHEMA_VERSION)
+        real(tx, info, author)
+
+    monkeypatch.setattr(project_file, "_initialize", spy)
+    before = schema.CURRENT_SCHEMA_VERSION
+    path = tmp_path / "uno.aspicio"
+    create_v1_project(path, *identity(), lock=held(path)).close()
+    assert seen == [1]  # creation ran as version 1 ...
+    assert before == schema.CURRENT_SCHEMA_VERSION  # ... and the patch is gone afterwards
+    created = tmp_path / "actual.aspicio"
+    create_project(created, *identity(), lock=held(created)).close()
+    assert seen == [1, before]  # the production creation path still builds the current version
+    assert read_header(created).user_version == before
+
+
+def test_create_v1_project_restores_the_version_when_creation_fails(tmp_path: Path) -> None:
+    before = schema.CURRENT_SCHEMA_VERSION
+    path = tmp_path / "ya-existe.aspicio"
+    create_v1_project(path, *identity(), lock=held(path)).close()
+    with pytest.raises(StorageError) as caught:
+        create_v1_project(path, *identity(), lock=held(path))  # an existing file is never replaced
+    assert caught.value.code is ErrorCode.ALREADY_EXISTS
+    assert before == schema.CURRENT_SCHEMA_VERSION
+    with pytest.raises(ValidationError):  # an invalid project file name, refused before anything is built
+        create_v1_project(tmp_path / "no valido?.aspicio", *identity(), lock=held(path))
+    assert before == schema.CURRENT_SCHEMA_VERSION
+
+
+def test_create_v1_project_stays_v1_when_production_has_moved_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the current version patched above 1 (as after a real production migration), the helper still builds v1,
+    the patch is restored to the outer value, and ordinary opening then asks for a migration."""
+    registered = PRODUCTION_MIGRATIONS.migrations
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)
+    path = tmp_path / "antiguo.aspicio"
+    create_v1_project(path, *identity(), lock=held(path)).close()
+    assert schema.CURRENT_SCHEMA_VERSION == V_A
+    assert read_header(path).user_version == 1
+    with pytest.raises(UnsupportedContent) as caught:
+        open_project(path, lock=held(path))
+    assert caught.value.code is ErrorCode.MIGRATION_REQUIRED
+    assert PRODUCTION_MIGRATIONS.migrations == registered  # the helper registered no migration
 
 
 # The next cases test how ``Migration`` and ``MigrationRegistry`` validate their own input: their versions are the rules
@@ -572,7 +625,7 @@ def test_the_backup_is_held_for_the_whole_run(project: Path, monkeypatch: pytest
     artifact: list[Path] = []
 
     def during_step_3(self: WriteTransaction, sql: str, parameters: tuple[Any, ...] = ()) -> int:
-        if sql.startswith("UPDATE code SET note"):
+        if sql.startswith("UPDATE code SET test_note"):
             (path,) = Path(f"{project}.backups").glob("*.aqda-backup")
             artifact.append(path)
             for action in (lambda: os.remove(path), lambda: open(path, "r+b").close(), lambda: path.rename(path)):
@@ -628,7 +681,7 @@ def test_review_only_findings_allow_the_migration_and_nothing_is_reanchored(proj
     )
     store = open_source(project, TEST_A)
     try:
-        review = check_full_v1(store)
+        review = PRODUCTION_SOURCE_CHECK(store)  # the checker a migration of this source runs
     finally:
         store.close()
     assert review.needs_review and review.is_sound  # quotations now point at a historical revision
@@ -672,9 +725,9 @@ def test_review_reported_by_a_checker_does_not_block(project: Path) -> None:
 
 
 def test_the_v1_checker_keeps_v1_semantics_whatever_the_current_version(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    created_v1_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store = open_source(project, TEST_A)
+    store = open_source(created_v1_project(), TEST_A)  # a genuine v1 project: this test is about v1 specifically
     try:
         monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", V_A)  # as if the next schema version had been introduced
         assert check_full_v1(store).is_clean  # still compares with schema v1
@@ -758,7 +811,7 @@ def test_another_connection_committing_between_steps_stops_the_run(
     assert caught.value.detail == {
         "reason": "source_changed_during_migration",
         "reached_version": V_A,
-        "failed_step": "test_add_memo_link",
+        "failed_step": PROBE_B_NAME,
     }
     assert read_header(project).user_version == V_A
 
@@ -798,7 +851,7 @@ def test_ordinary_opening_never_calls_the_migration_engine(project: Path, monkey
 def test_migration_to_v2_keeps_every_record(project: Path) -> None:
     before = data(project)
     result = run(project, TEST_A, AUTO)
-    assert result == MigrationResult(V_BASE, V_A, ("test_add_memo",))
+    assert result == MigrationResult(V_BASE, V_A, (PROBE_A_NAME,))
     after = data(project)
     assert after["version"] == read_header(project).user_version == V_A
     assert {k: v for k, v in after.items() if k not in {"version", "schema"}} == {
@@ -815,13 +868,13 @@ def test_migration_to_v2_keeps_every_record(project: Path) -> None:
 def test_two_steps_run_in_order_with_one_evidence(project: Path) -> None:
     before = data(project)
     result = run(project, TEST_B, AUTO)
-    assert result == MigrationResult(V_BASE, V_B, ("test_add_memo", "test_add_memo_link"))
+    assert result == MigrationResult(V_BASE, V_B, (PROBE_A_NAME, PROBE_B_NAME))
     after = data(project)
     assert after["version"] == V_B and tuple(after["schema"]) == TEST_B.expected_schema(V_B)
     assert after["quotations"] == before["quotations"] and after["revisions"] == before["revisions"]
     conn = sqlite3.connect(project, autocommit=True)
     try:
-        assert {row[0] for row in conn.execute("SELECT note FROM code")} == {"migrado"}  # step 3 ran after step 2
+        assert {row[0] for row in conn.execute("SELECT test_note FROM code")} == {"migrado"}  # step 3 ran after step 2
     finally:
         conn.close()
 
@@ -908,7 +961,7 @@ def test_interrupted_step_rolls_back(
 
     def interrupting(self: WriteTransaction, sql: str, parameters: tuple[Any, ...] = ()) -> int:
         calls["n"] += 1
-        if sql.startswith("CREATE INDEX memo_by_author"):
+        if sql.startswith("CREATE INDEX test_probe_by_author"):
             raise interrupt()
         return real_execute(self, sql, parameters)
 
@@ -922,7 +975,7 @@ def test_a_failed_later_step_keeps_the_last_committed_version(project: Path, mon
     real_execute = WriteTransaction.execute
 
     def failing_step_3(self: WriteTransaction, sql: str, parameters: tuple[Any, ...] = ()) -> int:
-        if sql.startswith("UPDATE code SET note"):
+        if sql.startswith("UPDATE code SET test_note"):
             raise RuntimeError("fallo en el paso 3")
         return real_execute(self, sql, parameters)
 
@@ -931,7 +984,7 @@ def test_a_failed_later_step_keeps_the_last_committed_version(project: Path, mon
     with pytest.raises(RuntimeError) as caught:
         run(project, TEST_B, AUTO)
     monkeypatch.undo()
-    assert f"migration reached_version={V_A} failed_step=test_add_memo_link" in caught.value.__notes__
+    assert f"migration reached_version={V_A} failed_step={PROBE_B_NAME}" in caught.value.__notes__
     after = data(project)
     assert after["version"] == V_A and tuple(after["schema"]) == TEST_B.expected_schema(V_A)  # first step only
     assert after["quotations"] == before["quotations"] and after["codings"] == before["codings"]

@@ -579,14 +579,18 @@ def _sha(data: bytes) -> str:
     return sha256_bytes(data)
 
 
-def content(path: Path, max_user_version: int = 1) -> dict[str, Any]:
-    """Counts and anchors read through the repository (opened with the full checks of the normal opening)."""
-    from aspicioqda.storage import repo
+def content(path: Path, max_user_version: int | None = None) -> dict[str, Any]:
+    """Counts and anchors read through the repository (opened with the full checks of the normal opening).
+
+    ``max_user_version`` defaults to the current schema version (the version of every project ``make_project``
+    builds)."""
+    from aspicioqda.storage import repo, schema
     from aspicioqda.storage.connection import open_existing
     from aspicioqda.storage.locking import acquire_project_lock
 
     with acquire_project_lock(path, retry_seconds=0) as lock:
-        store = open_existing(path, lock=lock, max_user_version=max_user_version)
+        cap = schema.CURRENT_SCHEMA_VERSION if max_user_version is None else max_user_version
+        store = open_existing(path, lock=lock, max_user_version=cap)
         try:
             with store.read() as read:
                 docs = repo.list_documents(read)
@@ -888,7 +892,7 @@ def inert_journal_checks(result: Result, project: Path, pre: dict[str, Any]) -> 
 
 
 def inert_resolution_checks(
-    result: Result, project: Path, pre: dict[str, Any], registry: Any = None, version: int = 1
+    result: Result, project: Path, pre: dict[str, Any], registry: Any = None, version: int | None = None
 ) -> None:
     """The explicit inert-journal resolution (controlled internal authorization) and everything after it."""
     resolved = authorized_inert_resolution(project, registry)
@@ -897,7 +901,10 @@ def inert_resolution_checks(
         resolved.get("outcome") == "inert_journal_set_aside" and resolved.get("marker") == "removed",
         "inert_resolution_failed",
     )
-    result.check(resolved.get("committed_version") == version, "wrong_committed_version")
+    from aspicioqda.storage import schema
+
+    expected_version = schema.CURRENT_SCHEMA_VERSION if version is None else version  # default: the project's own
+    result.check(resolved.get("committed_version") == expected_version, "wrong_committed_version")
     state = files(project)
     result.observed["files_after_resolution"] = state
     result.check(not state["journal"] and not state["marker"], "journal_or_marker_left")
@@ -990,8 +997,14 @@ def scenario_backup(run: ScratchRun, rep: int, variant: str) -> Result:
 
 
 def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
+    chain = _worker_module()  # the synthetic chain: its versions are relative to production's newest version
+    first = chain.FAULT_VERSION_A  # the version step one reaches (2 while production has no migration)
     checkpoint = "between_steps" if variant == "between_steps" else "step_two_before_commit"
-    expected = "committed_version_2" if variant == "between_steps" else "version_2_kept_set_aside_after_resolution"
+    expected = (
+        f"committed_version_{first}"
+        if variant == "between_steps"
+        else f"version_{first}_kept_set_aside_after_resolution"
+    )
     result = Result(f"migrate_{variant}", rep, checkpoint, expected)
     project = run.new_dir("migrate") / "proyecto.aspicio"
     before = make_project(project)
@@ -1012,16 +1025,21 @@ def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
         result.check(state["journal"], "no_journal_in_interrupted_step")
         result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
         inert_journal_checks(result, project, killed["pre"])
-        # Step 1 committed and stays: the header (no page of step 2 reached the file) says version 2.
+        # Step 1 committed and stays: the header (no page of step 2 reached the file) says the first version.
         result.observed["header_version"] = read_header(project).user_version
-        result.check(result.observed["header_version"] == 2, "step_one_not_kept")
-        inert_resolution_checks(result, project, killed["pre"], _worker_module().TEST_CHAIN, version=2)
+        result.check(result.observed["header_version"] == first, "step_one_not_kept")
+        inert_resolution_checks(result, project, killed["pre"], chain.TEST_CHAIN, version=first)
         result.observed["open_after_resolution"] = try_open(project)
         result.check(result.observed["open_after_resolution"] == ("FUTURE_SCHEMA_VERSION", "-"), "implicit_migration")
-    schema_now = schema_state(project, 2)
+    schema_now = schema_state(project, first)
     result.observed["schema"] = schema_now
-    result.check(schema_now == {"header_version": 2, "schema_exact": True, "integrity": True}, "not_at_version_2")
-    result.check(content(project, max_user_version=3)["quotations"] == before["quotations"], "quotation_changed")
+    result.check(
+        schema_now == {"header_version": first, "schema_exact": True, "integrity": True}, f"not_at_version_{first}"
+    )
+    result.check(
+        content(project, max_user_version=chain.FAULT_VERSION_B)["quotations"] == before["quotations"],
+        "quotation_changed",
+    )
     inventory = backups(project)
     result.observed["backups"] = inventory
     result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
@@ -1156,12 +1174,13 @@ def run_seed(name: str, rep: int) -> int:
 
 def tx_state(path: Path, txid: str, rows: int) -> str:
     """``old`` (none of the transaction), ``new`` (all of it) or ``mixed`` (never acceptable)."""
+    from aspicioqda.storage import schema
     from aspicioqda.storage.connection import open_existing
     from aspicioqda.storage.locking import acquire_project_lock
 
     prefix = f"tx {txid} "
     with acquire_project_lock(path, retry_seconds=0) as lock:
-        store = open_existing(path, lock=lock, max_user_version=1)
+        store = open_existing(path, lock=lock, max_user_version=schema.CURRENT_SCHEMA_VERSION)
         try:
             with store.read() as read:
                 count = read.query(

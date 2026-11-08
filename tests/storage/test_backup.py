@@ -22,7 +22,7 @@ from aspicioqda.domain.errors import AppError, ErrorCode, InternalError, Storage
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
 from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import Code, Coding, Document, Quotation, SourceRevision, Timestamp
-from aspicioqda.storage import backup, connection, repo
+from aspicioqda.storage import backup, connection, repo, schema
 from aspicioqda.storage.backup import (
     ApplicationCheck,
     BackupPurpose,
@@ -165,7 +165,7 @@ def test_backup_is_verified_published_and_restorable_exactly(session: Session, t
         ApplicationCheck.PASSED,
         0,
     )
-    assert record.project_id == before["project"].id and record.schema_version == 1
+    assert record.project_id == before["project"].id and record.schema_version == schema.CURRENT_SCHEMA_VERSION
     published = folder / record.file_name
     assert record.size == published.stat().st_size and record.sha256 == sha256_bytes(published.read_bytes())
     assert record.store_token == session.store.token and record.copy_ms is not None and record.verify_ms is not None
@@ -436,7 +436,7 @@ def test_a_source_locked_by_another_program_times_out(
             "foreign_key_check",
         ),
         (("UPDATE project_info SET id = '11111111-2222-4333-8444-555555555555'",), "project_id"),
-        (("PRAGMA user_version = 2",), "open_refused"),
+        ((f"PRAGMA user_version = {schema.CURRENT_SCHEMA_VERSION + 1}",), "open_refused"),
     ],
     ids=["schema", "foreign-keys", "project-id", "version"],
 )
@@ -672,7 +672,7 @@ def test_errors_hold_no_paths_names_or_content(session: Session, monkeypatch: py
 
 
 def test_backup_never_issues_migration_evidence(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    from aspicioqda.storage import migrations, schema
+    from aspicioqda.storage import migrations
 
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("Step 4.2a must not issue migration evidence")
@@ -680,7 +680,7 @@ def test_backup_never_issues_migration_evidence(session: Session, monkeypatch: p
     monkeypatch.setattr(migrations, "_issue_verified_backup", forbidden)
     record = take(session, BackupPurpose.MIGRATION)
     assert not hasattr(record, "authorize") and record.purpose is BackupPurpose.MIGRATION
-    assert migrations.PRODUCTION_MIGRATIONS.latest == 1 and schema.CURRENT_SCHEMA_VERSION == 1
+    assert migrations.PRODUCTION_MIGRATIONS.latest == schema.CURRENT_SCHEMA_VERSION
 
 
 def test_backup_store_cannot_be_used_from_application_layer_by_accident() -> None:
