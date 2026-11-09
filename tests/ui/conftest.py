@@ -63,6 +63,14 @@ class FakePrompts:
     #: Stage A7.2c: answers to the migration consent (``False`` when none is scripted) and the texts shown.
     migration_answers: list[bool] = field(default_factory=list)
     migration_texts: list[str] = field(default_factory=list)
+    #: Stage A7.3: answers to the group form (name, description; None cancels), the member dialog (indices; None
+    #: cancels) and the destructive-group confirmation, and what was shown.
+    group_forms: list[tuple[str, str] | None] = field(default_factory=list)
+    group_forms_shown: list[tuple[str, str, str]] = field(default_factory=list)
+    member_choices: list[frozenset[int] | None] = field(default_factory=list)
+    members_offered: list[tuple[str, tuple[str, ...], frozenset[int]]] = field(default_factory=list)
+    group_confirmations: list[bool] = field(default_factory=list)
+    group_confirmations_shown: list[tuple[str, str, str]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -102,6 +110,20 @@ class FakePrompts:
     def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         self.parents_offered.append((labels, current))
         return self.parent_choices.pop(0) if self.parent_choices else None
+
+    def group_form(self, parent: QWidget, title: str, name: str, description: str) -> tuple[str, str] | None:
+        self.group_forms_shown.append((title, name, description))
+        return self.group_forms.pop(0) if self.group_forms else None
+
+    def choose_group_members(
+        self, parent: QWidget, group_name: str, labels: tuple[str, ...], checked: frozenset[int]
+    ) -> frozenset[int] | None:
+        self.members_offered.append((group_name, labels, checked))
+        return self.member_choices.pop(0) if self.member_choices else None
+
+    def confirm_group_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        self.group_confirmations_shown.append((title, text, accept_label))
+        return self.group_confirmations.pop(0) if self.group_confirmations else False
 
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)

@@ -61,10 +61,11 @@ window keeps repainting and says it is closing.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cmp_to_key
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
-from PySide6.QtCore import QEventLoop, Qt
+from PySide6.QtCore import QCollator, QEventLoop, QLocale, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -88,25 +89,30 @@ from PySide6.QtWidgets import (
 )
 
 from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
+from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, MatchedCoding, MatchKind
-from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, QuotationId
+from aspicioqda.domain.ids import AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
+from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
     AddAuthor,
     ApplyCode,
     CloseProject,
     CreateCode,
+    CreateGroup,
     CreateProject,
     CreateQuotation,
+    DeleteGroup,
     DocumentLoaded,
     EditCode,
+    EditGroup,
     ErrorInfo,
     ExportCodebook,
     ExportResults,
@@ -116,6 +122,7 @@ from aspicioqda.ui.worker import (
     LoadCodes,
     LoadDocument,
     LoadDocuments,
+    LoadGroups,
     LoadQuotations,
     MigrateAndOpenProject,
     MigrationNeeded,
@@ -127,6 +134,7 @@ from aspicioqda.ui.worker import (
     Request,
     SelectAuthor,
     SessionWorker,
+    SetGroupMembers,
 )
 
 ID_ROLE = Qt.ItemDataRole.UserRole
@@ -152,6 +160,10 @@ CHANGES: Final = (
     SelectAuthor,
     ExportResults,
     ExportCodebook,
+    CreateGroup,
+    EditGroup,
+    SetGroupMembers,
+    DeleteGroup,
 )
 #: Requests that start or end a project generation; their replies are always applied.
 LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject)
@@ -178,6 +190,20 @@ class Prompts(Protocol):
         ...
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None: ...
+
+    def group_form(self, parent: QWidget, title: str, name: str, description: str) -> tuple[str, str] | None:
+        """Name and description of a group (new or edited; Stage A7.3), or ``None`` to cancel."""
+        ...
+
+    def choose_group_members(
+        self, parent: QWidget, group_name: str, labels: tuple[str, ...], checked: frozenset[int]
+    ) -> frozenset[int] | None:
+        """The documents of a group as indices into ``labels``, or ``None`` to cancel."""
+        ...
+
+    def confirm_group_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        """The explicit confirmation before a destructive group change; ``False`` cancels (nothing changes)."""
+        ...
 
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         """Which of the quotation's codings to remove: an index into ``labels``, or ``None`` to cancel."""
@@ -263,6 +289,28 @@ class QtPrompts:
             options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is refused, never replaced
         )
         return export_choice(path, selected) if path else None
+
+    def group_form(self, parent: QWidget, title: str, name: str, description: str) -> tuple[str, str] | None:
+        dialog = GroupFormDialog(parent, title, name, description)
+        return dialog.values() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def choose_group_members(
+        self, parent: QWidget, group_name: str, labels: tuple[str, ...], checked: frozenset[int]
+    ) -> frozenset[int] | None:
+        dialog = GroupMembersDialog(parent, group_name, labels, checked)
+        return dialog.checked() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def confirm_group_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        box = QMessageBox(parent)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(title)
+        box.setText(text)
+        accept = box.addButton(accept_label, QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)  # Enter alone never changes anything
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is accept
 
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         label, ok = QInputDialog.getItem(
@@ -373,6 +421,10 @@ class MainWindow(QMainWindow):
         #: The panel's retrieval sequence (Stage 6b.2): advanced by every request and every clearing of the panel.
         self._retrieval_seq = 0
         self._document_names: dict[str, str] = {}
+        #: The document groups as last loaded (Stage A7.3) and the sequence of the groups panel: advanced by every
+        #: load and every clearing, so a reply applies only if it answers the newest request (strict latest wins).
+        self._groups: tuple[DocumentGroupView, ...] = ()
+        self._groups_seq = 0
         #: The quotation the user last asked to navigate to: (document id, quotation id). Only the latest request
         #: counts; it is applied once that document is shown from its most recent load.
         self._target: tuple[DocumentId, QuotationId] | None = None
@@ -412,6 +464,16 @@ class MainWindow(QMainWindow):
         self.coded_counts = QLabel("")
         self.coded_counts.setObjectName("codedCounts")
         self.coded_counts.setWordWrap(True)
+        self.groups = QListWidget()  # Stage A7.3: the document groups, with their member counts
+        self.groups.setObjectName("groups")
+        self.groups.setWordWrap(True)  # a long name wraps, so the member count at its end is never cut off
+        self.groups.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.groups.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.group_members = QListWidget()  # the members of the selected group
+        self.group_members.setObjectName("groupMemberList")
+        self.group_hint = QLabel("")
+        self.group_hint.setObjectName("groupHint")
+        self.group_hint.setWordWrap(True)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -429,6 +491,11 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(QLabel("Documentos"))
         left_layout.addWidget(self.documents)
+        left_layout.addWidget(QLabel(messages.GROUPS_TITLE))
+        left_layout.addWidget(self.groups)
+        left_layout.addWidget(QLabel(messages.GROUP_MEMBERS_TITLE))
+        left_layout.addWidget(self.group_hint)
+        left_layout.addWidget(self.group_members)
         splitter = QSplitter()
         splitter.addWidget(left)
         splitter.addWidget(self.text_view)
@@ -476,7 +543,28 @@ class MainWindow(QMainWindow):
         ):
             self.codes.addAction(action)
 
+        self.addToolBarBreak()  # its own row: every group action stays visible instead of sitting in an overflow menu
+        groups_bar = self.addToolBar("Grupos")
+        self.action_new_group = self._action(groups_bar, messages.NEW_GROUP, self.new_group)
+        self.action_edit_group = self._action(groups_bar, messages.EDIT_GROUP, self.edit_group)
+        self.action_group_members = self._action(groups_bar, messages.GROUP_MEMBERS, self.edit_group_members)
+        self.action_delete_group = self._action(groups_bar, messages.DELETE_GROUP, self.delete_group)
+        self.action_open_group_document = self._action(
+            groups_bar, messages.OPEN_GROUP_DOCUMENT, self.open_group_document
+        )
+        self.groups.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        for action in (
+            self.action_new_group,
+            self.action_edit_group,
+            self.action_group_members,
+            self.action_delete_group,
+        ):
+            self.groups.addAction(action)
+
         self.documents.currentItemChanged.connect(self._document_selected)
+        self.groups.currentItemChanged.connect(self._group_selected)
+        self.group_members.currentItemChanged.connect(lambda *_args: self._update_actions())
+        self.group_members.itemActivated.connect(lambda _item: self.open_group_document())  # double-click or Enter
         self.document_quotations.currentItemChanged.connect(self._quotation_selected)
         self.codes.currentItemChanged.connect(self._code_selected)
         self.coded_quotations.currentItemChanged.connect(lambda *_args: self._update_actions())
@@ -604,6 +692,13 @@ class MainWindow(QMainWindow):
         self.action_go_to.setEnabled(
             not self._closing and is_open and self._selected_id(self.coded_quotations) is not None
         )  # a read: allowed while a change is pending
+        group = self._selected_group()
+        self.action_new_group.setEnabled(free and is_open)
+        for action in (self.action_edit_group, self.action_group_members, self.action_delete_group):
+            action.setEnabled(free and is_open and group is not None)
+        self.action_open_group_document.setEnabled(
+            not self._closing and is_open and self._selected_id(self.group_members) is not None
+        )  # a read: allowed while a change is pending
         code = self.codes.current_node()
         for action in (self.action_new_subcode, self.action_edit_code, self.action_move_code):
             action.setEnabled(free and is_open and code is not None)
@@ -689,6 +784,7 @@ class MainWindow(QMainWindow):
         self._reload_documents()
         self._reload_codes()
         self._reload_authors()
+        self._reload_groups()
 
     def close_project(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -715,6 +811,7 @@ class MainWindow(QMainWindow):
             widget.clear()
             widget.blockSignals(False)
         self.codes.clear_codes()
+        self._clear_groups()  # also invalidates every groups request still on its way
         self.author_combo.blockSignals(True)
         self.author_combo.clear()
         self.author_combo.blockSignals(False)
@@ -1136,6 +1233,204 @@ class MainWindow(QMainWindow):
         code = self.codes.current_code_id()
         if code is not None and self._project_open and not self._closing:
             self._reload_coded(CodeId(code))
+
+    # --- document groups (Stage A7.3) -----------------------------------------------------------------------------
+
+    def _selected_group(self) -> DocumentGroupView | None:
+        group_id = self._selected_id(self.groups)
+        return next((g for g in self._groups if g.group_id == group_id), None)
+
+    def _reload_groups(self, select: DocumentGroupId | None = None) -> None:
+        """Ask for the groups again. Only the newest request of the panel may change it (strict latest wins)."""
+        self._groups_seq += 1
+        seq = self._groups_seq  # this request's identity
+        keep = select if select is not None else self._selected_id(self.groups)
+        self._submit(
+            LoadGroups(),
+            lambda value: self._groups_loaded(seq, keep, value),
+            lambda error: self._groups_failed(seq, error),
+        )
+
+    def _groups_loaded(self, seq: int, keep: str | None, value: object) -> bool:
+        if seq != self._groups_seq:
+            return False  # a newer request exists (or the panel was cleared): this reply is obsolete
+        assert isinstance(value, tuple)
+        self._groups = value
+        self._fill_groups(keep)
+        return True
+
+    def _groups_failed(self, seq: int, error: ErrorInfo) -> None:
+        """A failed load: no outdated list stays on screen. An error of an obsolete request is discarded."""
+        if seq != self._groups_seq:
+            return
+        self._clear_groups()
+        self._show_error(error)
+
+    def _clear_groups(self) -> None:
+        self._groups_seq += 1  # a reply to any earlier request must not repopulate the cleared panel
+        self._groups = ()
+        self.groups.blockSignals(True)
+        self.groups.clear()
+        self.groups.blockSignals(False)
+        self._group_selected()
+
+    def _fill_groups(self, keep: str | None) -> None:
+        collator = QCollator(QLocale("es"))
+
+        def by_name(a: DocumentGroupView, b: DocumentGroupView) -> int:
+            """Spanish collation, then exact code points, then id (deterministic for equal-looking names)."""
+            return (
+                collator.compare(a.name, b.name)
+                or (a.name > b.name) - (a.name < b.name)
+                or (a.group_id > b.group_id) - (a.group_id < b.group_id)
+            )
+
+        ordered = sorted(self._groups, key=cmp_to_key(by_name))
+        self.groups.blockSignals(True)
+        self.groups.clear()
+        for group in ordered:
+            row = _item(messages.group_label(group.name, group.member_count), group.group_id)
+            row.setToolTip(group.description or group.name)
+            self.groups.addItem(row)
+            if group.group_id == keep:
+                self.groups.setCurrentRow(self.groups.count() - 1)
+        self.groups.blockSignals(False)
+        self._group_selected()
+
+    def _group_selected(self, *_args: object) -> None:
+        """Show the members of the selected group from the loaded groups (no request: a selection never reads)."""
+        group = self._selected_group()
+        self.group_members.blockSignals(True)
+        self.group_members.clear()
+        if group is not None:
+            for member in group.members:
+                self.group_members.addItem(_item(member.name, member.document_id))
+        self.group_members.blockSignals(False)
+        if not self._groups:
+            self.group_hint.setText(messages.NO_GROUPS)
+        elif group is None:
+            self.group_hint.setText(messages.NO_GROUP_SELECTED)
+        elif not group.members:
+            self.group_hint.setText(messages.NO_MEMBERS)
+        else:
+            self.group_hint.setText("")
+        self._update_actions()
+
+    def _need_group(self) -> DocumentGroupView | None:
+        group = self._selected_group()
+        if group is None:
+            self._show("refusal", messages.SELECT_GROUP_FIRST)
+        return group
+
+    def new_group(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
+        answer = self.prompts.group_form(self, messages.GROUP_FORM_NEW, "", "")
+        if answer is not None:
+            self._submit(CreateGroup(*answer), self._group_created, self._group_failed)
+
+    def _group_created(self, value: object) -> None:
+        assert isinstance(value, str)
+        self._show("info", messages.GROUP_CREATED)
+        self._reload_groups(select=DocumentGroupId(value))
+
+    def edit_group(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
+        group = self._need_group()
+        if group is None:
+            return
+        answer = self.prompts.group_form(self, messages.GROUP_FORM_EDIT, group.name, group.description)
+        if answer is None:
+            return
+        if answer == (group.name, group.description):
+            self._show("info", messages.GROUP_UNCHANGED)
+            return
+        self._submit(EditGroup(group, *answer), self._group_edited, self._group_failed)
+
+    def _group_edited(self, value: object) -> None:
+        assert isinstance(value, GroupChange)
+        self._show("info", messages.GROUP_EDITED if value.changed else messages.GROUP_UNCHANGED)
+        self._reload_groups(select=value.group_id)
+
+    def edit_group_members(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
+        group = self._need_group()
+        if group is None:
+            return
+        ids = list(self._document_names)  # the documents in listing order
+        labels = tuple(self._document_names[document_id] for document_id in ids)
+        current = set(group.member_ids)
+        answer = self.prompts.choose_group_members(
+            self, group.name, labels, frozenset(i for i, document_id in enumerate(ids) if document_id in current)
+        )
+        if answer is None:
+            return
+        # a member that is not in the loaded document list (it cannot be shown) is kept, never dropped silently
+        wanted = {ids[i] for i in answer if 0 <= i < len(ids)} | (current - set(ids))
+        if wanted == current:
+            self._show("info", messages.GROUP_UNCHANGED)
+            return
+        removed = len(current - wanted)
+        if removed and not self.prompts.confirm_group_action(
+            self,
+            messages.GROUP_MEMBERS_TITLE,
+            messages.group_removal_confirmation(group.name, removed),
+            messages.GROUP_REMOVE_ACCEPT,
+        ):
+            return
+        members = tuple(DocumentId(document_id) for document_id in ids if document_id in wanted)
+        self._submit(
+            SetGroupMembers(group.group_id, group.member_ids, members), self._members_changed, self._group_failed
+        )
+
+    def _members_changed(self, value: object) -> None:
+        assert isinstance(value, MembershipChange)
+        text = messages.group_members_changed_text(value.added, value.removed)
+        self._show("info", text if value.added or value.removed else messages.GROUP_UNCHANGED)
+        self._reload_groups(select=value.group_id)
+
+    def delete_group(self) -> None:
+        if not self._may_start_change() or not self._project_open:
+            return
+        group = self._need_group()
+        if group is None:
+            return
+        if not self.prompts.confirm_group_action(
+            self,
+            messages.DELETE_GROUP.rstrip("\u2026"),
+            messages.group_delete_confirmation(group.name, group.member_count),
+            messages.GROUP_DELETE_ACCEPT,
+        ):
+            return
+        self._submit(DeleteGroup(group), self._group_deleted, self._group_failed)
+
+    def _group_deleted(self, value: object) -> None:
+        assert isinstance(value, GroupDeletion)
+        self._show("info", messages.group_deleted_text(value.removed_memberships))
+        self._reload_groups()
+
+    def _group_failed(self, error: ErrorInfo) -> None:
+        """A refused or failed group command: say why. A stale view or a vanished group also refreshes the list, so
+        the next attempt starts from what is stored."""
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.group_error_text(error, error.reason)
+        )
+        if self._project_open and not self._closing and error.code == "REFERENCE_NOT_FOUND":
+            self._reload_groups()
+
+    def open_group_document(self) -> None:
+        """Show the selected member's document in the document view (the same as choosing it in the document list)."""
+        document_id = self._selected_id(self.group_members)
+        if document_id is None:
+            self._show("refusal", messages.SELECT_MEMBER_FIRST)
+            return
+        for row in range(self.documents.count()):
+            if self.documents.item(row).data(ID_ROLE) == document_id:
+                self.documents.setCurrentRow(row)
+                return
+        self._show("refusal", messages.DOCUMENT_NOT_LISTED)
 
     # --- navigation from coded results to the source passage (Stage 5.7) ---------------------------------------------
 

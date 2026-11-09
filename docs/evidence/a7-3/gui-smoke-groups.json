@@ -1,0 +1,88 @@
+{
+  "backups": [
+    "20261109T175313921Z-import-v2-935ac416.aqda-backup",
+    "20261109T175313921Z-import-v2-935ac416.aqda-backup.json",
+    "20261109T175313959Z-import-v2-31057e9a.aqda-backup",
+    "20261109T175313959Z-import-v2-31057e9a.aqda-backup.json",
+    "20261109T175314007Z-import-v2-aa41ed91.aqda-backup",
+    "20261109T175314007Z-import-v2-aa41ed91.aqda-backup.json",
+    "20261109T175314157Z-open-v2-c371dbfe.aqda-backup",
+    "20261109T175314157Z-open-v2-c371dbfe.aqda-backup.json",
+    "20261109T175316157Z-destructive-v2-b171e9aa.aqda-backup",
+    "20261109T175316157Z-destructive-v2-b171e9aa.aqda-backup.json",
+    "20261109T175317062Z-destructive-v2-15f3ebe5.aqda-backup",
+    "20261109T175317062Z-destructive-v2-15f3ebe5.aqda-backup.json",
+    "20261109T175317627Z-destructive-v2-ff0ff300.aqda-backup",
+    "20261109T175317627Z-destructive-v2-ff0ff300.aqda-backup.json"
+  ],
+  "checks": {
+    "add_no_backup": true,
+    "add_no_confirmation": true,
+    "closed_lock_free": true,
+    "created_no_backup": true,
+    "delete_confirmation_seen": true,
+    "documents_remain": true,
+    "empty_state_hint": true,
+    "final_lock_free": true,
+    "form_form-edit_save_enabled": true,
+    "form_form-new_save_enabled": true,
+    "form_form-second_save_enabled": true,
+    "group_deleted": true,
+    "group_listed": true,
+    "member_opens_its_document": true,
+    "member_removed": true,
+    "native_platform": true,
+    "new_group_enabled_empty_actions_disabled": true,
+    "no_members_hint": true,
+    "opened": true,
+    "oracle_documents_unchanged": true,
+    "oracle_no_members_left": true,
+    "oracle_one_group": true,
+    "removal_confirmation_seen": true,
+    "rename_took_backup": true,
+    "renamed": true,
+    "second_group_listed": true,
+    "three_documents": true,
+    "two_members_added": true,
+    "whitespace_name_disables_save": true,
+    "worker_finished": true
+  },
+  "confirmation_confirm-delete": "Se eliminar\u00e1 el grupo \u00abEntrevistas a\u00f1o 2026 \u2014 grupo de prueba\u00bb y 1 pertenencia de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+  "confirmation_confirm-remove": "Se quitar\u00e1 1 documento del grupo \u00abEntrevistas a\u00f1o 2026 \u2014 grupo de prueba\u00bb. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada.",
+  "confirmations": [
+    {
+      "accept": "Quitar documentos",
+      "text": "Se quitar\u00e1 1 documento del grupo \u00abEntrevistas a\u00f1o 2026 \u2014 grupo de prueba\u00bb. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada.",
+      "title": "Documentos del grupo"
+    },
+    {
+      "accept": "Eliminar grupo",
+      "text": "Se eliminar\u00e1 el grupo \u00abEntrevistas a\u00f1o 2026 \u2014 grupo de prueba\u00bb y 1 pertenencia de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+      "title": "Eliminar grupo"
+    }
+  ],
+  "default_button_confirm-delete": "Cancelar",
+  "default_button_confirm-remove": "Cancelar",
+  "ok": true,
+  "oracle_after": {
+    "documents": 3,
+    "groups": [
+      [
+        "Segundo grupo renombrado",
+        "con descripci\u00f3n"
+      ]
+    ],
+    "members": [],
+    "revisions": 3
+  },
+  "oracle_before": {
+    "documents": 3,
+    "groups": [],
+    "members": [],
+    "revisions": 3
+  },
+  "platform": "windows",
+  "summary_members-add": "Seleccionados: 2 de 3",
+  "summary_members-remove": "Seleccionados: 1 de 3",
+  "whitespace_hint": "El nombre no puede estar formado solo por espacios."
+}

@@ -38,6 +38,7 @@ from aspicioqda.domain.ids import (
     AuthorId,
     CodeId,
     CodingId,
+    DocumentGroupId,
     DocumentId,
     QuotationId,
     RevisionId,
@@ -49,10 +50,12 @@ from aspicioqda.domain.records import (
     Code,
     Coding,
     Document,
+    DocumentGroup,
     ProjectInfo,
     Quotation,
     SourceRevision,
     Timestamp,
+    parse_timestamp,
 )
 from aspicioqda.storage.transaction import ReadTransaction as ReadTransaction
 from aspicioqda.storage.transaction import Row
@@ -69,6 +72,7 @@ _EXISTS: Final = {
     "quotation": "SELECT 1 FROM quotation WHERE id = ?",
     "code": "SELECT 1 FROM code WHERE id = ?",
     "coding": "SELECT 1 FROM coding WHERE id = ?",
+    "document_group": "SELECT 1 FROM document_group WHERE id = ?",
 }
 
 _AUTHOR_COLUMNS: Final = "id, display_name"
@@ -86,6 +90,7 @@ _CODE_COLUMNS: Final = (
     "id, parent_id, name, color, description, is_codable, created_at, created_by, modified_at, modified_by"
 )
 _CODING_COLUMNS: Final = "id, quotation_id, code_id, created_at, created_by"
+_GROUP_COLUMNS: Final = "id, name, description, created_at, created_by, modified_at, modified_by"
 
 #: Most ids bound in one ``IN (...)`` statement by the batch readers; longer id lists are read in several statements
 #: whose rows are merged and ordered afterwards (Stage 6b). Far below SQLite's limit on bound parameters.
@@ -125,7 +130,9 @@ def _reader(q: Reader) -> Reader:
     return q
 
 
-def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding)](record: R, kind: type[R]) -> R:
+def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding, DocumentGroup)](
+    record: R, kind: type[R]
+) -> R:
     """Exactly the expected record type, re-validated (a frozen record can still be altered with setattr)."""
     if type(record) is not kind:
         raise InternalError(ErrorCode.INTERNAL, detail={"reason": "unexpected_record_type"})
@@ -258,6 +265,18 @@ def _code(row: Row) -> Code:
 
 def _coding(row: Row) -> Coding:
     return Coding(CodingId(row[0]), QuotationId(row[1]), CodeId(row[2]), Timestamp(row[3]), AuthorId(row[4]))
+
+
+def _group(row: Row) -> DocumentGroup:
+    return DocumentGroup(
+        id=DocumentGroupId(row[0]),
+        name=row[1],
+        description=row[2],
+        created_at=Timestamp(row[3]),
+        created_by=AuthorId(row[4]),
+        modified_at=Timestamp(row[5]),
+        modified_by=AuthorId(row[6]),
+    )
 
 
 # --- authors and the project --------------------------------------------------------------------------------------
@@ -703,3 +722,180 @@ def list_codings_for_quotations(
         found.extend(_load("coding", row, _coding) for row in rows)
     found.sort(key=lambda c: (c.created_at, c.id))
     return found
+
+
+# --- document groups and their members (schema v2; Stage A7.3) ------------------------------------------------------
+# Groups are flat; a document belongs to any number of groups or none; a membership has no id of its own. Nothing here
+# touches documents, revisions, quotations, codings or source bytes: deleting a group removes only its memberships
+# (the foreign key's CASCADE, verified here), and a membership never changes the group's own row.
+
+
+def insert_document_group(tx: WriteTransaction, group: DocumentGroup) -> None:
+    """Add a group. Names are unique by exact code-point comparison (NFC and NFD spellings are different names)."""
+    tx = _writer(tx)
+    group = _checked(group, DocumentGroup)
+    _require_absent(tx, "document_group", group.id)
+    if tx.query("SELECT 1 FROM document_group WHERE name = ?", (group.name,)):
+        raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(group.id), detail={"entity": "document_group"})
+    _require_authors(tx, group.created_by, group.modified_by)
+    tx.execute(
+        f"INSERT INTO document_group ({_GROUP_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            group.id,
+            group.name,
+            group.description,
+            group.created_at,
+            group.created_by,
+            group.modified_at,
+            group.modified_by,
+        ),
+    )
+
+
+def get_document_group(q: Reader, group_id: DocumentGroupId) -> DocumentGroup | None:
+    rows = _reader(q).query(f"SELECT {_GROUP_COLUMNS} FROM document_group WHERE id = ?", (group_id,))
+    return _one(rows, "document_group", _group)
+
+
+def list_document_groups(q: Reader) -> list[DocumentGroup]:
+    """All groups in creation order, then id (the UI sorts with locale collation)."""
+    rows = _reader(q).query(f"SELECT {_GROUP_COLUMNS} FROM document_group ORDER BY created_at, id")
+    return [_load("document_group", row, _group) for row in rows]
+
+
+def list_group_memberships(q: Reader) -> list[tuple[DocumentGroupId, DocumentId]]:
+    """Every membership as ``(group id, document id)``, ordered by group id then document id."""
+    rows = _reader(q).query("SELECT group_id, document_id FROM document_group_member ORDER BY group_id, document_id")
+    return [(DocumentGroupId(row[0]), DocumentId(row[1])) for row in rows]
+
+
+def list_group_member_ids(q: Reader, group_id: DocumentGroupId) -> list[DocumentId]:
+    """The documents of one group, ordered by document id."""
+    rows = _reader(q).query(
+        "SELECT document_id FROM document_group_member WHERE group_id = ? ORDER BY document_id", (group_id,)
+    )
+    return [DocumentId(row[0]) for row in rows]
+
+
+def check_group_change(q: Reader, group: DocumentGroup) -> DocumentGroup:
+    """Why ``group`` (a changed version of a stored group) cannot be written, raised as a typed error; else the stored
+    group. Only the name and the description may differ: the id and the creation metadata must equal the stored ones;
+    the name must stay unique by exact code points (this group excluded)."""
+    q = _reader(q)
+    group = _checked(group, DocumentGroup)
+    stored = get_document_group(q, group.id)
+    if stored is None:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(group.id), detail={"entity": "document_group"}
+        )
+    for field in ("created_at", "created_by"):
+        if getattr(stored, field) != getattr(group, field):
+            raise ValidationError(
+                ErrorCode.CONSTRAINT_VIOLATION,
+                entity_ids=_ids(group.id),
+                detail={"field": field, "reason": "immutable"},
+            )
+    if q.query("SELECT 1 FROM document_group WHERE name = ? AND id <> ?", (group.name, group.id)):
+        raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(group.id), detail={"entity": "document_group"})
+    _require_authors(q, group.modified_by)
+    return stored
+
+
+def update_document_group(tx: WriteTransaction, group: DocumentGroup, *, expected_modified_at: Timestamp) -> None:
+    """Write a group's new name and description with its new modification time and author. ``expected_modified_at``
+    is the caller's view: if the stored group changed since, ``REFERENCE_NOT_FOUND`` (``reason=changed``) and nothing
+    is written. Memberships are not involved."""
+    tx = _writer(tx)
+    stored = check_group_change(tx, group)
+    if stored.modified_at != expected_modified_at:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(group.id),
+            detail={"entity": "document_group", "reason": "changed"},
+        )
+    changed = tx.execute(
+        "UPDATE document_group SET name = ?, description = ?, modified_at = ?, modified_by = ?"
+        " WHERE id = ? AND modified_at = ?",
+        (group.name, group.description, group.modified_at, group.modified_by, group.id, expected_modified_at),
+    )
+    if changed != 1:  # pragma: no cover - the row was checked just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "group_not_changed"})
+
+
+def delete_document_group(
+    tx: WriteTransaction, group_id: DocumentGroupId, *, expected_modified_at: Timestamp, expected_members: int
+) -> int:
+    """Delete one group and, through the foreign key's CASCADE, exactly its memberships; returns how many.
+
+    The caller's view is checked inside this transaction: the group must still have ``expected_modified_at`` and exactly
+    ``expected_members`` members, otherwise ``REFERENCE_NOT_FOUND`` (``reason=changed``) and nothing is deleted. No
+    document, revision, quotation, coding or other group is touched; that every membership of the group is gone and
+    no other membership changed is verified before the function returns.
+    """
+    tx = _writer(tx)
+    stored = get_document_group(tx, group_id)
+    members = len(list_group_member_ids(tx, group_id)) if stored is not None else 0
+    if stored is None or stored.modified_at != expected_modified_at or members != expected_members:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(group_id),
+            detail={"entity": "document_group", "reason": "changed"},
+        )
+    others = tx.query("SELECT count(*) FROM document_group_member WHERE group_id <> ?", (group_id,))[0][0]
+    if tx.execute("DELETE FROM document_group WHERE id = ?", (group_id,)) != 1:  # pragma: no cover - read just above
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "group_not_deleted"})
+    left = tx.query("SELECT count(*) FROM document_group_member WHERE group_id = ?", (group_id,))[0][0]
+    now = tx.query("SELECT count(*) FROM document_group_member WHERE group_id <> ?", (group_id,))[0][0]
+    if left != 0 or now != others:  # pragma: no cover - the foreign key cascades exactly the group's rows
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "membership_cascade"})
+    return members
+
+
+def replace_group_members(
+    tx: WriteTransaction,
+    group_id: DocumentGroupId,
+    *,
+    expected: Sequence[DocumentId],
+    desired: Sequence[DocumentId],
+    created_at: Timestamp,
+    created_by: AuthorId,
+) -> tuple[tuple[DocumentId, ...], tuple[DocumentId, ...]]:
+    """Make the member set of a group exactly ``desired``; returns ``(added, removed)`` (document ids, sorted).
+
+    All inside the caller's transaction, so a failure leaves the memberships as they were: the group must exist; its
+    stored member set must equal ``expected`` (the caller's view; otherwise ``REFERENCE_NOT_FOUND``,
+    ``reason=members_changed``); every desired document must exist (``REFERENCE_NOT_FOUND``,
+    ``entity=document``). Both lists are sets: repeated ids count once. Only memberships are inserted or deleted; the
+    group's own row, documents and everything else stay.
+    The final member set is read back and must equal ``desired``.
+    """
+    tx = _writer(tx)
+    _require(tx, "document_group", group_id, entity="document_group")
+    current = set(list_group_member_ids(tx, group_id))
+    if current != set(expected):
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(group_id),
+            detail={"entity": "document_group", "reason": "members_changed"},
+        )
+    wanted = set(desired)
+    for document_id in sorted(wanted):
+        if type(document_id) is not str or _ids(document_id) != (document_id,):
+            raise ValidationError(
+                ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "document_id", "reason": "id_format"}
+            )
+        _require(tx, "document", document_id)
+    _require_authors(tx, created_by)
+    parse_timestamp(created_at, field="created_at")
+    added = tuple(sorted(wanted - current))
+    removed = tuple(sorted(current - wanted))
+    for document_id in removed:
+        tx.execute("DELETE FROM document_group_member WHERE group_id = ? AND document_id = ?", (group_id, document_id))
+    for document_id in added:
+        tx.execute(
+            "INSERT INTO document_group_member (group_id, document_id, created_at, created_by) VALUES (?, ?, ?, ?)",
+            (group_id, document_id, created_at, created_by),
+        )
+    if set(list_group_member_ids(tx, group_id)) != wanted:  # pragma: no cover - verified inside the transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "members_not_replaced"})
+    return added, removed

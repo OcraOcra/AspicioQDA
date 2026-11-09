@@ -36,6 +36,14 @@ from aspicioqda.app.commands import (
     move_code,
     remove_coding,
 )
+from aspicioqda.app.groups import (
+    DocumentGroupView,
+    create_document_group,
+    delete_document_group,
+    document_groups,
+    edit_document_group,
+    set_group_members,
+)
 from aspicioqda.app.queries import (
     CodeNode,
     DocumentSummary,
@@ -60,7 +68,7 @@ from aspicioqda.app.session import (
     SessionRefused,
 )
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
-from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentGroupId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange
 from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
@@ -177,6 +185,42 @@ class LoadCodeRetrieval:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadGroups:
+    """Every document group with its members (Stage A7.3); a read."""
+
+
+@dataclass(frozen=True, slots=True)
+class CreateGroup:
+    name: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class EditGroup:
+    """Rename a group and set its description; ``expected`` is the window's view of it."""
+
+    expected: DocumentGroupView
+    name: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class SetGroupMembers:
+    """Make ``members`` the member set of a group; ``expected_members`` is the window's view of the current set."""
+
+    group_id: DocumentGroupId
+    expected_members: tuple[DocumentId, ...]
+    members: tuple[DocumentId, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteGroup:
+    """Delete a group and its memberships; ``expected`` is the view the confirmation was shown for."""
+
+    expected: DocumentGroupView
+
+
+@dataclass(frozen=True, slots=True)
 class LoadAuthors:
     pass
 
@@ -225,6 +269,11 @@ type Request = (
     | RemoveCoding
     | LoadCodedQuotations
     | LoadCodeRetrieval
+    | LoadGroups
+    | CreateGroup
+    | EditGroup
+    | SetGroupMembers
+    | DeleteGroup
     | LoadAuthors
     | SelectAuthor
     | AddAuthor
@@ -459,6 +508,27 @@ class SessionWorker(QThread):
             case LoadCodeRetrieval():
                 retrieval: CodeRetrieval = retrieve_by_code(self._require(), request.code_id, request.include_subcodes)
                 return retrieval
+            case LoadGroups():
+                return document_groups(self._require())
+            case CreateGroup():
+                return create_document_group(self._require(), request.name, description=request.description)
+            case EditGroup():
+                return edit_document_group(
+                    self._require(),
+                    request.expected.group_id,
+                    expected=request.expected,
+                    name=request.name,
+                    description=request.description,
+                )
+            case SetGroupMembers():
+                return set_group_members(
+                    self._require(),
+                    request.group_id,
+                    expected_members=request.expected_members,
+                    members=request.members,
+                )
+            case DeleteGroup():
+                return delete_document_group(self._require(), request.expected.group_id, expected=request.expected)
             case LoadAuthors():
                 return list_authors(self._require())
             case SelectAuthor():

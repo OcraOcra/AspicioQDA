@@ -296,21 +296,41 @@ def test_misleading_records_cannot_be_inserted(store: ProjectStore) -> None:
 
 def test_revisions_cannot_be_changed_through_the_repository() -> None:
     names = {name for name, _ in inspect.getmembers(repo, inspect.isfunction) if not name.startswith("_")}
-    # Stage 5.7: unlinking one coding (DATA_MODEL §4) is the only removal. Stage 5.8: a code's name, description,
-    # colour and parent are the only stored values that change. Nothing changes or removes a revision, document or
-    # quotation.
+    # Stage 5.7: unlinking one coding (DATA_MODEL section 4) is the only removal of coding data. Stage 5.8: a code's
+    # name, description, colour and parent are the only code values that change. Stage A7.3 adds the document groups
+    # (schema v2): a group's name and description change, a group goes with its memberships, and the member set of a
+    # group is replaced; the group functions touch only the two group tables. Nothing changes or removes a revision,
+    # document (apart from insert_document's own undo) or quotation.
     changing = {name for name in names if re.match(r"(update|delete|remove|set|replace|edit)_", name)}
-    assert changing == {"delete_coding", "update_code"}
+    assert changing == {
+        "delete_coding",
+        "update_code",
+        "update_document_group",
+        "delete_document_group",
+        "replace_group_members",
+    }
     source = inspect.getsource(repo)
     assert not re.search(r"\bREPLACE\b|INSERT OR", source)
-    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE"]  # one statement, in update_code
+    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE", "UPDATE"]  # update_code and update_document_group
     assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_code)) == [
         ("code", "parent_id = ?, name = ?, color = ?, description = ?, modified_at = ?, modified_by = ?")
     ]  # never the id, is_codable or the creation metadata
-    # insert_document's own undo, and delete_coding's single row (by id, quotation and code)
-    assert re.findall(r"DELETE FROM (\w+)", source) == ["document", "coding"]
+    assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_document_group)) == [
+        ("document_group", "name = ?, description = ?, modified_at = ?, modified_by = ?")
+    ]  # never the id or the creation metadata
+    # insert_document's own undo, delete_coding's single row (by id, quotation and code), and the two group tables
+    assert re.findall(r"DELETE FROM (\w+)", source) == [
+        "document",
+        "coding",
+        "document_group",
+        "document_group_member",
+    ]
     assert "DELETE FROM coding WHERE id = ? AND quotation_id = ? AND code_id = ?" in inspect.getsource(
         repo.delete_coding
+    )
+    assert "DELETE FROM document_group WHERE id = ?" in inspect.getsource(repo.delete_document_group)
+    assert "DELETE FROM document_group_member WHERE group_id = ? AND document_id = ?" in inspect.getsource(
+        repo.replace_group_members
     )
 
 

@@ -1,0 +1,189 @@
+{
+  "corpus": {
+    "main_sha256": "622710d009f6fc21a0b202f17c140ab8145b52167b7b0232fb61edfbfb38b4c5",
+    "paragraph_sha256": "e90c1c6760c9d4364c2716e4dfaad97c11cbd651fdf9cfeebcf6fe8ee985d1e7"
+  },
+  "generated_utc": "2026-11-09T17:51:45Z",
+  "method": "fresh copy of the closed project per run; small documents added in one setup transaction; wall clock in this process; destructive commands include the verified backup of the whole project; no thresholds",
+  "metrics": [
+    {
+      "id": "add members (no backup)|per_group_ms",
+      "max": 21.19,
+      "median": 15.57,
+      "min": 14.83,
+      "runs": [
+        15.57,
+        16.83,
+        14.9,
+        14.83,
+        21.19
+      ]
+    },
+    {
+      "id": "add members (no backup)|total_ms",
+      "max": 847.6,
+      "median": 622.73,
+      "min": 593.25,
+      "runs": [
+        622.73,
+        673.03,
+        596.04,
+        593.25,
+        847.6
+      ]
+    },
+    {
+      "id": "create groups|per_group_ms",
+      "max": 5.08,
+      "median": 4.91,
+      "min": 4.31,
+      "runs": [
+        5.08,
+        5.06,
+        4.91,
+        4.91,
+        4.31
+      ]
+    },
+    {
+      "id": "create groups|total_ms",
+      "max": 203.07,
+      "median": 196.47,
+      "min": 172.48,
+      "runs": [
+        203.07,
+        202.29,
+        196.28,
+        196.47,
+        172.48
+      ]
+    },
+    {
+      "id": "delete a group (backup, reused or new)|ms",
+      "max": 8905.54,
+      "median": 4848.62,
+      "min": 4756.39,
+      "runs": [
+        4848.62,
+        4831.66,
+        4756.39,
+        8905.54,
+        8501.28
+      ]
+    },
+    {
+      "id": "deleted group members",
+      "max": 60.0,
+      "median": 60.0,
+      "min": 60.0,
+      "runs": [
+        60.0,
+        60.0,
+        60.0,
+        60.0,
+        60.0
+      ]
+    },
+    {
+      "id": "documents",
+      "max": 303.0,
+      "median": 303.0,
+      "min": 303.0,
+      "runs": [
+        303.0,
+        303.0,
+        303.0,
+        303.0,
+        303.0
+      ]
+    },
+    {
+      "id": "groups",
+      "max": 40.0,
+      "median": 40.0,
+      "min": 40.0,
+      "runs": [
+        40.0,
+        40.0,
+        40.0,
+        40.0,
+        40.0
+      ]
+    },
+    {
+      "id": "list groups|first_ms",
+      "max": 22.36,
+      "median": 11.24,
+      "min": 10.64,
+      "runs": [
+        11.06,
+        11.39,
+        11.24,
+        10.64,
+        22.36
+      ]
+    },
+    {
+      "id": "list groups|repeat_median_ms",
+      "max": 19.3,
+      "median": 12.01,
+      "min": 11.69,
+      "runs": [
+        12.01,
+        11.69,
+        11.85,
+        13.61,
+        19.3
+      ]
+    },
+    {
+      "id": "memberships",
+      "max": 2400.0,
+      "median": 2400.0,
+      "min": 2400.0,
+      "runs": [
+        2400.0,
+        2400.0,
+        2400.0,
+        2400.0,
+        2400.0
+      ]
+    },
+    {
+      "id": "remove 5 members (backup, reused or new)|ms",
+      "max": 8468.06,
+      "median": 4933.09,
+      "min": 4810.71,
+      "runs": [
+        4933.09,
+        4879.16,
+        4810.71,
+        6914.06,
+        8468.06
+      ]
+    },
+    {
+      "id": "rename (verified backup first)|ms",
+      "max": 8490.09,
+      "median": 4953.93,
+      "min": 4822.39,
+      "runs": [
+        4953.93,
+        4896.94,
+        4822.39,
+        5240.47,
+        8490.09
+      ]
+    }
+  ],
+  "os": "Windows-11-10.0.26300-SP0",
+  "python": "3.15.2",
+  "runs": 5,
+  "setup": {
+    "groups": 40,
+    "members_per_group": 60,
+    "small_documents": 300
+  },
+  "template_project_mib": 11.54,
+  "tool": "tools/groups_benchmark.py (Stage A7.3)"
+}

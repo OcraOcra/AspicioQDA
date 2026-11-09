@@ -137,6 +137,10 @@ BUSY: Final = {
     "ExportResults": "Exportando resultados\u2026",
     "RemoveCoding": "Quitando el c\u00f3digo (con copia de seguridad previa)\u2026",
     "ExportCodebook": "Exportando el libro de c\u00f3digos\u2026",
+    "CreateGroup": "Guardando el grupo\u2026",
+    "EditGroup": "Guardando el grupo (con copia de seguridad previa)\u2026",
+    "SetGroupMembers": "Guardando los miembros del grupo\u2026",
+    "DeleteGroup": "Eliminando el grupo (con copia de seguridad previa)\u2026",
     "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
     "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
     "LoadCodeRetrieval": "Buscando las citas codificadas\u2026",
@@ -459,3 +463,112 @@ def code_tree_error_text(error: ErrorInfoLike, reason: str | None) -> str:
     if error.code == "INVALID_STORED_RECORD" and reason == "code_hierarchy":
         return f"{CODE_TREE_HIERARCHY_DAMAGED} ({error.code})"
     return refusal_text(error.code, reason, None)
+
+
+# --- document groups (Stage A7.3) -------------------------------------------------------------------------------------
+
+GROUPS_TITLE: Final = "Grupos de documentos"
+GROUP_MEMBERS_TITLE: Final = "Documentos del grupo"
+NEW_GROUP: Final = "Nuevo grupo\u2026"
+EDIT_GROUP: Final = "Editar grupo\u2026"
+GROUP_MEMBERS: Final = "Miembros del grupo\u2026"
+DELETE_GROUP: Final = "Eliminar grupo\u2026"
+OPEN_GROUP_DOCUMENT: Final = "Abrir documento del grupo"
+NO_GROUPS: Final = "No hay grupos. Use \u00abNuevo grupo\u2026\u00bb para crear uno."
+NO_GROUP_SELECTED: Final = "Seleccione un grupo para ver sus documentos."
+NO_MEMBERS: Final = "Este grupo no tiene documentos. Use \u00abMiembros del grupo\u2026\u00bb para a\u00f1adirlos."
+SELECT_GROUP_FIRST: Final = "Seleccione primero un grupo."
+SELECT_MEMBER_FIRST: Final = "Seleccione primero un documento del grupo."
+GROUP_CREATED: Final = "Grupo creado."
+GROUP_EDITED: Final = "Grupo actualizado."
+GROUP_UNCHANGED: Final = "No hab\u00eda cambios que guardar."
+GROUP_GONE: Final = "El grupo ya no existe; se actualiz\u00f3 la lista."
+GROUP_FORM_NEW: Final = "Nuevo grupo"
+GROUP_FORM_EDIT: Final = "Editar grupo"
+GROUP_DELETE_ACCEPT: Final = "Eliminar grupo"
+GROUP_REMOVE_ACCEPT: Final = "Quitar documentos"
+
+GROUP_NAME_REASONS: Final = {
+    "empty": "Escriba un nombre para el grupo.",
+    "whitespace_only": "El nombre no puede estar formado solo por espacios.",
+    "too_long": "El nombre es demasiado largo (m\u00e1ximo 128 caracteres).",
+    "nul_character": "El nombre no puede contener el car\u00e1cter nulo (U+0000).",
+    "lone_surrogate": "El nombre contiene un car\u00e1cter Unicode no v\u00e1lido.",
+    "not_text": "El nombre no es v\u00e1lido.",
+}
+
+
+def group_name_text(reason: str) -> str:
+    """Why a group name was refused (a fixed sentence; the name itself is never repeated)."""
+    return GROUP_NAME_REASONS.get(reason, "El nombre no es v\u00e1lido.")
+
+
+def group_label(name: str, members: int) -> str:
+    return f"{name} ({members})"
+
+
+def group_members_prompt(name: str) -> str:
+    return f"Marque los documentos que pertenecen al grupo \u00ab{name}\u00bb:"
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    """``1 documento`` / ``2 documentos`` (Spanish plural agreement for a count shown in a sentence)."""
+    return f"{number} {singular if number == 1 else plural}"
+
+
+def group_members_summary(checked: int, total: int) -> str:
+    return f"Seleccionados: {checked} de {total}"
+
+
+def group_members_changed_text(added: int, removed: int) -> str:
+    return (
+        f"Miembros del grupo actualizados ({_count(added, 'a\u00f1adido', 'a\u00f1adidos')}, "
+        f"{_count(removed, 'quitado', 'quitados')})."
+    )
+
+
+def group_deleted_text(removed_memberships: int) -> str:
+    return (
+        f"Grupo eliminado ({_count(removed_memberships, 'pertenencia', 'pertenencias')}). "
+        "Los documentos no se eliminaron. Se conserva la copia de seguridad verificada anterior."
+    )
+
+
+def group_delete_confirmation(name: str, members: int) -> str:
+    return (
+        f"Se eliminar\u00e1 el grupo \u00ab{name}\u00bb y {_count(members, 'pertenencia', 'pertenencias')} "
+        "de documentos. Los documentos no se eliminan. "
+        "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
+    )
+
+
+def group_removal_confirmation(name: str, removed: int) -> str:
+    verb = "Se quitar\u00e1" if removed == 1 else "Se quitar\u00e1n"
+    return (
+        f"{verb} {_count(removed, 'documento', 'documentos')} del grupo \u00ab{name}\u00bb. "
+        "Los documentos no se eliminan. "
+        "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada."
+    )
+
+
+def group_error_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """A Spanish sentence for a refused group command, with the stable code for support. Names are never repeated."""
+    code = error.code
+    if code == "DUPLICATE_NAME":
+        text = "Ya existe un grupo con ese nombre."
+    elif code in {"CONSTRAINT_VIOLATION", "VALUE_TOO_LARGE", "INVALID_TEXT_VALUE"} and reason in GROUP_NAME_REASONS:
+        text = group_name_text(reason)
+    elif code == "REFERENCE_NOT_FOUND" and reason == "members_changed":
+        text = (
+            "Los documentos del grupo cambiaron mientras tanto. Se actualiz\u00f3 la lista; "
+            "revise y vuelva a intentarlo."
+        )
+    elif code == "REFERENCE_NOT_FOUND" and reason == "changed":
+        text = "El grupo cambi\u00f3 o ya no existe. Se actualiz\u00f3 la lista; vuelva a intentarlo."
+    elif code == "REFERENCE_NOT_FOUND":
+        text = "Uno de los documentos ya no existe. Se actualiz\u00f3 la lista."
+    elif reason == "pre_change_backup":
+        text = "No se pudo crear ni reutilizar la copia de seguridad verificada; no se hizo ning\u00fan cambio."
+    else:
+        text = CODES.get(code, "No se pudo completar la operaci\u00f3n.")
+    return f"{text} ({code})"

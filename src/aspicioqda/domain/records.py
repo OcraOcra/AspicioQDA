@@ -19,7 +19,17 @@ from typing import Final, Literal, NewType, Protocol, get_args
 
 from aspicioqda.domain.digests import sha256_bytes, sha256_text
 from aspicioqda.domain.errors import ErrorCode, ValidationError
-from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, ProjectId, QuotationId, RevisionId, parse_id
+from aspicioqda.domain.ids import (
+    AuthorId,
+    CodeId,
+    CodingId,
+    DocumentGroupId,
+    DocumentId,
+    ProjectId,
+    QuotationId,
+    RevisionId,
+    parse_id,
+)
 from aspicioqda.domain.offsets import CpRange
 
 #: UTC timestamp text with millisecond precision, e.g. ``2026-11-04T09:15:00.250Z`` (DATA_MODEL §2.1).
@@ -358,3 +368,29 @@ class Coding:
         _check_id(self.code_id, field="code_id")
         parse_timestamp(self.created_at, field="created_at")
         _check_id(self.created_by, field="created_by")
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentGroup:
+    """A named, flat set of documents (schema v2; DATA_MODEL section 2.3). Membership is stored apart from the group.
+
+    The record checks only what the schema checks (a non-empty name, text without U+0000 or lone surrogates); the
+    application's name policy (``domain.groups``) belongs to the commands, not to the record.
+    """
+
+    id: DocumentGroupId
+    name: str
+    description: str
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_text(self.name, field="name", allow_empty=False)
+        _check_text(self.description, field="description", allow_empty=True)
+        _check_audit(self)
