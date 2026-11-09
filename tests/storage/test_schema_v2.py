@@ -7,6 +7,7 @@ bypasses (``foreign_keys = OFF``, ``ignore_check_constraints = ON``). Everything
 
 import hashlib
 import itertools
+import json
 import random
 import re
 import shutil
@@ -28,7 +29,7 @@ from aspicioqda.domain.records import Code, Coding, Document, Quotation, SourceR
 from aspicioqda.storage import integrity, migrations, repo, schema
 from aspicioqda.storage.backup import ApplicationCheck, BackupPurpose, inspect_backups
 from aspicioqda.storage.connection import PROJECT_POLICY, configure_connection, open_existing, open_reference_store
-from aspicioqda.storage.header import read_header
+from aspicioqda.storage.header import APPLICATION_ID, read_header
 from aspicioqda.storage.integrity import (
     Check,
     IntegrityReport,
@@ -1019,3 +1020,48 @@ def test_the_repository_keeps_working_on_a_migrated_project(v1_project: Path, lo
     finally:
         store.close()
     assert run_check(v1_project, lock_for, check_full).is_clean
+
+
+# --- manual recovery of the v1 project from its migration backup (no restore UI exists) -------------------------------
+
+
+def test_the_documented_manual_recovery_of_the_v1_project_works(
+    v1_project: Path, lock_for: LockFor, tmp_path: Path
+) -> None:
+    """The procedure of DATA_MODEL section 5, followed on disposable synthetic data: close the application, find the
+    ``-migration-v1-`` backup and its manifest, check its SHA-256, COPY it (never move or overwrite) to a new project
+    name, and use the copy. The migrated project and the backup are left exactly as they were."""
+    before = {table: table_rows(v1_project, table) for table in V1_TABLES}
+    migrate_project(v1_project, lock=lock_for(v1_project))
+    folder = Path(f"{v1_project}.backups")
+    (artifact,) = sorted(folder.glob("*-migration-v1-*.aqda-backup"))
+    manifest_path = artifact.with_name(artifact.name + ".json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["file_name"] == artifact.name and manifest["purpose"] == "migration"
+    assert manifest["schema_version"] == 1 and manifest["size"] == artifact.stat().st_size
+    assert manifest["sha256"] == file_digest(artifact)  # the stored digest is the digest of the actual backup bytes
+    migrated_digest, artifact_digest = file_digest(v1_project), file_digest(artifact)
+    recovered = tmp_path / "Proyecto-formato1.aspicio"
+    shutil.copyfile(artifact, recovered)  # a copy: the backup stays where it is
+    assert file_digest(recovered) == manifest["sha256"]
+    assert file_digest(v1_project) == migrated_digest and file_digest(artifact) == artifact_digest  # untouched
+    # the copy is a genuine, readable v1 project (the artifact is directly usable: no unpacking, no extension needed)
+    header = read_header(recovered)
+    assert (header.application_id, header.user_version, header.is_wal) == (APPLICATION_ID, 1, False)
+    store = open_existing(recovered, lock=lock_for(recovered), max_user_version=1)
+    try:
+        report = check_full_v1(store)
+        with store.read() as read:
+            revisions = [repo.get_current_revision(read, d.id) for d in repo.list_documents(read)]
+    finally:
+        store.close()
+    assert report.complete and report.is_clean
+    assert [r.original_bytes for r in revisions if r is not None] == [row[3] for row in before["source_revision"]]
+    assert {table: table_rows(recovered, table) for table in V1_TABLES} == before  # every record as it was
+    # this build does not open it as is: it asks for the migration again, and then the copy migrates like the original
+    with pytest.raises(UnsupportedContent) as refused_open:
+        open_project(recovered, lock=lock_for(recovered))
+    assert refused_open.value.code is ErrorCode.MIGRATION_REQUIRED
+    assert migrate_project(recovered, lock=lock_for(recovered)).to_version == 2
+    assert {table: table_rows(recovered, table) for table in V1_TABLES} == before
+    assert file_digest(v1_project) == migrated_digest and file_digest(artifact) == artifact_digest

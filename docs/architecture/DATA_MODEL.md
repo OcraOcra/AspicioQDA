@@ -1,6 +1,6 @@
 # Data model and persistence
 
-Status: approved direction (2026-11-01). Schema v1 (§2) final 2026-11-04. The SQLite connection policy is ADR-004 A5b, accepted 2026-11-03 (§5). Rationale for consequential choices: ADR-002 (anchors), ADR-003 (canonical text), ADR-004 (persistence), ADR-005 (revisions), ADR-006 (identity), ADR-007 (source bytes).
+Status: approved direction (2026-11-01). Schema v1 (§2.1) final 2026-11-04. Schema v2 (§2.3: document groups and typed attributes) implemented 2026-11-09 (Stage A7.2b) with its explicit migration (Stage A7.2c). The SQLite connection policy is ADR-004 A5b, accepted 2026-11-03 (§5). Rationale for consequential choices: ADR-002 (anchors), ADR-003 (canonical text), ADR-004 (persistence), ADR-005 (revisions), ADR-006 (identity), ADR-007 (source bytes).
 
 ## 1. Entities
 | Entity | Purpose | Notes |
@@ -12,9 +12,9 @@ Status: approved direction (2026-11-01). Schema v1 (§2) final 2026-11-04. The S
 | quotation | An exact passage of one revision | Code-point range + verification snapshot + comment |
 | code | A codebook concept | Adjacency-list hierarchy, colour, description, `is_codable` |
 | coding | Assignment of one code to one quotation | Has its own id (REFI `Coding@guid`, F5 V-bin) |
-| code_group / document_group | Named sets | Code groups Tier B; document groups Tier A |
+| code_group / document_group | Named sets | Code groups Tier B; document groups Tier A (`document_group` and `document_group_member` exist since schema v2; see §2.3. The application does not create or edit them yet) |
 | memo, memo_link | Analytic writing and its links | Links point to exactly one of document, quotation or code; an unlinked memo is a project memo |
-| attribute, document_attribute_value | Typed document metadata | Types: text, number, date, boolean; a missing value means no row |
+| attribute, document_attribute_value | Typed document metadata | Types: text, number, date, boolean; a missing value means no row. Tables exist since schema v2 (§2.3); the application does not create or edit attributes yet |
 | import_record | Archive of an imported package + fidelity report | M7 |
 
 ## 2. Schema
@@ -139,18 +139,68 @@ Differences from the 2026-11-01 draft: the quotation stores `revision_text_sha25
 
 ### 2.2 Creating and opening a project file
 - **Creation** (version 0 to 1) is not a migration. The file is built at `<target>.creating-<random>` in the target folder, in one transaction holding the DDL, both pragmas, the author row and the `project_info` row. It is verified (schema, `quick_check`, `foreign_key_check`, identifiers), closed, then renamed onto the target without replacing anything; the result is opened through the normal opening path. A failure before the rename removes only the files the creation made; an existing target is never replaced.
-- **Opening** never writes. It refuses foreign, WAL, journal-bearing (`RECOVERY_REQUIRED`), unset-version and newer-version files before SQLite reads them (ADR-004 A5b), then requires the complete schema to equal schema v1 exactly (tables, indexes, views, triggers and their SQL; only SQLite's `sqlite_stat*` statistics tables are tolerated), `quick_check` = ok and an empty `foreign_key_check`. An older version is refused with `MIGRATION_REQUIRED`; M1 has no migrations, and each later migration runs only after a verified online backup.
+- **Opening** never writes. It refuses foreign, WAL, journal-bearing (`RECOVERY_REQUIRED`), unset-version and newer-version files before SQLite reads them (ADR-004 A5b), then requires the complete schema to equal schema v1 exactly (tables, indexes, views, triggers and their SQL; only SQLite's `sqlite_stat*` statistics tables are tolerated), `quick_check` = ok and an empty `foreign_key_check`. An older version is refused with `MIGRATION_REQUIRED` (opening never migrates); a migration is a separate, explicit operation that runs only after the user consented and only after a verified online backup (§2.5, §5).
 
-### 2.3 Later milestones (draft; not in schema v1, each added by a numbered migration)
+### 2.3 Schema v2: document groups and typed document attributes (implemented; Stage A7.2b)
+Schema v2 is `SCHEMA_V1` followed by the step `SCHEMA_V2_STEP` (`document_groups_attributes`, `user_version = 2`) in `src/aspicioqda/storage/schema.py`; a test pins the step's SHA-256 (`745fb726ed40da8f1f3396a3b5a32f2c82ea792cb7b40fe9ff74575e394240d6`) next to the v1 pin. The step is **additive**: four tables and four indexes; no existing table, column, row, index or view changes. A new project is built from v1 plus the step in one creation transaction; a v1 project receives the same statements through the migration of §2.5, and the migration engine requires the migrated schema to equal a fresh one object for object, SQL text included. It uses the notation of §2.1 (`AUDIT` is `created_at`, `created_by`, `modified_at`, `modified_by` as in `project_info`; the `strict`, UUID, timestamp and U+0000 rules of §2.1 apply to every column).
+```sql
+CREATE TABLE document_group (
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(name) CHECK (length(name) >= 1),
+  T(description) DEFAULT '',
+  -- AUDIT
+) STRICT;
+CREATE UNIQUE INDEX document_group_name ON document_group (name);            -- exact code-point comparison
+CREATE TABLE document_group_member (
+  T(group_id) REFERENCES document_group(id) ON DELETE CASCADE,
+  T(document_id) REFERENCES document(id) ON DELETE RESTRICT,
+  -- created_at, created_by (a membership is never edited)
+  PRIMARY KEY (group_id, document_id)
+) STRICT;
+CREATE INDEX document_group_member_by_document ON document_group_member (document_id);
+CREATE TABLE attribute (
+  T(id) PRIMARY KEY CHECK (uuid(id)),
+  T(name) CHECK (length(name) >= 1),
+  T(value_type) CHECK (value_type IN ('text', 'number', 'date', 'boolean')),
+  T(description) DEFAULT '',
+  -- AUDIT
+  UNIQUE (id, value_type)                                                     -- parent key of the typed foreign key
+) STRICT;
+CREATE UNIQUE INDEX attribute_name ON attribute (name);
+CREATE TABLE document_attribute_value (
+  T(document_id) REFERENCES document(id) ON DELETE RESTRICT,
+  T(attribute_id),
+  T(value_type) CHECK (value_type IN ('text', 'number', 'date', 'boolean')),
+  T(value) CHECK (length(value) >= 1),
+  -- AUDIT
+  PRIMARY KEY (document_id, attribute_id),
+  FOREIGN KEY (attribute_id, value_type) REFERENCES attribute (id, value_type) ON DELETE CASCADE,
+  CHECK (
+       (value_type = 'text' AND length(value) <= 1000)
+    OR (value_type = 'boolean' AND value IN ('true', 'false'))
+    OR (value_type = 'date' AND value GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+                            AND substr(value, 1, 4) <> '0000' AND date(value) IS value)
+    OR (value_type = 'number' AND value NOT GLOB '*[^0-9.-]*' AND value NOT GLOB '?*-*' AND value NOT GLOB '*.*.*'
+                              AND value GLOB '*[0-9]' AND value NOT GLOB '.*' AND value NOT GLOB '-.*'
+                              AND value NOT GLOB '0[0-9]*' AND value NOT GLOB '-0[0-9]*' AND value NOT GLOB '*.*0'
+                              AND value <> '-0' AND length(replace(replace(value, '-', ''), '.', '')) <= 28))
+) STRICT;
+CREATE INDEX document_attribute_value_by_attribute ON document_attribute_value (attribute_id, value_type, value);
+```
+Design:
+- Document groups are **flat** (no hierarchy), a document may be in any number of groups or none, and a group may be empty. Names are unique by exact stored text: NFC and NFD spellings, and different cases, are different names (as code sibling names, §2.1). There is no sort-order column; lists sort with locale collation.
+- An attribute is defined once per project and has one of four types; a document has at most one value per attribute. **A missing value is the absence of a row**: never an empty string, and for a boolean never `false`.
+- The composite foreign key `(attribute_id, value_type)` makes SQLite itself guarantee that every stored value has its attribute's type; with triggers disabled by the connection policy it is the only cross-table rule SQLite can enforce. As a consequence the type of an attribute that has values cannot be changed (the update violates the key); the database allows it while the attribute has no values, and refusing it is the later command's rule.
+- References to documents are `RESTRICT`: a document with memberships or values cannot be deleted by a bare `DELETE`; the delete-document command removes them explicitly, as §4 says. Memberships go with their group, values go with their attribute (`CASCADE`), and no group or attribute command touches documents, revisions, quotations, codings or source bytes.
+- No triggers. Differences from the 2026-11-01 draft: `STRICT`, format and U+0000 checks; audit columns; `RESTRICT` instead of `CASCADE` from `document`; `value_type` (renamed from `type`) repeated on the value for the composite key; `description` on groups and attributes; explicit named unique indexes.
+- Only values of the types above exist; the checks run with `trusted_schema = OFF` (built-in deterministic functions only).
+
+The still-drafted tables (not implemented; each will be added by a numbered migration):
 ```sql
 CREATE TABLE code_group (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '');
 CREATE TABLE code_group_member (
   group_id TEXT NOT NULL REFERENCES code_group(id) ON DELETE CASCADE,
   code_id TEXT NOT NULL REFERENCES code(id) ON DELETE CASCADE, PRIMARY KEY (group_id, code_id));
-CREATE TABLE document_group (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '');
-CREATE TABLE document_group_member (
-  group_id TEXT NOT NULL REFERENCES document_group(id) ON DELETE CASCADE,
-  document_id TEXT NOT NULL REFERENCES document(id) ON DELETE CASCADE, PRIMARY KEY (group_id, document_id));
 CREATE TABLE memo (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES author(id),
@@ -164,18 +214,31 @@ CREATE TABLE memo_link (
 CREATE UNIQUE INDEX memo_link_doc  ON memo_link (memo_id, document_id)  WHERE document_id  IS NOT NULL;
 CREATE UNIQUE INDEX memo_link_quo  ON memo_link (memo_id, quotation_id) WHERE quotation_id IS NOT NULL;
 CREATE UNIQUE INDEX memo_link_code ON memo_link (memo_id, code_id)      WHERE code_id      IS NOT NULL;
-CREATE TABLE attribute (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
-  type TEXT NOT NULL CHECK (type IN ('text','number','date','boolean')));
-CREATE TABLE document_attribute_value (
-  document_id TEXT NOT NULL REFERENCES document(id) ON DELETE CASCADE,
-  attribute_id TEXT NOT NULL REFERENCES attribute(id) ON DELETE CASCADE,
-  value TEXT NOT NULL,                        -- canonical per type: decimal '.', ISO date, 'true'|'false'
-  PRIMARY KEY (document_id, attribute_id));
 -- M7: CREATE TABLE import_record (id TEXT PRIMARY KEY, kind TEXT NOT NULL, original_bytes BLOB NOT NULL,
 --                                 report_json TEXT NOT NULL, created_at TEXT NOT NULL);
 ```
 When these tables are finalized, they follow the §2.1 conventions (`STRICT`, format checks, U+0000 rule).
+
+
+### 2.4 Typed canonical values and their enforcement
+A stored value is always the **canonical text** of its type, so equality is text equality and no reader guesses a format. Locale parsing (`3,5`, `07/11/2026`) belongs to the UI, never to storage. The rules live twice, independently: in the CHECK above and in `domain/attribute_values.py`, and `tests/storage/test_schema_v2.py` proves they accept exactly the same values (about 100,000 generated and boundary inputs per run; an exploration of about 1.1 million found no disagreement).
+
+| Type | Canonical form | Refused (never repaired, rounded or normalized) |
+|---|---|---|
+| `text` | 1 to 1000 code points, exactly as given | empty text; more than 1000 code points (astral characters count once); U+0000; lone surrogates. Whitespace-only text is valid; there is no trimming, no NFC/NFD change, no line-ending conversion (NFC and NFD spellings are different values) |
+| `number` | exact decimal `-?(0\|[1-9][0-9]*)(\.[0-9]*[1-9])?`, ASCII digits, at most 28 digit characters | `-0`; `1.50`, `1.0`, `0.0`; `+1`; leading zeros; `1e3`; thousands separators; `.5`, `5.`; non-ASCII digits; more than 28 digits. Never converted to a float; readers use `decimal.Decimal(text)` (exact) |
+| `date` | `YYYY-MM-DD`, a real proleptic Gregorian date, years 0001 to 9999 | partial, compact and week dates; year 0000; impossible dates (`2026-02-30`, `1900-02-29`) |
+| `boolean` | `true` or `false` | any other spelling; a missing value is not `false` |
+
+The limits (1000 code points, 28 digits) are part of the frozen DDL: changing one later needs a table-rebuild migration, which the migration runner does not support yet (§2.1).
+
+### 2.5 Migration 1 → 2 and its consequences
+The production chain has one step, `1 → 2` `document_groups_attributes` (`storage/migrations.py`), applied only by `migrate_project` and only after the user consented (ARCHITECTURE §3, *Migrate and open*). Ordinary opening refuses a v1 project (`MIGRATION_REQUIRED`) and never migrates.
+- **What the engine does** (existing, ADR-004 A5a): under the project lock it opens the source with every opening safeguard, requires the exact v1 schema, `integrity_check`, `foreign_key_check` and one project row; takes a **verified online backup** (purpose `migration`, `-migration-v1-` in its file name) and issues single-use evidence for exactly that artifact; runs the source checker of the file's own version (`check_full_v1`; corruption or violations refuse the migration, review findings do not); applies the step in one `BEGIN IMMEDIATE` transaction, sets `user_version = 2`, verifies the version, the exact v2 schema and an empty `foreign_key_check` **before** COMMIT. A failure before COMMIT rolls back to the v1 project; a commit whose outcome is unknown is reported as such and never retried.
+- **What the session adds** (Stage A7.2c): after COMMIT it opens the migrated file, runs the full integrity check of the version reached (`check_full_v2`; complete, no corruption, no violation) and only then delivers the project. If that check or the opening fails, the project **is** v2 (the session says so, with the version reached), is closed, and its verified v1 backup is kept; nothing is restored or retried automatically.
+- **Preserved exactly:** document ids, source revisions (original bytes, canonical text, hashes), quotations (code-point ranges and snapshots), codings, codes, authors, the project row and `nfc_stable`: the step adds tables and touches no existing row (tests compare every v1 table byte for byte before and after).
+- **Compatibility:** a migrated project is schema v2; builds that only know v1 refuse it (`FUTURE_SCHEMA_VERSION`) and change nothing. There is no downgrade: the way back is the verified v1 backup (§5). A project is migrated only by explicit consent; a file with a newer version, a damaged v1 source, a pending recovery or a lock held elsewhere is never offered the migration.
+- **Fresh and migrated are the same:** a test builds both and compares every `sqlite_schema` row, the identifiers and the pragmas.
 
 ## 3. Insertion strategy (no FK cycle)
 There is deliberately no `document.current_revision_id`; the current revision is `MAX(seq)` (view `current_revision`).
@@ -192,6 +255,7 @@ There is deliberately no `document.current_revision_id`; the current revision is
 | Delete code | RESTRICT from codings and child codes | Confirm → re-parent children to the deleted code's parent → delete its codings → delete the code | Quotations, memos, other codes |
 | Delete memo | Its links cascade | Confirm | All linked entities |
 | Delete group / attribute | Memberships / values cascade | Confirm with counts | Documents, codes |
+| Delete document (schema v2) | Memberships and values reference documents with `RESTRICT`, so a bare delete is refused until the command removes them | The delete-document row above already lists them | Groups, attributes |
 No path deletes source bytes or quotations as a side effect. Contrast: the reference product deletes a quotation when its whole text is deleted (FIND-086, V-exp). `PRAGMA foreign_keys` must read 1 after opening, or the project is refused.
 
 ## 5. Persistence policy (ADR-004)
@@ -212,6 +276,17 @@ No path deletes source bytes or quotations as a side effect. Contrast: the refer
 - Identifiers: `application_id = 0x41514441` ("AQDA"), `user_version` = schema version (1 in M1). Creation and opening follow §2.2.
 - `EXTRA` is not claimed to add durability over `FULL` on Windows. Network shares, sync folders and removable media are unsupported while a project is open.
 
+**Migration backup and manual recovery of a v1 project (Stage A7.2c).**
+- *Backup.* A migration takes a verified online backup first (purpose `migration`; the file `<stamp>-migration-v1-<random>.aqda-backup` and its manifest `<same name>.json` in `<project>.backups`). The manifest records the file name, size, `sha256`, project id and schema version 1. The artifact is a complete SQLite file with the project's `application_id` and `user_version = 1`: it is directly usable as a v1 project, with no unpacking and no required extension. Backups are never deleted (retention is unapproved).
+- *There is no restore function in the application*, and none restores automatically. Manual procedure, verified by `test_the_documented_manual_recovery_of_the_v1_project_works` on synthetic data:
+  1. Close AspicioQDA (copying an open project is unsupported).
+  2. Open the folder `<project>.aspicio.backups` next to the project file and find the `-migration-v1-` file and its `.json` manifest.
+  3. Optional check: `certutil -hashfile "<backup file>" SHA256` must print the manifest's `sha256`.
+  4. **Copy** (never move) the backup file to a **new** name outside the backups folder, for example `Proyecto-formato1.aspicio`. Never overwrite the migrated project or the backup.
+  5. The copy is a format-1 project with every document, revision, original byte, quotation and coding as before the migration. A build that knows v2 opens it only through the migration prompt (it is migrated again, behind a new verified backup); a build older than schema v2 opens it directly.
+  The migrated project and the backup are not changed by this procedure.
+- *Known limitations.* (1) There is no recovery UI: a project that a crash left with a rollback journal is refused (`RECOVERY_REQUIRED`) and stays blocked until the controlled recovery procedure of ADR-004 is run by a developer. Fault runs of the real migration (`tools/fault_harness.py`, scenarios `migrate_production_*`, 2026-11-09, disposable synthetic projects) observed: killed before COMMIT, an inert journal remained (3 of 3 runs), the project file was unchanged (v1, no v2 table), and after the authorized resolution the migration simply ran again; killed after COMMIT (or after the migration returned), no journal, the project was v2, opened normally and a second migration was a no-op (nothing replays). A failed step, a failed backup and an invalid source left the v1 file byte for byte unchanged. (2) If the migration committed but the post-commit check failed, the project is v2 and is not opened; the v1 backup is the way back. (3) Nothing makes a migration reversible in place.
+
 **Fixed limits:**
 - **Copying an open project file is an unsupported backup workflow**, whatever tests observe. The supported mechanisms are the in-app backup and copying the file after the project is closed.
 - Process-kill tests show crash consistency only. **Power-loss durability** depends on the OS, drive and storage stack and is not claimed beyond SQLite's documented guarantees for the chosen `synchronous` level.
@@ -224,7 +299,9 @@ Runs on open (fast subset), on demand, and in tests. It only reads and it lists 
 - Quotations: `substr(text, start_cp + 1, end_cp - start_cp) = text_snapshot` (SQLite counts characters, i.e. code points, for UTF-8 text), `end_cp ≤ cp_length`, revision is current.
 - Codes: hierarchy acyclic (recursive CTE).
 - Documents: every document has a revision.
-- Attributes: values parse according to their type.
+- Attributes (schema v2, full check only): every stored value is the canonical text of its type (`domain/attribute_values.py`, the same rule as the table's CHECK), so a file edited outside SQLite's constraints is still caught (`ATTRIBUTE_VALUE_INVALID`, entity = the document, `related_id` = the attribute). Text values that are not UTF-8 are reported by the text check and skipped here.
+- Association tables have no `id`: a broken foreign key in `document_group_member` or `document_attribute_value` is reported with the document id and the other side (group or attribute) as `related_id`, never as an SQL error.
+- **Version-aware.** The application checks are written per schema version (`check_fast` and `check_full` follow the current version, `check_full_v1` and `check_full_v2` are pinned to theirs; the migration engine and recovery pick the checker of a file's own version; a version without checks is refused). The v1 checks and reports are unchanged by schema v2 (the A7.1 golden reports are pinned); v2 adds the four tables to the foreign-key and text checks and the attribute-value check. The fast check never reads content.
 - Text: U+0000 never present (rejected at import because SQLite text functions stop at NUL).
 
 ## 7. Provisions for deferred features (nothing prebuilt)

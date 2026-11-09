@@ -7,12 +7,31 @@ unsupported location, a damaged or foreign file...). Programming errors (``Inter
 - The session owns the ``ProjectLock`` and the ``ProjectStore`` and is bound to the thread that created it.
   ``close()`` closes the store first, then releases the lock; it is idempotent. Every later use raises
   ``InternalError(INTERNAL, reason=session_closed)``.
-- Nothing here recovers, resolves, finalizes or migrates a project: those refusals are reported as they are
-  (``RECOVERY_REQUIRED``, ``recovery_pending``, ``MIGRATION_REQUIRED``...). The storage layer enforces them anyway.
+- ``open`` and ``create`` never recover, resolve, finalize or migrate a project: those refusals are reported as they
+  are (``RECOVERY_REQUIRED``, ``recovery_pending``, ``MIGRATION_REQUIRED``...). The storage layer enforces them anyway.
+  Migration is a separate, explicit operation (Stage A7.2c), started only after the user consented:
+  ``assess_migration`` (read-only: may this project be migrated?) and ``migrate_and_open`` (below).
 - **Backup on ordinary opening (ADR-004 D8-1, D8-3).** After a successful opening, an existing verified backup of
   the current state is reused (``backup.find_current_backup`` with digest verification); otherwise a new verified backup
   is taken (purpose ``open``). If neither works, the project still opens and the result carries a ``BackupWarning``:
   ``backup`` is then ``FAILED``, never reported as protected. Creation takes no backup (``NOT_ATTEMPTED``).
+- **Migrate and open (Stage A7.2c).** ``migrate_and_open(path)`` holds the project lock for the whole operation and
+  never opens the project before it is verified:
+
+  1. acquire the lock; 2. ``storage.migrations.migrate_project`` under it: revalidates the file (version, exact
+  schema, integrity, foreign keys), takes the mandatory verified migration backup, runs the source checker of the
+  file's own version, applies the registered steps in their transactions and verifies the result before COMMIT;
+  3. open the migrated file (``open_project``); 4. run the full integrity check of the version reached (for v2,
+  ``check_full_v2``) and require it to be complete and sound; 5. the protective on-open backup (below). The session is
+  delivered only then, with a content-free ``MigrationOutcome``. A project that is already current is opened without
+  any migration (``migration`` is ``None``).
+
+  Failures are told apart, never blurred (``SessionRefusal.kind``): ``MIGRATION_FAILED`` (refused or rolled back
+  before any change: the project is exactly as it was), ``MIGRATION_UNCERTAIN`` (the commit outcome is unknown: the
+  project may be at either version; nothing is retried), ``MIGRATED_UNVERIFIED`` (the migration **committed**; the
+  file is at the new version, the check or the opening failed afterwards; the session is closed and nothing is
+  delivered). In the last case ``reached_version`` and the verified backup's generated file name are reported; the
+  backup is kept and never restored automatically. Refusals hold codes, versions and generated names only.
 - **Acting author** (Stage 5.2): every write records it. It starts as the project's creator and can be switched to any
   recorded author with ``select_author`` for the rest of this session only (it is not persisted). An author is a
   display name with an id, a provenance label, never an authenticated or verified identity.
@@ -36,7 +55,7 @@ from aspicioqda.domain.errors import (
 )
 from aspicioqda.domain.ids import AuthorId, ProjectId, new_id
 from aspicioqda.domain.records import Author, ProjectInfo, utc_now
-from aspicioqda.storage import repo
+from aspicioqda.storage import migrations, repo
 from aspicioqda.storage.backup import BackupPurpose, create_verified_backup, find_current_backup
 from aspicioqda.storage.locking import ProjectLock, acquire_project_lock
 from aspicioqda.storage.project_file import ProjectStore, create_project, open_project
@@ -59,15 +78,27 @@ class RefusalKind(StrEnum):
     DAMAGED = "damaged"
     INVALID_INPUT = "invalid_input"
     STORAGE_FAILURE = "storage_failure"
+    #: Stage A7.2c: the migration was refused or rolled back; the project was not changed.
+    MIGRATION_FAILED = "migration_failed"
+    #: Stage A7.2c: the commit outcome is unknown; the project may be at either version.
+    MIGRATION_UNCERTAIN = "migration_uncertain"
+    #: Stage A7.2c: the migration committed, but the check or the opening that followed failed. Not delivered.
+    MIGRATED_UNVERIFIED = "migrated_unverified"
 
 
 @dataclass(frozen=True, slots=True)
 class SessionRefusal:
-    """Why a project could not be created or opened: a kind, the stable error code and a content-free reason."""
+    """Why a project could not be created or opened: a kind, the stable error code and a content-free reason.
+
+    After a migration attempt, ``reached_version`` is the schema version the file is known to be at (only when that is
+    known, i.e. after a committed migration) and ``backup_file_name`` the generated name of its verified migration
+    backup (never a path)."""
 
     kind: RefusalKind
     code: str
     reason: str | None
+    reached_version: int | None = None
+    backup_file_name: str | None = None
 
 
 class BackupOutcome(StrEnum):
@@ -87,10 +118,31 @@ class BackupWarning:
 
 
 @dataclass(frozen=True, slots=True)
+class MigrationOffer:
+    """A project that can be migrated (read-only assessment, Stage A7.2c): nothing has been changed or backed up."""
+
+    from_version: int
+    to_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class MigrationOutcome:
+    """A completed migration (content-free): the versions, the step names and the generated file name of the verified
+    backup of the original (``<project>.backups``)."""
+
+    from_version: int
+    to_version: int
+    steps: tuple[str, ...]
+    backup_file_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class SessionOpened:
     session: ProjectSession
     backup: BackupOutcome
     warnings: tuple[BackupWarning, ...]
+    #: ``None`` unless this opening migrated the project (``ProjectSession.migrate_and_open``).
+    migration: MigrationOutcome | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +189,42 @@ def refusal_for(exc: AppError) -> SessionRefusal:
     else:
         kind = RefusalKind.STORAGE_FAILURE
     return SessionRefusal(kind, exc.code.value, text_reason)
+
+
+#: Refusals of the migration step that keep their ordinary kind: another process holds the project, a recovery has to
+#: come first, or the file is newer than this build. Anything else that stops a migration is ``MIGRATION_FAILED``.
+_ORDINARY_MIGRATION_REFUSALS: Final = {
+    RefusalKind.LOCKED,
+    RefusalKind.RECOVERY_REQUIRED,
+    RefusalKind.RECOVERY_PENDING,
+    RefusalKind.FUTURE_VERSION,
+}
+
+
+def migration_refusal_for(exc: AppError) -> SessionRefusal:
+    """A refusal of the migration step itself (before or during it): nothing is claimed beyond what is known.
+
+    A commit whose outcome is unknown is its own kind. A lock, a pending recovery and a newer version keep their
+    ordinary kinds; anything else that stopped the migration (a precondition, a failed or unsupported backup, a failed
+    step) is ``MIGRATION_FAILED``: the engine verifies before COMMIT, so the file is as it was."""
+    if isinstance(exc, InternalError):
+        raise exc
+    base = refusal_for(exc)
+    if exc.code is ErrorCode.COMMIT_OUTCOME_UNKNOWN:
+        return SessionRefusal(RefusalKind.MIGRATION_UNCERTAIN, base.code, base.reason)
+    if base.kind in _ORDINARY_MIGRATION_REFUSALS:
+        return base
+    return SessionRefusal(RefusalKind.MIGRATION_FAILED, base.code, base.reason)
+
+
+def _migrated_unverified(code: str, reason: str, result: migrations.MigrationResult) -> SessionRefusal:
+    return SessionRefusal(
+        RefusalKind.MIGRATED_UNVERIFIED,
+        code,
+        reason,
+        reached_version=result.to_version,
+        backup_file_name=result.backup.file_name if result.backup is not None else None,
+    )
 
 
 class ProjectSession:
@@ -206,6 +294,98 @@ class ProjectSession:
         session = cls(lock, store, info, info.created_by, _key=_SESSION_KEY)
         outcome, warnings = session._protect_on_open()
         return SessionOpened(session, outcome, warnings)
+
+    @classmethod
+    def assess_migration(cls, path: Path) -> MigrationOffer | SessionRefusal:
+        """May the project at ``path`` be migrated? Read-only (Stage A7.2c): no backup, no write, no session.
+
+        Takes the project lock for the assessment and releases it before returning. A refusal says why the migration
+        cannot be offered (a newer version, a damaged or invalid source, a recovery that is needed first, a lock held
+        elsewhere...). The answer is advisory; ``migrate_and_open`` revalidates under its own lock."""
+        try:
+            lock = acquire_project_lock(path)
+        except AppError as exc:
+            return refusal_for(exc)
+        try:
+            assessment = migrations.assess_migration(path, lock=lock)
+        except AppError as exc:
+            return refusal_for(exc)
+        finally:
+            lock.release()
+        return MigrationOffer(assessment.from_version, assessment.to_version)
+
+    @classmethod
+    def migrate_and_open(cls, path: Path) -> SessionResult:
+        """Migrate the project at ``path`` to the current format, verify it and open it (module docstring).
+
+        Call it only after the user consented. Expected refusals are returned, not raised; ``InternalError`` raises.
+        The lock is held from before the migration until the session is closed, or released on every refusal."""
+        try:
+            lock = acquire_project_lock(path)
+        except AppError as exc:
+            return SessionRefused(refusal_for(exc))
+        try:
+            try:
+                result = migrations.migrate_project(path, lock=lock)
+            except AppError as exc:
+                lock.release()
+                return SessionRefused(migration_refusal_for(exc))
+            migrated = result.from_version != result.to_version
+            try:
+                store = open_project(path, lock=lock)
+            except AppError as exc:
+                lock.release()
+                if isinstance(exc, InternalError):
+                    raise
+                if not migrated:
+                    return SessionRefused(refusal_for(exc))
+                return SessionRefused(_migrated_unverified(exc.code.value, "post_migration_open", result))
+            try:
+                refusal = cls._verify_migrated(store, result) if migrated else None
+                if refusal is not None:
+                    store.close()
+                    lock.release()
+                    return SessionRefused(refusal)
+                with store.read() as read:
+                    info = repo.get_project_info(read)
+            except BaseException:
+                store.close()
+                lock.release()
+                raise
+        except BaseException:
+            if lock.held and lock.open_stores == 0:  # an unexpected error before any store existed
+                lock.release()
+            raise
+        session = cls(lock, store, info, info.created_by, _key=_SESSION_KEY)
+        outcome, warnings = session._protect_on_open()
+        migration = (
+            MigrationOutcome(
+                result.from_version,
+                result.to_version,
+                result.steps,
+                result.backup.file_name if result.backup is not None else None,
+            )
+            if migrated
+            else None
+        )
+        return SessionOpened(session, outcome, warnings, migration)
+
+    @staticmethod
+    def _verify_migrated(store: ProjectStore, result: migrations.MigrationResult) -> SessionRefusal | None:
+        """The full integrity check of the version the migration reached; ``None`` when complete and sound (review
+        items allowed). The file is at that version already: a failure here is reported as exactly that."""
+        check = migrations.PRODUCTION_MIGRATIONS.source_check(result.to_version)
+        if check is None:  # pragma: no cover - every production version has its checker
+            return _migrated_unverified(ErrorCode.MIGRATION_VERIFICATION_FAILED.value, "no_checker", result)
+        try:
+            report = check(store)
+        except AppError as exc:
+            if isinstance(exc, InternalError):
+                raise
+            return _migrated_unverified(exc.code.value, "post_migration_check", result)
+        if not report.is_sound:
+            return _migrated_unverified(ErrorCode.MIGRATION_VERIFICATION_FAILED.value, "post_migration_check", result)
+        return None
 
     def close(self) -> None:
         """Close the store, then release the lock. Idempotent; owner thread only."""

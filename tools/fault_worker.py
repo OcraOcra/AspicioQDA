@@ -19,7 +19,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from aspicioqda.domain.errors import AppError
+from aspicioqda.app.session import ProjectSession, SessionOpened
+from aspicioqda.domain.errors import AppError, ErrorCode, StorageError
 from aspicioqda.domain.ids import AuthorId, ProjectId, new_id
 from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
 from aspicioqda.storage import backup, migrations, project_file, recovery, schema
@@ -29,7 +30,7 @@ from aspicioqda.storage.integrity import EntityKind, IntegrityReport, Violation,
 from aspicioqda.storage.locking import ProjectLock, acquire_project_lock
 from aspicioqda.storage.migrations import PRODUCTION_MIGRATIONS, Migration, MigrationRegistry
 from aspicioqda.storage.project_file import create_project, open_project
-from aspicioqda.storage.transaction import TransactionManager
+from aspicioqda.storage.transaction import TransactionManager, WriteTransaction
 
 AUTHOR = AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e")
 CREATED = Timestamp("2026-11-04T09:15:00.250Z")
@@ -190,6 +191,60 @@ def migrate(project: Path, variant: str) -> None:
     say("DONE ok")
 
 
+def migrate_production(project: Path, variant: str) -> None:
+    """The real production migration 1 -> 2 through ``ProjectSession.migrate_and_open`` (Stage A7.2c).
+
+    Variants: ``before_commit`` / ``after_commit`` (checkpoints around the COMMIT of the migration step),
+    ``after_migration`` (the migration returned; the session has not yet opened or verified the project),
+    ``failed_step`` (an I/O error inside the step), ``uncertain_commit`` (the step really commits, then the commit is
+    reported as unknown: the worst ambiguity), and ``backup_failed`` / ``invalid_source`` (set up by the harness).
+    A refusal is reported as ``DONE <kind>:<code>``, a success as ``DONE migrated``."""
+    step = {"active": False}
+
+    def entering_step(*args: Any, **kwargs: Any) -> bool:
+        step["active"] = True
+        return True
+
+    def in_step(manager: Any, *args: Any, **kwargs: Any) -> bool:
+        """The COMMIT of the migration step on the *project file*. Building the expected schema in a private in-memory
+        database (``schema.build_schema``) commits too, inside the step; that is not the step's commit."""
+        return bool(step["active"] and manager._conn.execute("PRAGMA database_list").fetchone()[2])
+
+    if variant == "before_commit":
+        wrap(migrations, "_apply_step", when=entering_step)
+        wrap(TransactionManager, "_commit", before="before_commit", when=in_step)
+    elif variant == "after_commit":
+        wrap(migrations, "_apply_step", when=entering_step)
+        wrap(TransactionManager, "_commit", after="after_commit", when=in_step)
+    elif variant == "after_migration":
+        wrap(migrations, "migrate_project", after="after_migration")
+    elif variant == "failed_step":
+        real_execute = WriteTransaction.execute
+
+        def failing(self: Any, sql: str, parameters: tuple[Any, ...] = ()) -> int:
+            if sql.startswith("CREATE TABLE attribute "):
+                raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
+            return real_execute(self, sql, parameters)
+
+        WriteTransaction.execute = failing  # type: ignore[method-assign]
+    elif variant == "uncertain_commit":
+        wrap(migrations, "_apply_step", when=entering_step)
+        real_commit = TransactionManager._commit
+
+        def commit_then_unknown(self: Any) -> None:
+            real_commit(self)  # the commit really happens ...
+            if in_step(self):
+                raise StorageError(ErrorCode.COMMIT_OUTCOME_UNKNOWN, detail={"cause": "injected"})  # ... and is denied
+
+        TransactionManager._commit = commit_then_unknown  # type: ignore[method-assign]
+    result = ProjectSession.migrate_and_open(project)
+    if isinstance(result, SessionOpened):
+        result.session.close()
+        say("DONE migrated")
+    else:
+        say(f"DONE {result.refusal.kind.value}:{result.refusal.code}")
+
+
 def recover(project: Path, variant: str) -> None:
     lock = lock_for(project)
     inspection = recovery.inspect_journal(project, lock=lock)
@@ -263,6 +318,7 @@ SCENARIOS: dict[str, Callable[[Path, str], None]] = {
     "create": create,
     "backup": make_backup,
     "migrate": migrate,
+    "migrate_production": migrate_production,
     "recover": recover,
     "resolve": resolve,
     "commit_window": commit_window,

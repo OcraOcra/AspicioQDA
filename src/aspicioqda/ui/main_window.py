@@ -117,6 +117,8 @@ from aspicioqda.ui.worker import (
     LoadDocument,
     LoadDocuments,
     LoadQuotations,
+    MigrateAndOpenProject,
+    MigrationNeeded,
     MoveCode,
     OpenProject,
     ProjectOpened,
@@ -137,6 +139,7 @@ type SuccessHandler = Callable[[object], bool | None]
 CHANGES: Final = (
     CreateProject,
     OpenProject,
+    MigrateAndOpenProject,
     CloseProject,
     ImportDocument,
     CreateQuotation,
@@ -151,7 +154,7 @@ CHANGES: Final = (
     ExportCodebook,
 )
 #: Requests that start or end a project generation; their replies are always applied.
-LIFECYCLE: Final = (CreateProject, OpenProject, CloseProject)
+LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject)
 
 HIGHLIGHT: Final = QColor(255, 214, 102, 120)
 HIGHLIGHT_SELECTED: Final = QColor(255, 140, 0, 170)
@@ -169,6 +172,10 @@ class Prompts(Protocol):
     def code_name(self, parent: QWidget) -> str | None: ...
 
     def author_name(self, parent: QWidget) -> str | None: ...
+
+    def confirm_migration(self, parent: QWidget, text: str) -> bool:
+        """The explicit consent before an older project is migrated (Stage A7.2c); ``False`` changes nothing."""
+        ...
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None: ...
 
@@ -227,6 +234,18 @@ class QtPrompts:
             parent, "A\u00f1adir autor\u00eda", "Nombre que se registrar\u00e1 (no se verifica):"
         )
         return name if ok and name else None
+
+    def confirm_migration(self, parent: QWidget, text: str) -> bool:
+        box = QMessageBox(parent)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(messages.MIGRATION_TITLE)
+        box.setText(text)
+        migrate = box.addButton(messages.MIGRATION_ACCEPT, QMessageBox.ButtonRole.AcceptRole)
+        decline = box.addButton(messages.MIGRATION_DECLINE, QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(decline)  # Enter alone never migrates
+        box.setEscapeButton(decline)
+        box.exec()
+        return box.clickedButton() is migrate
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
         return self._export_destination(parent, messages.EXPORT_DIALOG_TITLE)
@@ -622,16 +641,51 @@ class MainWindow(QMainWindow):
             return
         path = self.prompts.open_project(self)
         if path is not None:
-            self._submit(OpenProject(path), self._project_opened)
+            self._submit(OpenProject(path), self._open_replied)
+
+    def _open_replied(self, value: object) -> None:
+        """The reply to ``OpenProject``: an opened project, or an older one that needs the user's consent first."""
+        if isinstance(value, MigrationNeeded):
+            self._offer_migration(value)
+        else:
+            self._project_opened(value)
+
+    def _offer_blocked(self) -> bool:
+        return self._closing or self._project_open or self.change_pending
+
+    def _offer_migration(self, needed: MigrationNeeded) -> None:
+        """Ask before migrating (Stage A7.2c). Nothing is changed, backed up or opened until the user agrees;
+        declining leaves the project untouched and closed. The migration itself is one lifecycle request, so the
+        window's one-change-at-a-time rule and its generation protect it like any other project change.
+        """
+        if self._offer_blocked():
+            return
+        agreed = self.prompts.confirm_migration(
+            self, messages.migration_consent_text(needed.from_version, needed.to_version)
+        )
+        if self._offer_blocked():  # the world moved while the question was open
+            return
+        if not agreed:
+            self._show("info", messages.MIGRATION_DECLINED)
+            return
+        self._submit(MigrateAndOpenProject(needed.path), self._project_opened, self._migration_failed)
+
+    def _migration_failed(self, error: ErrorInfo) -> None:
+        """A refused or failed migration: say so; nothing is open. An error that arrives after a project is open
+        (it cannot be this request's) never replaces the state of that project."""
+        if self._project_open:
+            return
+        self._show_error(error)
 
     def _project_opened(self, value: object) -> None:
         assert isinstance(value, ProjectOpened)
         self._project_open = True
         self.status_label.setText(f"Proyecto abierto: {value.project_name}")
-        if value.warnings:
-            self._show("warning", " ".join(messages.backup_warning_text(w) for w in value.warnings))
-        else:
-            self._show("none", "")
+        notes: list[str] = []
+        if value.migration is not None:  # shown only now: migration and every verification have completed
+            notes.append(messages.migration_done_text(value.migration.backup_file_name))
+        notes.extend(messages.backup_warning_text(w) for w in value.warnings)
+        self._show("warning" if value.warnings else ("info" if notes else "none"), " ".join(notes))
         self._reload_documents()
         self._reload_codes()
         self._reload_authors()

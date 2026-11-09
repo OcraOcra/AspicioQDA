@@ -1,0 +1,146 @@
+{
+  "codings": 5890,
+  "corpus": {
+    "main_sha256": "622710d009f6fc21a0b202f17c140ab8145b52167b7b0232fb61edfbfb38b4c5",
+    "paragraph_sha256": "e90c1c6760c9d4364c2716e4dfaad97c11cbd651fdf9cfeebcf6fe8ee985d1e7"
+  },
+  "generated_utc": "2026-11-09T17:10:24Z",
+  "method": "fresh copy of the closed v1 project per run, which migrate_and_open then migrates, verifies and opens; components are timed inside the total by wrapping the real functions; wall clock in this process; no thresholds",
+  "metrics": [
+    {
+      "id": "assess_ms",
+      "max": 5068.64,
+      "median": 4701.63,
+      "min": 4601.69,
+      "runs": [
+        4719.03,
+        4701.63,
+        4679.0,
+        5068.64,
+        4601.69
+      ]
+    },
+    {
+      "id": "engine: application check of the source (check_full_v1)|ms",
+      "max": 5006.97,
+      "median": 4742.43,
+      "min": 4533.91,
+      "runs": [
+        4929.09,
+        5006.97,
+        4550.6,
+        4742.43,
+        4533.91
+      ]
+    },
+    {
+      "id": "engine: migration step (one transaction)|ms",
+      "max": 30.83,
+      "median": 28.97,
+      "min": 27.1,
+      "runs": [
+        30.83,
+        28.97,
+        29.01,
+        27.1,
+        28.22
+      ]
+    },
+    {
+      "id": "engine: open and validate the source|ms",
+      "max": 99.74,
+      "median": 91.67,
+      "min": 86.55,
+      "runs": [
+        99.74,
+        91.67,
+        91.72,
+        90.68,
+        86.55
+      ]
+    },
+    {
+      "id": "engine: verified migration backup (v1)|ms",
+      "max": 169.58,
+      "median": 137.75,
+      "min": 124.94,
+      "runs": [
+        137.75,
+        157.37,
+        133.7,
+        169.58,
+        124.94
+      ]
+    },
+    {
+      "id": "project_mib",
+      "max": 11.48,
+      "median": 11.48,
+      "min": 11.48,
+      "runs": [
+        11.48,
+        11.48,
+        11.48,
+        11.48,
+        11.48
+      ]
+    },
+    {
+      "id": "session: open the migrated project|ms",
+      "max": 94.61,
+      "median": 74.79,
+      "min": 72.73,
+      "runs": [
+        74.79,
+        94.61,
+        75.03,
+        72.95,
+        72.73
+      ]
+    },
+    {
+      "id": "session: post-commit full check (check_full_v2)|ms",
+      "max": 4929.9,
+      "median": 4677.04,
+      "min": 4550.41,
+      "runs": [
+        4797.31,
+        4677.04,
+        4557.88,
+        4550.41,
+        4929.9
+      ]
+    },
+    {
+      "id": "session: protective on-open backup (v2)|ms",
+      "max": 4751.06,
+      "median": 4665.04,
+      "min": 4597.88,
+      "runs": [
+        4751.06,
+        4692.72,
+        4665.04,
+        4597.88,
+        4653.63
+      ]
+    },
+    {
+      "id": "total_migrate_and_open_ms",
+      "max": 14828.86,
+      "median": 14434.72,
+      "min": 14111.05,
+      "runs": [
+        14828.86,
+        14758.42,
+        14111.05,
+        14255.93,
+        14434.72
+      ]
+    }
+  ],
+  "os": "Windows-11-10.0.26300-SP0",
+  "python": "3.15.2",
+  "runs": 5,
+  "template_project_mib": 11.48,
+  "tool": "tools/migration_benchmark.py (Stage A7.2c)"
+}

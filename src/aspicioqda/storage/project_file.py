@@ -17,9 +17,10 @@ deleted. A crash during creation can leave a ``.creating-`` file behind; it hold
 is not removed automatically.
 
 ``open_project`` never writes: it refuses a foreign, WAL, journal-bearing, unset-version or newer file before SQLite
-reads it (``open_existing``), refuses an older version (``MIGRATION_REQUIRED``; M1 has no migrations), and requires
-the exact schema, ``quick_check`` = ok and an empty ``foreign_key_check``. There is no recovery entry point: a hot
-journal stays refused until the Stage 4 recovery procedure.
+reads it (``open_existing``), refuses an older version (``MIGRATION_REQUIRED``; opening never migrates, the explicit,
+consent-based migration is ``storage.migrations`` reached through ``app.session``), and requires the exact schema,
+``quick_check`` = ok and an empty ``foreign_key_check``. There is no recovery entry point: a hot journal stays refused
+until the Stage 4 recovery procedure.
 
 **Project lock (Stage 4, Step 4.1b).** Both operations require the caller's held ``ProjectLock`` for exactly this
 project (``storage.locking.acquire_project_lock``), acquired by the calling thread. The session owns the lock:

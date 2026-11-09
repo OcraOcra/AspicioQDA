@@ -60,6 +60,9 @@ class FakePrompts:
     parents_offered: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
     #: Stage 5.9: answers to "Exportar libro de c\u00f3digos" (destination and format; empty cancels).
     codebook_exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
+    #: Stage A7.2c: answers to the migration consent (``False`` when none is scripted) and the texts shown.
+    migration_answers: list[bool] = field(default_factory=list)
+    migration_texts: list[str] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -99,6 +102,10 @@ class FakePrompts:
     def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         self.parents_offered.append((labels, current))
         return self.parent_choices.pop(0) if self.parent_choices else None
+
+    def confirm_migration(self, parent: QWidget, text: str) -> bool:
+        self.migration_texts.append(text)
+        return self.migration_answers.pop(0) if self.migration_answers else False
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

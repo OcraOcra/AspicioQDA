@@ -538,8 +538,23 @@ def _worker_module() -> ModuleType:
     return module
 
 
-def make_project(path: Path) -> dict[str, Any]:
-    """A synthetic project with one document and one quotation; returns content-free facts for later comparison."""
+def make_project(path: Path, *, version: int | None = None) -> dict[str, Any]:
+    """A synthetic project with one document and one quotation; returns content-free facts for later comparison.
+
+    ``version=1`` builds a genuine schema-v1 project with the production creation code, naming version 1 for the
+    duration of this call only (restored on every exit), for the production migration scenarios."""
+    from aspicioqda.storage import schema
+
+    previous = schema.CURRENT_SCHEMA_VERSION
+    if version is not None:
+        vars(schema)["CURRENT_SCHEMA_VERSION"] = version
+    try:
+        return _make_project(path)
+    finally:
+        vars(schema)["CURRENT_SCHEMA_VERSION"] = previous
+
+
+def _make_project(path: Path) -> dict[str, Any]:
     from aspicioqda.domain.ids import DocumentId, ProjectId, QuotationId, RevisionId, new_id
     from aspicioqda.domain.offsets import CodePoint, CpRange
     from aspicioqda.domain.records import Author, Document, ProjectInfo, Quotation, SourceRevision
@@ -815,7 +830,8 @@ class Result:
     failures: list[str] = field(default_factory=list)
     seed: int | None = None
     #: directly_openable | recoverable_through_authorized_procedure | blocked_pending_deferred_restart |
-    #: damaged_or_uncertified | refused_unsupported_synthetic_version | refused_read_only | never_published_target_free
+    #: damaged_or_uncertified | refused_unsupported_synthetic_version | refused_read_only |
+    #: never_published_target_free | migration_required_unchanged
     availability: str = "unclassified"
 
     def check(self, condition: bool, label: str) -> None:
@@ -1043,6 +1059,172 @@ def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
     inventory = backups(project)
     result.observed["backups"] = inventory
     result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
+    return result
+
+
+# --- the production migration 1 -> 2 (Stage A7.2c) ---------------------------------------------------------------
+
+_V1_STATE: Final = {
+    "header_version": 1,
+    "schema_v1_exact": True,
+    "schema_v2_exact": False,
+    "v2_tables": 0,
+    "integrity": True,
+}
+_V2_STATE: Final = {
+    "header_version": 2,
+    "schema_v1_exact": False,
+    "schema_v2_exact": True,
+    "v2_tables": 4,
+    "integrity": True,
+}
+
+
+def migration_state(path: Path) -> dict[str, Any]:
+    """The committed schema state of a project without a journal, read safely: header version, whether the schema is
+    exactly v1 or exactly v2, how many of the four v2 tables exist, and ``integrity_check``."""
+    from aspicioqda.storage import schema
+    from aspicioqda.storage.connection import open_existing
+    from aspicioqda.storage.header import read_header
+    from aspicioqda.storage.locking import acquire_project_lock
+
+    header_version = read_header(path).user_version
+    names = ("document_group", "document_group_member", "attribute", "document_attribute_value")
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        store = open_existing(path, lock=lock, max_user_version=2)
+        try:
+            with store.read() as read:
+                v1 = schema.compare_schema(read, schema.expected_schema(1))
+                v2 = schema.compare_schema(read, schema.expected_schema(2))
+                present = read.query(
+                    "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN (?, ?, ?, ?)", names
+                )[0][0]
+                ok = read.query("SELECT * FROM pragma_integrity_check") == [("ok",)]
+        finally:
+            store.close()
+    return {
+        "header_version": header_version,
+        "schema_v1_exact": not any(v1),
+        "schema_v2_exact": not any(v2),
+        "v2_tables": present,
+        "integrity": ok,
+    }
+
+
+def rerun_migration(path: Path) -> dict[str, Any]:
+    """Run the production migration again on the project (storage level, own lock); content-free result."""
+    from aspicioqda.storage.locking import acquire_project_lock
+    from aspicioqda.storage.migrations import migrate_project
+
+    with acquire_project_lock(path, retry_seconds=0) as lock:
+        done = migrate_project(path, lock=lock)
+    return {"from": done.from_version, "to": done.to_version, "steps": len(done.steps)}
+
+
+PROD_EXPECTED: Final = {
+    "before_commit": "v1_unchanged_recoverable_then_migrates",
+    "after_commit": "v2_committed_opens_no_replay",
+    "after_migration": "v2_committed_opens_no_replay",
+    "failed_step": "refused_rolled_back_v1_unchanged",
+    "backup_failed": "refused_v1_unchanged",
+    "invalid_source": "refused_v1_unchanged",
+    "uncertain_commit": "reported_uncertain_actually_v2",
+}
+
+
+def scenario_migrate_production(run: ScratchRun, rep: int, variant: str) -> Result:
+    import sqlite3
+
+    killed = variant in {"before_commit", "after_commit", "after_migration"}
+    result = Result(f"migrate_production_{variant}", rep, variant if killed else "none", PROD_EXPECTED[variant])
+    project = run.new_dir("migprod") / "proyecto.aspicio"
+    before = make_project(project, version=1)
+    if variant == "invalid_source":
+        conn = sqlite3.connect(project, autocommit=True)
+        try:
+            conn.execute("UPDATE source_revision SET original_sha256 = ?", ("0" * 64,))
+        finally:
+            conn.close()
+    if variant == "backup_failed":
+        (project.parent / f"{project.name}.backups").write_bytes(b"not a folder")
+    source_digest = _sha(project.read_bytes())
+    pre: dict[str, Any] = {}
+    if killed:
+        worker, killed_at = _kill_at(run, "migrate_production", project, variant, variant)
+        result.termination = killed_at["termination"]
+        pre = killed_at["pre"]
+        result.check(pre["lock_refused_while_alive"] is True, "lock_not_held_by_worker")
+        result.check(lock_taken_over(project, worker.pid), "stale_lock_not_taken_over")
+    else:
+        worker = Worker("migrate_production", project, variant, project.parent / "worker.err")
+        try:
+            worker.send("GO")
+            outcome = worker.finish_normally()
+            result.termination = {"method": "normal_exit"}
+        finally:
+            worker.close()
+        result.observed["worker_outcome"] = outcome
+    state = files(project)
+    result.observed["files_after"] = state
+    result.observed["open_after_kill"] = result.observed["open"] = opened = try_open(project)
+    if variant == "before_commit":
+        # Not every interruption before COMMIT leaves a hot journal: record what is there and decide from it.
+        result.observed["journal_present"] = state["journal"]
+        if state["journal"]:
+            result.check(opened == ("RECOVERY_REQUIRED", "rollback_journal_present"), "normal_open_not_refused")
+            inert_journal_checks(result, project, pre)
+            inert_resolution_checks(result, project, pre, None, version=1)
+            result.observed["open_after_resolution"] = try_open(project)
+            result.check(result.observed["open_after_resolution"] == ("MIGRATION_REQUIRED", "-"), "implicit_migration")
+        else:
+            result.check(opened == ("MIGRATION_REQUIRED", "-"), "normal_open_not_refused")
+    if variant in {"failed_step", "backup_failed", "invalid_source"}:
+        result.check(not state["journal"] and not state["marker"], "journal_or_marker_left")
+        result.check(opened == ("MIGRATION_REQUIRED", "-"), "open_not_migration_required")
+    if variant in {"before_commit", "failed_step", "backup_failed", "invalid_source"}:
+        result.observed["state"] = now = migration_state(project)
+        result.check(now == _V1_STATE, "not_the_v1_project")  # no partially committed v2 table, ever
+        if variant != "before_commit":  # no process was killed: the file is exactly the source, byte for byte
+            result.check(_sha(project.read_bytes()) == source_digest, "project_file_changed")
+        result.check(content(project, max_user_version=1)["quotations"] == before["quotations"], "quotation_changed")
+    if variant == "failed_step":
+        result.check(result.observed["worker_outcome"] == "migration_failed:IO_FAILURE", "failure_not_reported")
+    if variant == "backup_failed":
+        result.check(result.observed["worker_outcome"].startswith("migration_failed:"), "failure_not_reported")
+    if variant == "invalid_source":
+        result.check(
+            result.observed["worker_outcome"] == "migration_failed:MIGRATION_PRECONDITION_FAILED",
+            "failure_not_reported",
+        )
+    if variant in {"failed_step", "invalid_source", "before_commit"}:
+        inventory = backups(project)  # the mandatory backup is taken first and kept, even when the migration is not
+        result.observed["backups"] = inventory
+        result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
+    if variant == "before_commit":
+        again = rerun_migration(project)  # the interrupted migration can simply be run again
+        result.observed["rerun"] = again
+        result.check(again == {"from": 1, "to": 2, "steps": 1}, "rerun_failed")
+        result.check(migration_state(project) == _V2_STATE, "rerun_not_v2")
+        result.check(content(project, max_user_version=2)["quotations"] == before["quotations"], "quotation_changed")
+    if variant in {"after_commit", "after_migration", "uncertain_commit"}:
+        result.check(not state["journal"] and not state["marker"], "journal_or_marker_after_commit")
+        result.check(opened == ("opened", "full_check_sound"), "committed_project_not_openable")
+        result.observed["state"] = now = migration_state(project)
+        result.check(now == _V2_STATE, "not_the_v2_project")
+        result.check(content(project, max_user_version=2)["quotations"] == before["quotations"], "quotation_changed")
+        inventory = backups(project)
+        result.observed["backups"] = inventory
+        result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
+        digest = _sha(project.read_bytes())
+        again = rerun_migration(project)  # nothing replays the migration: it is a no-op now
+        result.observed["rerun"] = again
+        result.check(again == {"from": 2, "to": 2, "steps": 0}, "migration_replayed")
+        result.check(_sha(project.read_bytes()) == digest and backups(project) == inventory, "no_op_changed_files")
+        if variant == "uncertain_commit":
+            result.check(
+                result.observed["worker_outcome"] == "migration_uncertain:COMMIT_OUTCOME_UNKNOWN",
+                "uncertain_not_reported",
+            )
     return result
 
 
@@ -1340,6 +1522,13 @@ SCENARIOS: Final[dict[str, tuple[Callable[[ScratchRun, int, str], Result], str, 
     "backup_after_manifest": (scenario_backup, "after_manifest", True),
     "migrate_between_steps": (scenario_migrate, "between_steps", True),
     "migrate_step_two_before_commit": (scenario_migrate, "step_two_before_commit", True),
+    "migrate_production_before_commit": (scenario_migrate_production, "before_commit", True),
+    "migrate_production_after_commit": (scenario_migrate_production, "after_commit", True),
+    "migrate_production_after_migration": (scenario_migrate_production, "after_migration", True),
+    "migrate_production_failed_step": (scenario_migrate_production, "failed_step", False),
+    "migrate_production_backup_failed": (scenario_migrate_production, "backup_failed", False),
+    "migrate_production_invalid_source": (scenario_migrate_production, "invalid_source", False),
+    "migrate_production_uncertain_commit": (scenario_migrate_production, "uncertain_commit", False),
     "recover_after_preservation": (scenario_recover, "after_preservation", True),
     "recover_after_marker": (scenario_recover, "after_marker", True),
     "recover_after_rollback": (scenario_recover, "after_rollback", True),
@@ -1377,8 +1566,17 @@ PLANS: Final[dict[str, dict[str, int]]] = {
         "backup_before_publish": 5,
         "backup_before_manifest": 5,
         "backup_after_manifest": 5,
-        "migrate_between_steps": 6,
-        "migrate_step_two_before_commit": 6,
+        # The synthetic two-step chain is now backed by the real 1 -> 2 migration below (the 200-termination budget is
+        # shared): 4 + 4 + 3 runs instead of 6 + 6.
+        "migrate_between_steps": 4,
+        "migrate_step_two_before_commit": 4,
+        "migrate_production_before_commit": 1,
+        "migrate_production_after_commit": 1,
+        "migrate_production_after_migration": 1,
+        "migrate_production_failed_step": 2,
+        "migrate_production_backup_failed": 2,
+        "migrate_production_invalid_source": 2,
+        "migrate_production_uncertain_commit": 2,
         "recover_after_preservation": 4,
         "recover_after_marker": 4,
         "recover_after_rollback": 4,
@@ -1406,6 +1604,8 @@ def classify_availability(result: Result) -> str:
     if result.scenario == "create_before_publish":
         return "never_published_target_free"
     first = o.get("open_after_kill") or o.get("open")
+    if first is not None and next(iter(first)) == "MIGRATION_REQUIRED":
+        return "migration_required_unchanged"  # a v1 project, untouched: the explicit migration is available
     if first is not None and tuple(first) == ("opened", "full_check_sound"):
         return "directly_openable"
     if first is not None and next(iter(first)) == "READ_ONLY":
@@ -1418,7 +1618,7 @@ def classify_availability(result: Result) -> str:
     final = o.get("open_final") or o.get("open_after_resolution") or o.get("open_after_recovery")
     if first is not None and next(iter(first)) == "FUTURE_SCHEMA_VERSION":
         return "refused_unsupported_synthetic_version"
-    if recovered and final is not None and next(iter(final)) == "FUTURE_SCHEMA_VERSION":
+    if recovered and final is not None and next(iter(final)) in {"FUTURE_SCHEMA_VERSION", "MIGRATION_REQUIRED"}:
         return "recoverable_through_authorized_procedure"
     if recovered and final is not None and tuple(final) == ("opened", "full_check_sound"):
         return "recoverable_through_authorized_procedure"

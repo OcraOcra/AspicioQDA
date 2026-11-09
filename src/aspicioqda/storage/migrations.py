@@ -266,7 +266,48 @@ class MigrationResult:
     backup: BackupRecord | None = field(default=None, compare=False)
 
 
+@dataclass(frozen=True, slots=True)
+class MigrationAssessment:
+    """What a project needs (Stage A7.2c): the version it is at and the version this build migrates to. Content-free."""
+
+    from_version: int
+    to_version: int
+
+    @property
+    def needs_migration(self) -> bool:
+        return self.from_version != self.to_version
+
+
 # --- entry points -------------------------------------------------------------------------------------------------
+
+
+def assess_migration(
+    path: Path, *, lock: ProjectLock, policy: ConnectionPolicy = PROJECT_POLICY
+) -> MigrationAssessment:
+    """Whether ``path`` can be migrated by this build, without changing anything (Stage A7.2c).
+
+    The read-only first half of ``migrate_project``, with the same code: every opening safeguard, the exact schema of
+    the file's own version, ``integrity_check``, ``foreign_key_check``, one project row and, for a source older than
+    the current version, the application checker of *that* version (``MIGRATION_PRECONDITION_FAILED`` and the other
+    typed errors of ``migrate_project``). It takes **no backup**, issues no evidence and writes nothing. A newer
+    version is refused (``FUTURE_SCHEMA_VERSION``) like in ``migrate_project``. The answer is advisory: the caller must
+    still call ``migrate_project``, which revalidates everything under the lock it holds then.
+    """
+    return _assess(path, PRODUCTION_MIGRATIONS, lock=lock, policy=policy)
+
+
+def _assess(
+    path: Path, registry: MigrationRegistry, *, lock: ProjectLock, policy: ConnectionPolicy
+) -> MigrationAssessment:
+    """Internal: ``assess_migration`` along ``registry`` (production, or a test-only registry in tests)."""
+    store, _project_id = _open_for_migration(path, registry, lock=lock, policy=policy)
+    try:
+        source = _opened_version(store)
+        if source != registry.latest:
+            _check_source(store, registry, source)
+        return MigrationAssessment(source, registry.latest)
+    finally:
+        store.close()
 
 
 def migrate_project(path: Path, *, lock: ProjectLock, policy: ConnectionPolicy = PROJECT_POLICY) -> MigrationResult:

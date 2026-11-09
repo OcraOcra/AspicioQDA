@@ -49,7 +49,16 @@ from aspicioqda.app.queries import (
     quotations_by_document,
 )
 from aspicioqda.app.retrieval import CodeRetrieval, retrieve_by_code
-from aspicioqda.app.session import BackupOutcome, BackupWarning, ProjectSession, SessionOpened, SessionRefusal
+from aspicioqda.app.session import (
+    BackupOutcome,
+    BackupWarning,
+    MigrationOutcome,
+    ProjectSession,
+    RefusalKind,
+    SessionOpened,
+    SessionRefusal,
+    SessionRefused,
+)
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
 from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange
@@ -74,6 +83,14 @@ class OpenProject:
 @dataclass(frozen=True, slots=True)
 class CloseProject:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class MigrateAndOpenProject:
+    """Migrate a project to the current format, verify it and open it (Stage A7.2c). Submitted only after the
+    user consented to the migration shown by ``MigrationNeeded``."""
+
+    path: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +210,7 @@ class ExportCodebook:
 type Request = (
     CreateProject
     | OpenProject
+    | MigrateAndOpenProject
     | CloseProject
     | ImportDocument
     | LoadDocuments
@@ -222,6 +240,18 @@ class ProjectOpened:
     project_name: str
     backup: BackupOutcome
     warnings: tuple[BackupWarning, ...]
+    #: Set when this opening migrated the project (Stage A7.2c).
+    migration: MigrationOutcome | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MigrationNeeded:
+    """The project can be migrated but nothing was changed (the reply to ``OpenProject`` of a v1 project): the window
+    must ask the user before it submits ``MigrateAndOpenProject``. Content-free."""
+
+    path: Path
+    from_version: int
+    to_version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +364,18 @@ class SessionWorker(QThread):
             return Reply(request_id, request, None, error)
         return Reply(request_id, request, value, None)
 
+    @staticmethod
+    def _migration_offer(path: Path) -> MigrationNeeded | SessionRefusal | None:
+        """An older project: assess it read-only. Nothing is migrated, backed up or opened here; the user is asked
+        first. A project that cannot be migrated safely (damaged, invalid, a newer version...) is refused. ``None``:
+        the project needs no migration any more (another process migrated it since the refusal)."""
+        offer = ProjectSession.assess_migration(path)
+        if isinstance(offer, SessionRefusal):
+            return offer
+        if offer.from_version == offer.to_version:
+            return None
+        return MigrationNeeded(path, offer.from_version, offer.to_version)
+
     def _require(self) -> ProjectSession:
         if self._session is None:
             raise InternalError(ErrorCode.INTERNAL, detail={"reason": "no_open_project"})
@@ -341,19 +383,26 @@ class SessionWorker(QThread):
 
     def _handle(self, request: Request) -> object:
         match request:
-            case CreateProject() | OpenProject():
+            case CreateProject() | OpenProject() | MigrateAndOpenProject():
                 if self._session is not None:
                     raise InternalError(ErrorCode.INTERNAL, detail={"reason": "project_already_open"})
                 if isinstance(request, CreateProject):
                     result = ProjectSession.create(
                         request.path, project_name=request.project_name, author_name=request.author_name
                     )
+                elif isinstance(request, MigrateAndOpenProject):
+                    result = ProjectSession.migrate_and_open(request.path)
                 else:
                     result = ProjectSession.open(request.path)
+                    if isinstance(result, SessionRefused) and result.refusal.kind is RefusalKind.MIGRATION_REQUIRED:
+                        offer = self._migration_offer(request.path)
+                        if offer is not None:
+                            return offer
+                        result = ProjectSession.open(request.path)  # migrated meanwhile: an ordinary opening now
                 if not isinstance(result, SessionOpened):
                     return result.refusal
                 self._session = result.session
-                return ProjectOpened(result.session.project.name, result.backup, result.warnings)
+                return ProjectOpened(result.session.project.name, result.backup, result.warnings, result.migration)
             case CloseProject():
                 if self._session is not None:
                     session, self._session = self._session, None

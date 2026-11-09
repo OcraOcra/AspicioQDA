@@ -44,6 +44,16 @@ REFUSALS: Final = {
     "damaged": "El proyecto no super\u00f3 la verificaci\u00f3n de integridad. No se abri\u00f3.",
     "invalid_input": "Los datos indicados no son v\u00e1lidos.",
     "storage_failure": "No se pudo completar la operaci\u00f3n de almacenamiento.",
+    "migration_failed": ("La migraci\u00f3n no se realiz\u00f3 y el proyecto no se modific\u00f3. No se abri\u00f3."),
+    "migration_uncertain": (
+        "No se pudo confirmar si la migraci\u00f3n se complet\u00f3: el proyecto puede estar en el formato anterior "
+        "o en el nuevo. No se abri\u00f3 y no se reintent\u00f3 nada. Vuelva a abrirlo para comprobar su estado."
+    ),
+    "migrated_unverified": (
+        "El proyecto se migr\u00f3 al formato nuevo, pero la comprobaci\u00f3n posterior fall\u00f3. No se abri\u00f3. "
+        "La copia verificada del formato original se conserva en la carpeta de copias de seguridad "
+        "del proyecto; no se restaur\u00f3 nada autom\u00e1ticamente."
+    ),
 }
 
 CODES: Final = {
@@ -116,6 +126,7 @@ AUTHOR_HINT: Final = (
 BUSY: Final = {
     "CreateProject": "Creando el proyecto\u2026",
     "OpenProject": "Abriendo el proyecto (puede incluir una copia de seguridad)\u2026",
+    "MigrateAndOpenProject": "Migrando el proyecto (copia verificada, migraci\u00f3n y comprobaciones)\u2026",
     "CloseProject": "Cerrando el proyecto\u2026",
     "ImportDocument": "Importando el documento\u2026",
     "CreateQuotation": "Guardando la cita\u2026",
@@ -131,6 +142,41 @@ BUSY: Final = {
     "LoadCodeRetrieval": "Buscando las citas codificadas\u2026",
 }
 LOADING: Final = "Cargando\u2026"
+
+
+# --- migration of an older project (Stage A7.2c) -----------------------------------------------------------------
+
+MIGRATION_TITLE: Final = "Migrar proyecto"
+MIGRATION_ACCEPT: Final = "Migrar proyecto"
+MIGRATION_DECLINE: Final = "No migrar"
+MIGRATION_DECLINED: Final = "No se migr\u00f3 el proyecto: no se modific\u00f3 y no se abri\u00f3."
+
+
+def migration_consent_text(from_version: int, to_version: int) -> str:
+    """What the user is asked before an older project is migrated: nothing is changed unless they agree."""
+    return (
+        f"Este proyecto usa un formato de archivo anterior (formato {from_version}). "
+        f"Para abrirlo, AspicioQDA necesita migrarlo al formato {to_version}.\n\n"
+        "- Antes de cambiar nada se crea y verifica una copia de seguridad del formato original, en la carpeta "
+        "de copias de seguridad del proyecto (junto al archivo del proyecto, con el sufijo .backups).\n"
+        "- Los documentos, las revisiones, las citas y las codificaciones existentes no se modifican.\n"
+        "- Las versiones anteriores de AspicioQDA no podr\u00e1n abrir el proyecto migrado.\n"
+        "- La aplicaci\u00f3n todav\u00eda no puede restaurar esa copia por s\u00ed misma: "
+        "la restauraci\u00f3n es manual (consulte la documentaci\u00f3n).\n"
+        "- Si decide no migrar, el proyecto no se modifica y no se abre.\n\n"
+        "\u00bfDesea migrar el proyecto ahora?"
+    )
+
+
+def migration_done_text(backup_file_name: str | None) -> str:
+    """The completion message, shown only after the migration and every verification have completed."""
+    text = "El proyecto se migr\u00f3 al formato nuevo y se verific\u00f3."
+    if backup_file_name is not None:
+        text += (
+            f" La copia verificada del formato original se conserva como {backup_file_name} "
+            "en la carpeta de copias de seguridad."
+        )
+    return text
 
 
 def refusal_text(code: str, reason: str | None, refusal_kind: str | None) -> str:
