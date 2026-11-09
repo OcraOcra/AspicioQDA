@@ -22,6 +22,15 @@ from typing import Final, Literal
 
 from PySide6.QtCore import QThread, Signal
 
+from aspicioqda.app.attributes import (
+    AttributeDefinition,
+    attribute_definitions,
+    create_attribute,
+    delete_attribute,
+    document_attributes,
+    edit_attribute,
+    set_document_attributes,
+)
 from aspicioqda.app.commands import (
     CodeChange,
     CodingRemoval,
@@ -67,8 +76,17 @@ from aspicioqda.app.session import (
     SessionRefusal,
     SessionRefused,
 )
+from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
-from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentGroupId, DocumentId, QuotationId
+from aspicioqda.domain.ids import (
+    AttributeId,
+    AuthorId,
+    CodeId,
+    CodingId,
+    DocumentGroupId,
+    DocumentId,
+    QuotationId,
+)
 from aspicioqda.domain.offsets import CpRange
 from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
@@ -221,6 +239,51 @@ class DeleteGroup:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadAttributes:
+    """Every attribute definition with its value count (Stage A7.4); a read in one transaction."""
+
+
+@dataclass(frozen=True, slots=True)
+class LoadDocumentAttributes:
+    """Every attribute with one document's value (Stage A7.4); a read in one transaction."""
+
+    document_id: DocumentId
+
+
+@dataclass(frozen=True, slots=True)
+class CreateAttribute:
+    name: str
+    description: str
+    value_type: AttributeType
+
+
+@dataclass(frozen=True, slots=True)
+class EditAttribute:
+    """Rename an attribute and set its description (never its type); ``expected`` is the window's view of it."""
+
+    expected: AttributeDefinition
+    name: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteAttribute:
+    """Delete an attribute and its values; ``expected`` is the view the confirmation was shown for."""
+
+    expected: AttributeDefinition
+
+
+@dataclass(frozen=True, slots=True)
+class SetDocumentAttributes:
+    """Save several values of one document at once: ``expected_values`` is the window's view of the document's
+    assigned values and ``changes`` the new value per attribute (``None`` clears)."""
+
+    document_id: DocumentId
+    expected_values: dict[AttributeId, str]
+    changes: dict[AttributeId, str | None]
+
+
+@dataclass(frozen=True, slots=True)
 class LoadAuthors:
     pass
 
@@ -274,6 +337,12 @@ type Request = (
     | EditGroup
     | SetGroupMembers
     | DeleteGroup
+    | LoadAttributes
+    | LoadDocumentAttributes
+    | CreateAttribute
+    | EditAttribute
+    | DeleteAttribute
+    | SetDocumentAttributes
     | LoadAuthors
     | SelectAuthor
     | AddAuthor
@@ -529,6 +598,31 @@ class SessionWorker(QThread):
                 )
             case DeleteGroup():
                 return delete_document_group(self._require(), request.expected.group_id, expected=request.expected)
+            case LoadAttributes():
+                return attribute_definitions(self._require())
+            case LoadDocumentAttributes():
+                return document_attributes(self._require(), request.document_id)
+            case CreateAttribute():
+                return create_attribute(
+                    self._require(), request.name, request.value_type, description=request.description
+                )
+            case EditAttribute():
+                return edit_attribute(
+                    self._require(),
+                    request.expected.attribute_id,
+                    expected=request.expected,
+                    name=request.name,
+                    description=request.description,
+                )
+            case DeleteAttribute():
+                return delete_attribute(self._require(), request.expected.attribute_id, expected=request.expected)
+            case SetDocumentAttributes():
+                return set_document_attributes(
+                    self._require(),
+                    request.document_id,
+                    expected_values=request.expected_values,
+                    changes=request.changes,
+                )
             case LoadAuthors():
                 return list_authors(self._require())
             case SelectAuthor():

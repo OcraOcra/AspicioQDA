@@ -1,0 +1,145 @@
+{
+  "backups": [
+    "20261109T210600221Z-import-v2-0a713e2c.aqda-backup",
+    "20261109T210600265Z-import-v2-181b2541.aqda-backup",
+    "20261109T210600319Z-import-v2-750bc823.aqda-backup",
+    "20261109T210600486Z-open-v2-01184e72.aqda-backup",
+    "20261109T210604176Z-destructive-v2-163fdec0.aqda-backup",
+    "20261109T210605496Z-destructive-v2-1c7f988b.aqda-backup",
+    "20261109T210606731Z-destructive-v2-43b99ab6.aqda-backup",
+    "20261109T210607334Z-destructive-v2-5d7ae92d.aqda-backup"
+  ],
+  "banner_values-first": "Se convirti\u00f3 el formato de un n\u00famero al formato can\u00f3nico (punto decimal). Rev\u00edselo y pulse Guardar de nuevo para confirmar.",
+  "boolean_after_unchecking_no_value": "Elija S\u00ed o No, o marque \u00abSin valor\u00bb.",
+  "checks": {
+    "attribute_and_group_actions_visible": true,
+    "boolean_needs_an_explicit_choice": true,
+    "closed_lock_free": true,
+    "conversion_needed_second_confirmation": true,
+    "definitions_after_delete": true,
+    "definitions_took_no_backup": true,
+    "empty_state_hints": true,
+    "false_and_no_value_differ": true,
+    "final_lock_free": true,
+    "first_save_took_no_backup": true,
+    "five_definitions": true,
+    "form_form-boolean-2_save_enabled": true,
+    "form_form-boolean_save_enabled": true,
+    "form_form-date_save_enabled": true,
+    "form_form-edit_save_enabled": true,
+    "form_form-long-name_save_enabled": true,
+    "form_form-new_save_enabled": true,
+    "invalid_number_disables_save": true,
+    "native_platform": true,
+    "number_shown_with_decimal_comma": true,
+    "opened": true,
+    "oracle_documents_unchanged": true,
+    "oracle_three_definitions": true,
+    "oracle_values_of_deleted_attributes_gone": true,
+    "overwrite_and_clear_took_backup": true,
+    "plural_confirmation": true,
+    "rename_took_backup": true,
+    "singular_confirmation": true,
+    "type_selector_only_when_creating": true,
+    "whitespace_name_disables_save": true,
+    "worker_finished": true
+  },
+  "confirmation_confirm-delete-plural": "Se eliminar\u00e1 el atributo \u00abSector de actividad\u00bb y 2 valores de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+  "confirmation_confirm-delete-singular": "Se eliminar\u00e1 el atributo \u00abNivel de participaci\u00f3n comunitaria en los talleres de 2026 \u2014 a\u00f1o \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (muestra extensa)\u00bb y 1 valor de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+  "confirmations": [
+    "Se eliminar\u00e1 el atributo \u00abSector de actividad\u00bb y 2 valores de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+    "Se eliminar\u00e1 el atributo \u00abNivel de participaci\u00f3n comunitaria en los talleres de 2026 \u2014 a\u00f1o \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (muestra extensa)\u00bb y 1 valor de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
+  ],
+  "default_button_confirm-delete-plural": "Cancelar",
+  "default_button_confirm-delete-singular": "Cancelar",
+  "document_panel_after_first_save": {
+    "Confirmado": "(sin valor)",
+    "Fecha del taller": "09/11/2026",
+    "Nivel de participaci\u00f3n comunitaria en los talleres de 2026 \u2014 a\u00f1o \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (muestra extensa)": "3,5",
+    "Particip\u00f3": "No",
+    "Sector de actividad": "  Educaci\u00f3n y salud  "
+  },
+  "invalid_number_message": "N\u00famero no v\u00e1lido. Use d\u00edgitos 0-9, signo - opcional y punto decimal, sin ceros sobrantes (por ejemplo -12.5).",
+  "messages_values-first": [
+    "",
+    "Se guardar\u00e1 como 3.5 (formato can\u00f3nico; conversi\u00f3n pendiente de confirmar).",
+    "Se guardar\u00e1 como 2026-11-09.",
+    "",
+    "Sin valor en este documento."
+  ],
+  "messages_values-other-document": [
+    "",
+    "Sin valor en este documento.",
+    "Sin valor en este documento.",
+    "Sin valor en este documento.",
+    "Sin valor en este documento."
+  ],
+  "messages_values-second": [
+    "",
+    "Se guardar\u00e1 como 3.5.",
+    "Se guardar\u00e1 como 2026-11-09.",
+    "Sin valor en este documento.",
+    ""
+  ],
+  "ok": true,
+  "oracle_after": {
+    "attributes": [
+      [
+        "Confirmado",
+        "boolean"
+      ],
+      [
+        "Fecha del taller",
+        "date"
+      ],
+      [
+        "Particip\u00f3",
+        "boolean"
+      ]
+    ],
+    "documents": 3,
+    "revisions": 3,
+    "values": [
+      [
+        "entrevista-uno",
+        "Confirmado",
+        "boolean",
+        "true"
+      ],
+      [
+        "entrevista-uno",
+        "Fecha del taller",
+        "date",
+        "2026-11-09"
+      ]
+    ]
+  },
+  "oracle_before": {
+    "attributes": [],
+    "documents": 3,
+    "revisions": 3,
+    "values": []
+  },
+  "platform": "windows",
+  "save_enabled_values-first": true,
+  "save_enabled_values-other-document": true,
+  "save_enabled_values-second": true,
+  "type_selector_form-boolean": true,
+  "type_selector_form-boolean-2": true,
+  "type_selector_form-date": true,
+  "type_selector_form-edit": false,
+  "type_selector_form-long-name": true,
+  "type_selector_form-new": true,
+  "visible_actions": {
+    "Abrir documento del grupo": true,
+    "Editar atributo": true,
+    "Editar atributos": true,
+    "Editar grupo\u2026": true,
+    "Eliminar atributo": true,
+    "Eliminar grupo\u2026": true,
+    "Miembros del grupo\u2026": true,
+    "Nuevo atributo": true,
+    "Nuevo grupo\u2026": true
+  },
+  "whitespace_hint": "El nombre no puede estar formado solo por espacios."
+}

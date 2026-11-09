@@ -141,6 +141,10 @@ BUSY: Final = {
     "EditGroup": "Guardando el grupo (con copia de seguridad previa)\u2026",
     "SetGroupMembers": "Guardando los miembros del grupo\u2026",
     "DeleteGroup": "Eliminando el grupo (con copia de seguridad previa)\u2026",
+    "CreateAttribute": "Guardando el atributo\u2026",
+    "EditAttribute": "Guardando el atributo (con copia de seguridad previa)\u2026",
+    "DeleteAttribute": "Eliminando el atributo (con copia de seguridad previa)\u2026",
+    "SetDocumentAttributes": "Guardando los atributos del documento\u2026",
     "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
     "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
     "LoadCodeRetrieval": "Buscando las citas codificadas\u2026",
@@ -571,4 +575,186 @@ def group_error_text(error: ErrorInfoLike, reason: str | None) -> str:
         text = "No se pudo crear ni reutilizar la copia de seguridad verificada; no se hizo ning\u00fan cambio."
     else:
         text = CODES.get(code, "No se pudo completar la operaci\u00f3n.")
+    return f"{text} ({code})"
+
+
+# --- typed document attributes (Stage A7.4) --------------------------------------------------------------------------
+
+ATTRIBUTES_TITLE: Final = "Atributos del proyecto"
+DOCUMENT_ATTRIBUTES_TITLE: Final = "Atributos del documento"
+NEW_ATTRIBUTE: Final = "Nuevo atributo\u2026"
+EDIT_ATTRIBUTE: Final = "Editar atributo\u2026"
+DELETE_ATTRIBUTE: Final = "Eliminar atributo\u2026"
+EDIT_DOCUMENT_ATTRIBUTES: Final = "Editar atributos\u2026"
+NO_ATTRIBUTES: Final = "No hay atributos. Use \u00abNuevo atributo\u2026\u00bb para definir uno."
+NO_DOCUMENT_SELECTED: Final = "Seleccione un documento para ver sus atributos."
+NO_ATTRIBUTE_SELECTED: Final = "Seleccione primero un atributo."
+NO_DOCUMENT_FOR_ATTRIBUTES: Final = "Seleccione primero un documento."
+ATTRIBUTES_NOT_LOADED: Final = "Los atributos del documento a\u00fan se est\u00e1n cargando; vuelva a intentarlo."
+DEFINE_ATTRIBUTES_FIRST: Final = "Primero defina atributos con \u00abNuevo atributo\u2026\u00bb."
+ATTRIBUTE_CREATED: Final = "Atributo creado."
+ATTRIBUTE_EDITED: Final = "Atributo actualizado."
+ATTRIBUTE_UNCHANGED: Final = "No hab\u00eda cambios que guardar."
+ATTRIBUTE_GONE: Final = "El atributo ya no existe; se actualiz\u00f3 la lista."
+ATTRIBUTE_FORM_NEW: Final = "Nuevo atributo"
+ATTRIBUTE_FORM_EDIT: Final = "Editar atributo"
+ATTRIBUTE_DELETE_ACCEPT: Final = "Eliminar atributo"
+ATTRIBUTE_TYPE_FIXED_NOTE: Final = "El tipo no se podr\u00e1 cambiar despu\u00e9s de crear el atributo."
+ATTRIBUTE_TYPE_LOCKED_NOTE: Final = "El tipo de un atributo existente no se puede cambiar."
+NO_VALUE_CHECK: Final = "Sin valor"
+NO_VALUE_NOTE: Final = "Sin valor en este documento."
+NO_VALUE_SHOWN: Final = "(sin valor)"
+ATTRIBUTE_TEXT_CHARACTER_REFUSED: Final = (
+    "El editor no puede conservar ese car\u00e1cter exactamente "
+    "(espacio de no separaci\u00f3n o salto de l\u00ednea Unicode); no se insert\u00f3."
+)
+ATTRIBUTE_TEXT_READ_ONLY: Final = (
+    "Este texto contiene caracteres que el editor no puede conservar exactamente; "
+    "se puede dejar como est\u00e1 o quitar con \u00abSin valor\u00bb."
+)
+BOOLEAN_TRUE: Final = "S\u00ed"
+BOOLEAN_FALSE: Final = "No"
+ATTRIBUTE_CONVERTED_BANNER: Final = (
+    "Se convirti\u00f3 el formato de un n\u00famero al formato can\u00f3nico (punto decimal). "
+    "Rev\u00edselo y pulse Guardar de nuevo para confirmar."
+)
+
+ATTRIBUTE_TYPE_LABELS: Final = {
+    "text": "Texto",
+    "number": "N\u00famero",
+    "date": "Fecha",
+    "boolean": "S\u00ed/No",
+}
+
+ATTRIBUTE_NAME_REASONS: Final = {
+    "empty": "Escriba un nombre para el atributo.",
+    "whitespace_only": "El nombre no puede estar formado solo por espacios.",
+    "too_long": "El nombre es demasiado largo (m\u00e1ximo 128 caracteres).",
+    "nul_character": "El nombre no puede contener el car\u00e1cter nulo (U+0000).",
+    "lone_surrogate": "El nombre contiene un car\u00e1cter Unicode no v\u00e1lido.",
+    "not_text": "El nombre no es v\u00e1lido.",
+}
+
+#: Why a value was refused, by reason token (fixed sentences: the value itself is never repeated).
+ATTRIBUTE_VALUE_REASONS: Final = {
+    "empty": "Escriba un texto o marque \u00abSin valor\u00bb.",
+    "too_long": "El texto es demasiado largo (m\u00e1ximo 1000 caracteres).",
+    "nul_character": "El texto no puede contener el car\u00e1cter nulo (U+0000).",
+    "lone_surrogate": "El texto contiene un car\u00e1cter Unicode no v\u00e1lido.",
+    "not_text": "El valor no es v\u00e1lido.",
+    "not_canonical_number": (
+        "N\u00famero no v\u00e1lido. Use d\u00edgitos 0-9, signo - opcional y punto decimal, sin ceros sobrantes "
+        "(por ejemplo -12.5)."
+    ),
+    "negative_zero": "El cero no lleva signo.",
+    "too_many_digits": "El n\u00famero tiene demasiados d\u00edgitos (m\u00e1ximo 28).",
+    "not_iso_date": "Fecha no v\u00e1lida. Use el formato aaaa-mm-dd (por ejemplo 2026-11-07).",
+    "year_out_of_range": "El a\u00f1o debe estar entre 0001 y 9999.",
+    "not_a_calendar_date": "Esa fecha no existe en el calendario.",
+    "not_boolean": "Elija S\u00ed o No, o marque \u00abSin valor\u00bb.",
+}
+
+
+def attribute_type_label(kind: str) -> str:
+    return ATTRIBUTE_TYPE_LABELS.get(str(kind), str(kind))
+
+
+def attribute_name_text(reason: str) -> str:
+    """Why an attribute name was refused (a fixed sentence; the name itself is never repeated)."""
+    return ATTRIBUTE_NAME_REASONS.get(reason, "El nombre no es v\u00e1lido.")
+
+
+def attribute_value_text(kind: str, reason: str) -> str:
+    """Why a value was refused (a fixed sentence per reason; the value itself is never repeated)."""
+    return ATTRIBUTE_VALUE_REASONS.get(reason, "El valor no es v\u00e1lido para el tipo del atributo.")
+
+
+def attribute_row_title(name: str, kind: str) -> str:
+    return f"{name} ({attribute_type_label(kind)})"
+
+
+def attribute_editor_prompt(document_name: str) -> str:
+    return f"Atributos del documento \u00ab{document_name}\u00bb. Marque \u00abSin valor\u00bb para quitar un valor."
+
+
+def attribute_canonical_note(kind: str, canonical: str, *, converted: bool) -> str:
+    """The canonical text that will be stored, shown next to the editor (and flagged when the input was converted)."""
+    if converted:
+        return f"Se guardar\u00e1 como {canonical} (formato can\u00f3nico; conversi\u00f3n pendiente de confirmar)."
+    return f"Se guardar\u00e1 como {canonical}."
+
+
+def attribute_value_display(kind: str, value: str | None) -> str:
+    """A stored value as the person reads it (Spanish locale): dates as dd/mm/aaaa, numbers with a decimal comma,
+    booleans as S\u00ed/No, text as stored with line breaks shown as spaces and a long text shortened (the tooltip
+    holds the whole value)."""
+    if value is None:
+        return NO_VALUE_SHOWN
+    if kind == "boolean":
+        return BOOLEAN_TRUE if value == "true" else BOOLEAN_FALSE
+    if kind == "date":
+        return f"{value[8:10]}/{value[5:7]}/{value[0:4]}"
+    if kind == "number":
+        return value.replace(".", ",")
+    shown = value if len(value) <= 160 else value[:157] + "\u2026"
+    return " ".join(shown.split("\n"))
+
+
+def attribute_label(name: str, kind: str, values: int) -> str:
+    return f"{name} ({attribute_type_label(kind)}, {_count(values, 'valor', 'valores')})"
+
+
+def attribute_deleted_text(removed_values: int) -> str:
+    return (
+        f"Atributo eliminado ({_count(removed_values, 'valor', 'valores')}). Los documentos no se eliminaron. "
+        "Se conserva la copia de seguridad verificada anterior."
+    )
+
+
+def attribute_delete_confirmation(name: str, values: int) -> str:
+    return (
+        f"Se eliminar\u00e1 el atributo \u00ab{name}\u00bb y {_count(values, 'valor', 'valores')} de documentos. "
+        "Los documentos no se eliminan. "
+        "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
+    )
+
+
+def attribute_values_saved_text(added: int, replaced: int, cleared: int) -> str:
+    if not (added or replaced or cleared):
+        return ATTRIBUTE_UNCHANGED
+    return (
+        f"Atributos guardados ({_count(added, 'a\u00f1adido', 'a\u00f1adidos')}, "
+        f"{_count(replaced, 'modificado', 'modificados')}, {_count(cleared, 'quitado', 'quitados')})."
+    )
+
+
+def attribute_error_text(error: ErrorInfoLike, reason: str | None, *, context: str = "definition") -> str:
+    """A Spanish sentence for a refused attribute command, with the stable code for support. ``context`` says whether
+    the refused request was about a definition (names) or about values. Names and values are never repeated."""
+    code = error.code
+    generic = CODES.get(code, "No se pudo completar la operaci\u00f3n.")
+    if code == "DUPLICATE_NAME":
+        text = "Ya existe un atributo con ese nombre."
+    elif code in {"CONSTRAINT_VIOLATION", "VALUE_TOO_LARGE", "INVALID_TEXT_VALUE"} and reason is not None:
+        if context == "definition" and reason in ATTRIBUTE_NAME_REASONS:
+            text = attribute_name_text(reason)
+        elif context == "values" and reason in ATTRIBUTE_VALUE_REASONS:
+            text = attribute_value_text("", reason)
+        elif reason == "immutable":
+            text = "El tipo de un atributo no se puede cambiar."
+        else:
+            text = generic
+    elif code == "REFERENCE_NOT_FOUND" and reason == "values_changed":
+        text = (
+            "Los atributos del documento cambiaron mientras tanto. Se actualiz\u00f3 la lista; "
+            "revise y vuelva a intentarlo. No se sobrescribi\u00f3 nada."
+        )
+    elif code == "REFERENCE_NOT_FOUND" and reason == "changed":
+        text = "El atributo cambi\u00f3 o ya no existe. Se actualiz\u00f3 la lista; vuelva a intentarlo."
+    elif code == "REFERENCE_NOT_FOUND":
+        text = "Un atributo o el documento ya no existe. Se actualiz\u00f3 la lista; vuelva a intentarlo."
+    elif reason == "pre_change_backup":
+        text = "No se pudo crear ni reutilizar la copia de seguridad verificada; no se hizo ning\u00fan cambio."
+    else:
+        text = generic
     return f"{text} ({code})"

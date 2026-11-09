@@ -23,6 +23,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from aspicioqda.app.attributes import AttributeValueRow
+from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.ids import AttributeId
 from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.ui.main_window import MainWindow
 
@@ -71,6 +74,16 @@ class FakePrompts:
     members_offered: list[tuple[str, tuple[str, ...], frozenset[int]]] = field(default_factory=list)
     group_confirmations: list[bool] = field(default_factory=list)
     group_confirmations_shown: list[tuple[str, str, str]] = field(default_factory=list)
+    #: Stage A7.4: answers to the attribute form (name, description, type; None cancels), to the document value
+    #: editor (a value or None per attribute id; None cancels) and to the attribute-deletion confirmation, and what
+    #: was shown. ``value_edit_hook`` runs when the editor opens (tests use it to interleave other requests).
+    attribute_forms: list[tuple[str, str, AttributeType] | None] = field(default_factory=list)
+    attribute_forms_shown: list[tuple[str, str, str, AttributeType | None]] = field(default_factory=list)
+    value_edits: list[dict[AttributeId, str | None] | None] = field(default_factory=list)
+    value_edits_shown: list[tuple[str, tuple[AttributeValueRow, ...]]] = field(default_factory=list)
+    value_edit_hook: Callable[[], None] | None = None
+    attribute_confirmations: list[bool] = field(default_factory=list)
+    attribute_confirmations_shown: list[tuple[str, str, str]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -124,6 +137,24 @@ class FakePrompts:
     def confirm_group_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
         self.group_confirmations_shown.append((title, text, accept_label))
         return self.group_confirmations.pop(0) if self.group_confirmations else False
+
+    def attribute_form(
+        self, parent: QWidget, title: str, name: str, description: str, value_type: AttributeType | None
+    ) -> tuple[str, str, AttributeType] | None:
+        self.attribute_forms_shown.append((title, name, description, value_type))
+        return self.attribute_forms.pop(0) if self.attribute_forms else None
+
+    def edit_document_attributes(
+        self, parent: QWidget, document_name: str, rows: tuple[AttributeValueRow, ...]
+    ) -> dict[AttributeId, str | None] | None:
+        self.value_edits_shown.append((document_name, rows))
+        if self.value_edit_hook is not None:
+            self.value_edit_hook()
+        return self.value_edits.pop(0) if self.value_edits else None
+
+    def confirm_attribute_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        self.attribute_confirmations_shown.append((title, text, accept_label))
+        return self.attribute_confirmations.pop(0) if self.attribute_confirmations else False
 
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)

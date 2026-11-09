@@ -188,7 +188,8 @@ def test_busy_indicator_and_request_states(
     assert not any(action.isEnabled() for action in changes) and not window.author_combo.isEnabled()
 
     window.documents.setCurrentRow(1)  # reading stays possible; it waits behind the change
-    assert window.busy_indicator.text() == f"{messages.BUSY['CreateQuotation']} (1 en espera)"
+    # Stage A7.4: choosing a document queues two reads, the document itself and its attributes.
+    assert window.busy_indicator.text() == f"{messages.BUSY['CreateQuotation']} (2 en espera)"
     gate.release.set()
     settle(window, wait)
     assert states(window, "CreateQuotation") == [["queued", "running", "completed"]]
@@ -221,11 +222,14 @@ def test_out_of_order_and_stale_replies_never_change_the_display(
     try:
         window.documents.setCurrentRow(0)
         window.documents.setCurrentRow(1)
-        wait(lambda: len(collected) == 2)
-        older, newer = collected
+        wait(lambda: len(collected) == 4)  # Stage A7.4: each selection also reads the document's attributes
+        older, newer = (r for r in collected if type(r.request).__name__ == "LoadDocument")
         window._on_reply(newer)
         window._on_reply(older)  # arrives last, but belongs to a document the user already left
         window._on_reply(Reply(10_000, older.request, older.value, None))  # an id the window never issued
+        for reply in collected:  # the attribute reads: the one of the document that was left is obsolete too
+            if type(reply.request).__name__ != "LoadDocument":
+                window._on_reply(reply)
     finally:
         window.worker.replied.disconnect(collected.append)
         window.worker.replied.connect(window._on_reply)

@@ -17,9 +17,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal, NewType, Protocol, get_args
 
+from aspicioqda.domain.attribute_values import attribute_type, check_canonical
 from aspicioqda.domain.digests import sha256_bytes, sha256_text
 from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import (
+    AttributeId,
     AuthorId,
     CodeId,
     CodingId,
@@ -393,4 +395,59 @@ class DocumentGroup:
         _check_id(self.id, field="id")
         _check_text(self.name, field="name", allow_empty=False)
         _check_text(self.description, field="description", allow_empty=True)
+        _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class Attribute:
+    """A typed document attribute defined for the project (schema v2; DATA_MODEL section 2.3).
+
+    The record checks what the schema checks (a non-empty name, text without U+0000 or lone surrogates, one of the four
+    value types); the application's name policy (``domain.attributes``) belongs to the commands, not to the record.
+    The type never changes after creation (the command has no way to change it).
+    """
+
+    id: AttributeId
+    name: str
+    value_type: str
+    description: str
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_text(self.name, field="name", allow_empty=False)
+        attribute_type(self.value_type)
+        _check_text(self.description, field="description", allow_empty=True)
+        _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentAttributeValue:
+    """One document's value of one attribute: canonical text of the attribute's type (``domain.attribute_values``).
+
+    A missing value is the absence of this record, never an empty text or ``false``.
+    """
+
+    document_id: DocumentId
+    attribute_id: AttributeId
+    value_type: str
+    value: str
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.document_id, field="document_id")
+        _check_id(self.attribute_id, field="attribute_id")
+        check_canonical(self.value_type, self.value)
         _check_audit(self)

@@ -23,10 +23,12 @@ The only other changes to stored rows are narrow: ``delete_coding`` removes one 
 ``update_code`` changes one code's name, description, colour and parent (Stage 5.8).
 """
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any, Final
 
+from aspicioqda.domain.attribute_values import check_canonical
 from aspicioqda.domain.errors import (
     AppError,
     ErrorCode,
@@ -35,6 +37,7 @@ from aspicioqda.domain.errors import (
     ValidationError,
 )
 from aspicioqda.domain.ids import (
+    AttributeId,
     AuthorId,
     CodeId,
     CodingId,
@@ -46,10 +49,12 @@ from aspicioqda.domain.ids import (
 )
 from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import (
+    Attribute,
     Author,
     Code,
     Coding,
     Document,
+    DocumentAttributeValue,
     DocumentGroup,
     ProjectInfo,
     Quotation,
@@ -73,6 +78,7 @@ _EXISTS: Final = {
     "code": "SELECT 1 FROM code WHERE id = ?",
     "coding": "SELECT 1 FROM coding WHERE id = ?",
     "document_group": "SELECT 1 FROM document_group WHERE id = ?",
+    "attribute": "SELECT 1 FROM attribute WHERE id = ?",
 }
 
 _AUTHOR_COLUMNS: Final = "id, display_name"
@@ -91,6 +97,8 @@ _CODE_COLUMNS: Final = (
 )
 _CODING_COLUMNS: Final = "id, quotation_id, code_id, created_at, created_by"
 _GROUP_COLUMNS: Final = "id, name, description, created_at, created_by, modified_at, modified_by"
+_ATTRIBUTE_COLUMNS: Final = "id, name, value_type, description, created_at, created_by, modified_at, modified_by"
+_VALUE_COLUMNS: Final = "document_id, attribute_id, value_type, value, created_at, created_by, modified_at, modified_by"
 
 #: Most ids bound in one ``IN (...)`` statement by the batch readers; longer id lists are read in several statements
 #: whose rows are merged and ordered afterwards (Stage 6b). Far below SQLite's limit on bound parameters.
@@ -130,7 +138,7 @@ def _reader(q: Reader) -> Reader:
     return q
 
 
-def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding, DocumentGroup)](
+def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding, DocumentGroup, Attribute)](
     record: R, kind: type[R]
 ) -> R:
     """Exactly the expected record type, re-validated (a frozen record can still be altered with setattr)."""
@@ -276,6 +284,32 @@ def _group(row: Row) -> DocumentGroup:
         created_by=AuthorId(row[4]),
         modified_at=Timestamp(row[5]),
         modified_by=AuthorId(row[6]),
+    )
+
+
+def _attribute(row: Row) -> Attribute:
+    return Attribute(
+        id=AttributeId(row[0]),
+        name=row[1],
+        value_type=row[2],
+        description=row[3],
+        created_at=Timestamp(row[4]),
+        created_by=AuthorId(row[5]),
+        modified_at=Timestamp(row[6]),
+        modified_by=AuthorId(row[7]),
+    )
+
+
+def _attribute_value(row: Row) -> DocumentAttributeValue:
+    return DocumentAttributeValue(
+        document_id=DocumentId(row[0]),
+        attribute_id=AttributeId(row[1]),
+        value_type=row[2],
+        value=row[3],
+        created_at=Timestamp(row[4]),
+        created_by=AuthorId(row[5]),
+        modified_at=Timestamp(row[6]),
+        modified_by=AuthorId(row[7]),
     )
 
 
@@ -899,3 +933,260 @@ def replace_group_members(
     if set(list_group_member_ids(tx, group_id)) != wanted:  # pragma: no cover - verified inside the transaction
         raise InternalError(ErrorCode.INTERNAL, detail={"reason": "members_not_replaced"})
     return added, removed
+
+
+# --- document attributes and their values (schema v2; Stage A7.4) ---------------------------------------------------
+# An attribute is defined once per project with one immutable type; a document has at most one value per attribute and
+# a missing value is the absence of a row. Nothing here touches documents, revisions, quotations, codings, source bytes
+# or groups: deleting an attribute removes only its values (the foreign key's CASCADE, verified here).
+
+
+@dataclass(frozen=True, slots=True)
+class ValuePlan:
+    """What a set of value changes does to one document's stored values (all tuples are attribute ids, sorted)."""
+
+    added: tuple[AttributeId, ...]
+    replaced: tuple[AttributeId, ...]
+    cleared: tuple[AttributeId, ...]
+
+    @property
+    def destroys_data(self) -> bool:
+        """Replacing or clearing an assigned value overwrites information that cannot be recovered without a backup."""
+        return bool(self.replaced or self.cleared)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.added or self.replaced or self.cleared)
+
+
+def insert_attribute(tx: WriteTransaction, attribute: Attribute) -> None:
+    """Add an attribute definition. Names are unique by exact code-point comparison (NFC and NFD are different)."""
+    tx = _writer(tx)
+    attribute = _checked(attribute, Attribute)
+    _require_absent(tx, "attribute", attribute.id)
+    if tx.query("SELECT 1 FROM attribute WHERE name = ?", (attribute.name,)):
+        raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(attribute.id), detail={"entity": "attribute"})
+    _require_authors(tx, attribute.created_by, attribute.modified_by)
+    tx.execute(
+        f"INSERT INTO attribute ({_ATTRIBUTE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            attribute.id,
+            attribute.name,
+            attribute.value_type,
+            attribute.description,
+            attribute.created_at,
+            attribute.created_by,
+            attribute.modified_at,
+            attribute.modified_by,
+        ),
+    )
+
+
+def get_attribute(q: Reader, attribute_id: AttributeId) -> Attribute | None:
+    rows = _reader(q).query(f"SELECT {_ATTRIBUTE_COLUMNS} FROM attribute WHERE id = ?", (attribute_id,))
+    return _one(rows, "attribute", _attribute)
+
+
+def list_attributes(q: Reader) -> list[Attribute]:
+    """All attribute definitions in creation order, then id (the UI sorts with locale collation)."""
+    rows = _reader(q).query(f"SELECT {_ATTRIBUTE_COLUMNS} FROM attribute ORDER BY created_at, id")
+    return [_load("attribute", row, _attribute) for row in rows]
+
+
+def count_attribute_values(q: Reader) -> dict[AttributeId, int]:
+    """How many documents hold a value of each attribute (attributes without values are absent)."""
+    rows = _reader(q).query("SELECT attribute_id, count(*) FROM document_attribute_value GROUP BY attribute_id")
+    return {AttributeId(row[0]): int(row[1]) for row in rows}
+
+
+def list_document_attribute_values(q: Reader, document_id: DocumentId) -> list[DocumentAttributeValue]:
+    """The values stored for one document, ordered by attribute id."""
+    rows = _reader(q).query(
+        f"SELECT {_VALUE_COLUMNS} FROM document_attribute_value WHERE document_id = ? ORDER BY attribute_id",
+        (document_id,),
+    )
+    return [_load("document_attribute_value", row, _attribute_value) for row in rows]
+
+
+def check_attribute_change(q: Reader, attribute: Attribute) -> Attribute:
+    """Why ``attribute`` (a changed version of a stored definition) cannot be written, raised as a typed error; else
+    the stored definition. Only the name and the description may differ: the id, the value type (immutable, also while
+    no value exists) and the creation metadata must equal the stored ones; the name must stay unique by exact code
+    points (this attribute excluded)."""
+    q = _reader(q)
+    attribute = _checked(attribute, Attribute)
+    stored = get_attribute(q, attribute.id)
+    if stored is None:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(attribute.id), detail={"entity": "attribute"}
+        )
+    for field in ("value_type", "created_at", "created_by"):
+        if getattr(stored, field) != getattr(attribute, field):
+            raise ValidationError(
+                ErrorCode.CONSTRAINT_VIOLATION,
+                entity_ids=_ids(attribute.id),
+                detail={"field": field, "reason": "immutable"},
+            )
+    if q.query("SELECT 1 FROM attribute WHERE name = ? AND id <> ?", (attribute.name, attribute.id)):
+        raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(attribute.id), detail={"entity": "attribute"})
+    _require_authors(q, attribute.modified_by)
+    return stored
+
+
+def update_attribute(tx: WriteTransaction, attribute: Attribute, *, expected_modified_at: Timestamp) -> None:
+    """Write an attribute's new name and description with its new modification time and author. The type never
+    changes. ``expected_modified_at`` is the caller's view: if the stored definition changed since,
+    ``REFERENCE_NOT_FOUND`` (``reason=changed``) and nothing is written. Values are not involved."""
+    tx = _writer(tx)
+    stored = check_attribute_change(tx, attribute)
+    if stored.modified_at != expected_modified_at:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(attribute.id),
+            detail={"entity": "attribute", "reason": "changed"},
+        )
+    changed = tx.execute(
+        "UPDATE attribute SET name = ?, description = ?, modified_at = ?, modified_by = ?"
+        " WHERE id = ? AND modified_at = ?",
+        (
+            attribute.name,
+            attribute.description,
+            attribute.modified_at,
+            attribute.modified_by,
+            attribute.id,
+            expected_modified_at,
+        ),
+    )
+    if changed != 1:  # pragma: no cover - the row was checked just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "attribute_not_changed"})
+
+
+def delete_attribute(
+    tx: WriteTransaction, attribute_id: AttributeId, *, expected_modified_at: Timestamp, expected_values: int
+) -> int:
+    """Delete one attribute definition and, through the foreign key's CASCADE, exactly its values; returns how many.
+
+    The caller's view is checked inside this transaction: the definition must still have ``expected_modified_at`` and
+    exactly ``expected_values`` values, otherwise ``REFERENCE_NOT_FOUND`` (``reason=changed``) and nothing is deleted.
+    No document, revision, quotation, coding, group or other attribute's value is touched; that every value of the
+    attribute is gone and no other value changed is verified before the function returns.
+    """
+    tx = _writer(tx)
+    stored = get_attribute(tx, attribute_id)
+    values = count_attribute_values(tx).get(attribute_id, 0) if stored is not None else 0
+    if stored is None or stored.modified_at != expected_modified_at or values != expected_values:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(attribute_id),
+            detail={"entity": "attribute", "reason": "changed"},
+        )
+    others = tx.query("SELECT count(*) FROM document_attribute_value WHERE attribute_id <> ?", (attribute_id,))[0][0]
+    if tx.execute("DELETE FROM attribute WHERE id = ?", (attribute_id,)) != 1:  # pragma: no cover - read just above
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "attribute_not_deleted"})
+    left = tx.query("SELECT count(*) FROM document_attribute_value WHERE attribute_id = ?", (attribute_id,))[0][0]
+    now = tx.query("SELECT count(*) FROM document_attribute_value WHERE attribute_id <> ?", (attribute_id,))[0][0]
+    if left != 0 or now != others:  # pragma: no cover - the foreign key cascades exactly the attribute's rows
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "value_cascade"})
+    return values
+
+
+def plan_document_value_changes(
+    q: Reader,
+    document_id: DocumentId,
+    *,
+    expected: Mapping[AttributeId, str],
+    changes: Mapping[AttributeId, str | None],
+) -> ValuePlan:
+    """Check a batch of value changes for one document against the stored state and say what it would do. Read-only.
+
+    Every reference and value is checked before anything is classified, so a batch is accepted whole or refused whole:
+    the document must exist (``REFERENCE_NOT_FOUND``, ``entity=document``); the document's stored values must equal
+    ``expected`` exactly (otherwise ``REFERENCE_NOT_FOUND``, ``reason=values_changed``); every changed attribute must
+    exist (``entity=attribute``, with its id) and every new value must be the canonical text of the attribute's stored
+    type (the ``domain.attribute_values`` error, with the attribute's id). ``None`` clears a value. Setting a value to
+    what is stored, or clearing an absent value, changes nothing and is not part of the plan.
+    """
+    q = _reader(q)
+    _require(q, "document", document_id)
+    stored = {v.attribute_id: v.value for v in list_document_attribute_values(q, document_id)}
+    if stored != dict(expected):
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(document_id),
+            detail={"entity": "document_attribute_value", "reason": "values_changed"},
+        )
+    added: list[AttributeId] = []
+    replaced: list[AttributeId] = []
+    cleared: list[AttributeId] = []
+    for attribute_id in sorted(changes):
+        attribute = get_attribute(q, attribute_id)
+        if attribute is None:
+            raise ValidationError(
+                ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(attribute_id), detail={"entity": "attribute"}
+            )
+        value = changes[attribute_id]
+        if value is not None:
+            try:
+                check_canonical(attribute.value_type, value)
+            except ValidationError as exc:
+                raise ValidationError(exc.code, entity_ids=_ids(attribute_id), detail=dict(exc.detail)) from None
+        current = stored.get(attribute_id)
+        if value is None:
+            if current is not None:
+                cleared.append(attribute_id)
+        elif current is None:
+            added.append(attribute_id)
+        elif current != value:
+            replaced.append(attribute_id)
+    return ValuePlan(tuple(added), tuple(replaced), tuple(cleared))
+
+
+def replace_document_attribute_values(
+    tx: WriteTransaction,
+    document_id: DocumentId,
+    *,
+    expected: Mapping[AttributeId, str],
+    changes: Mapping[AttributeId, str | None],
+    now: Timestamp,
+    author: AuthorId,
+) -> ValuePlan:
+    """Apply a batch of value changes to one document, all or nothing inside the caller's transaction.
+
+    The batch is checked first by ``plan_document_value_changes`` (stale view, unknown references, non-canonical
+    values: nothing is written). A new value is inserted with its creation and modification metadata; a replaced value
+    keeps its creation metadata and gets the new value, time and author; a cleared value's row is deleted. Only rows
+    of this document and the listed attributes are touched. The document's stored values are read back and must equal
+    the expected result.
+    """
+    tx = _writer(tx)
+    plan = plan_document_value_changes(tx, document_id, expected=expected, changes=changes)
+    _require_authors(tx, author)
+    parse_timestamp(now, field="modified_at")
+    for attribute_id in plan.cleared:
+        tx.execute(
+            "DELETE FROM document_attribute_value WHERE document_id = ? AND attribute_id = ?",
+            (document_id, attribute_id),
+        )
+    for attribute_id in plan.replaced:
+        tx.execute(
+            "UPDATE document_attribute_value SET value = ?, modified_at = ?, modified_by = ?"
+            " WHERE document_id = ? AND attribute_id = ?",
+            (changes[attribute_id], now, author, document_id, attribute_id),
+        )
+    for attribute_id in plan.added:
+        attribute = get_attribute(tx, attribute_id)
+        if attribute is None:  # pragma: no cover - checked by the plan, in this transaction
+            raise InternalError(ErrorCode.INTERNAL, detail={"reason": "attribute_vanished"})
+        tx.execute(
+            f"INSERT INTO document_attribute_value ({_VALUE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (document_id, attribute_id, attribute.value_type, changes[attribute_id], now, author, now, author),
+        )
+    final = dict(expected)
+    for attribute_id, value in changes.items():
+        if value is None:
+            final.pop(attribute_id, None)
+        else:
+            final[attribute_id] = value
+    if {v.attribute_id: v.value for v in list_document_attribute_values(tx, document_id)} != final:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "values_not_replaced"})  # pragma: no cover
+    return plan

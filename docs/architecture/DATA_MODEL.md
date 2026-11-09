@@ -14,7 +14,7 @@ Status: approved direction (2026-11-01). Schema v1 (§2.1) final 2026-11-04. Sch
 | coding | Assignment of one code to one quotation | Has its own id (REFI `Coding@guid`, F5 V-bin) |
 | code_group / document_group | Named sets | Code groups Tier B; document groups Tier A (`document_group` and `document_group_member` exist since schema v2; see §2.3. The application does not create or edit them yet) |
 | memo, memo_link | Analytic writing and its links | Links point to exactly one of document, quotation or code; an unlinked memo is a project memo |
-| attribute, document_attribute_value | Typed document metadata | Types: text, number, date, boolean; a missing value means no row. Tables exist since schema v2 (§2.3); the application does not create or edit attributes yet |
+| attribute, document_attribute_value | Typed document metadata | Types: text, number, date, boolean; a missing value means no row. Tables exist since schema v2 (§2.3); the application defines attributes and edits document values since Stage A7.4 (ARCHITECTURE §3), with filters by attribute still to come (A9) |
 | import_record | Archive of an imported package + fidelity report | M7 |
 
 ## 2. Schema

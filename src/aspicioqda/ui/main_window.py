@@ -68,12 +68,14 @@ from typing import Final, Literal, Protocol
 from PySide6.QtCore import QCollator, QEventLoop, QLocale, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QListWidget,
@@ -81,23 +83,37 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QSizePolicy,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
+    QToolButton,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from aspicioqda.app.attributes import (
+    AttributeChange,
+    AttributeDefinition,
+    AttributeDeletion,
+    AttributeValueRow,
+    DocumentAttributes,
+    DocumentValuesChange,
+)
 from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, MatchedCoding, MatchKind
-from aspicioqda.domain.ids import AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
+from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
+from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
@@ -105,22 +121,27 @@ from aspicioqda.ui.worker import (
     AddAuthor,
     ApplyCode,
     CloseProject,
+    CreateAttribute,
     CreateCode,
     CreateGroup,
     CreateProject,
     CreateQuotation,
+    DeleteAttribute,
     DeleteGroup,
     DocumentLoaded,
+    EditAttribute,
     EditCode,
     EditGroup,
     ErrorInfo,
     ExportCodebook,
     ExportResults,
     ImportDocument,
+    LoadAttributes,
     LoadAuthors,
     LoadCodeRetrieval,
     LoadCodes,
     LoadDocument,
+    LoadDocumentAttributes,
     LoadDocuments,
     LoadGroups,
     LoadQuotations,
@@ -134,6 +155,7 @@ from aspicioqda.ui.worker import (
     Request,
     SelectAuthor,
     SessionWorker,
+    SetDocumentAttributes,
     SetGroupMembers,
 )
 
@@ -164,6 +186,10 @@ CHANGES: Final = (
     EditGroup,
     SetGroupMembers,
     DeleteGroup,
+    CreateAttribute,
+    EditAttribute,
+    DeleteAttribute,
+    SetDocumentAttributes,
 )
 #: Requests that start or end a project generation; their replies are always applied.
 LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject)
@@ -203,6 +229,23 @@ class Prompts(Protocol):
 
     def confirm_group_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
         """The explicit confirmation before a destructive group change; ``False`` cancels (nothing changes)."""
+        ...
+
+    def attribute_form(
+        self, parent: QWidget, title: str, name: str, description: str, value_type: AttributeType | None
+    ) -> tuple[str, str, AttributeType] | None:
+        """Name, description and type of an attribute (Stage A7.4), or ``None`` to cancel. ``value_type`` is ``None``
+        only for a new attribute (the type can be chosen); for an existing one it is shown and cannot be changed."""
+        ...
+
+    def edit_document_attributes(
+        self, parent: QWidget, document_name: str, rows: tuple[AttributeValueRow, ...]
+    ) -> dict[AttributeId, str | None] | None:
+        """The value of every attribute of a document after editing (``None`` = no value), or ``None`` to cancel."""
+        ...
+
+    def confirm_attribute_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        """The explicit confirmation before deleting an attribute; ``False`` cancels (nothing changes)."""
         ...
 
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
@@ -312,6 +355,21 @@ class QtPrompts:
         box.exec()
         return box.clickedButton() is accept
 
+    def attribute_form(
+        self, parent: QWidget, title: str, name: str, description: str, value_type: AttributeType | None
+    ) -> tuple[str, str, AttributeType] | None:
+        dialog = AttributeFormDialog(parent, title, name, description, value_type)
+        return dialog.values() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def edit_document_attributes(
+        self, parent: QWidget, document_name: str, rows: tuple[AttributeValueRow, ...]
+    ) -> dict[AttributeId, str | None] | None:
+        dialog = DocumentAttributesDialog(parent, document_name, rows)
+        return dialog.result_values() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def confirm_attribute_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        return self.confirm_group_action(parent, title, text, accept_label)
+
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         label, ok = QInputDialog.getItem(
             parent, messages.REMOVE_CODING, messages.CHOOSE_CODING, list(labels), current, False
@@ -376,6 +434,11 @@ class Pending:
     state: RequestState = "queued"
 
 
+def _titled(title: str, hint: str) -> str:
+    """A column title, followed by its empty-state hint when there is one."""
+    return f"{title} {chr(0x2014)} {hint}" if hint else title
+
+
 def _item(text: str, identifier: str) -> QListWidgetItem:
     item = QListWidgetItem(text)
     item.setData(ID_ROLE, identifier)
@@ -425,6 +488,14 @@ class MainWindow(QMainWindow):
         #: load and every clearing, so a reply applies only if it answers the newest request (strict latest wins).
         self._groups: tuple[DocumentGroupView, ...] = ()
         self._groups_seq = 0
+        #: The attribute definitions and the selected document's attributes as last loaded (Stage A7.4), each with
+        #: its own request sequence: advanced by every load and every clearing, so a reply applies only if it answers
+        #: the newest request of its panel (strict latest wins). The document panel's reply must also still be for
+        #: the selected document.
+        self._attributes: tuple[AttributeDefinition, ...] = ()
+        self._attributes_seq = 0
+        self._doc_attrs: DocumentAttributes | None = None
+        self._doc_attrs_seq = 0
         #: The quotation the user last asked to navigate to: (document id, quotation id). Only the latest request
         #: counts; it is applied once that document is shown from its most recent load.
         self._target: tuple[DocumentId, QuotationId] | None = None
@@ -474,6 +545,14 @@ class MainWindow(QMainWindow):
         self.group_hint = QLabel("")
         self.group_hint.setObjectName("groupHint")
         self.group_hint.setWordWrap(True)
+        self.attributes = self._attribute_table(("Nombre", "Tipo", "Valores"), "attributes")
+        self.doc_attribute_table = self._attribute_table(("Atributo", "Tipo", "Valor"), "documentAttributes")
+        self.attribute_hint = QLabel("")
+        self.attribute_hint.setObjectName("attributeHint")
+        self._fixed_hint(self.attribute_hint)
+        self.doc_attribute_hint = QLabel("")
+        self.doc_attribute_hint.setObjectName("documentAttributeHint")
+        self._fixed_hint(self.doc_attribute_hint)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -510,7 +589,14 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(central)
         layout.addLayout(header)
         layout.addWidget(self.banner)
-        layout.addWidget(splitter)
+        rows = QSplitter(Qt.Orientation.Vertical)  # the attribute panels under the document panes (Stage A7.4)
+        rows.addWidget(splitter)
+        rows.addWidget(self._build_attribute_panel())
+        rows.setChildrenCollapsible(False)
+        rows.setStretchFactor(0, 1)
+        rows.setStretchFactor(1, 0)
+        rows.setSizes([10000, 180])
+        layout.addWidget(rows)
         self.setCentralWidget(central)
 
         toolbar = self.addToolBar("Proyecto")
@@ -562,6 +648,7 @@ class MainWindow(QMainWindow):
             self.groups.addAction(action)
 
         self.documents.currentItemChanged.connect(self._document_selected)
+        self.attributes.currentCellChanged.connect(lambda *_args: self._update_actions())
         self.groups.currentItemChanged.connect(self._group_selected)
         self.group_members.currentItemChanged.connect(lambda *_args: self._update_actions())
         self.group_members.itemActivated.connect(lambda _item: self.open_group_document())  # double-click or Enter
@@ -692,6 +779,18 @@ class MainWindow(QMainWindow):
         self.action_go_to.setEnabled(
             not self._closing and is_open and self._selected_id(self.coded_quotations) is not None
         )  # a read: allowed while a change is pending
+        attribute = self._selected_attribute()
+        self.action_new_attribute.setEnabled(free and is_open)
+        for action in (self.action_edit_attribute, self.action_delete_attribute):
+            action.setEnabled(free and is_open and attribute is not None)
+        shown = self._doc_attrs
+        self.action_edit_document_attributes.setEnabled(
+            free
+            and is_open
+            and shown is not None
+            and bool(shown.rows)
+            and shown.document_id == self._selected_document_id()
+        )
         group = self._selected_group()
         self.action_new_group.setEnabled(free and is_open)
         for action in (self.action_edit_group, self.action_group_members, self.action_delete_group):
@@ -785,6 +884,7 @@ class MainWindow(QMainWindow):
         self._reload_codes()
         self._reload_authors()
         self._reload_groups()
+        self._reload_attributes()
 
     def close_project(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -812,6 +912,8 @@ class MainWindow(QMainWindow):
             widget.blockSignals(False)
         self.codes.clear_codes()
         self._clear_groups()  # also invalidates every groups request still on its way
+        self._clear_attributes()  # and every attribute request, for the definitions and for the document
+        self._clear_document_attributes()
         self.author_combo.blockSignals(True)
         self.author_combo.clear()
         self.author_combo.blockSignals(False)
@@ -857,6 +959,8 @@ class MainWindow(QMainWindow):
             for row in range(self.documents.count()):
                 if self.documents.item(row).data(ID_ROLE) == select:
                     self.documents.setCurrentRow(row)
+        else:
+            self._reload_document_attributes(new_document=True)  # the list was rebuilt without a selection
 
     def _document_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         if self._target is not None and (current is None or current.data(ID_ROLE) != self._target[0]):
@@ -864,6 +968,7 @@ class MainWindow(QMainWindow):
         self._binding = None  # any earlier selection is stale from now on
         self._document_request = None
         self._quotations = {}
+        self._reload_document_attributes(new_document=True)  # its own request; stale replies are discarded by identity
         self.text_view.setExtraSelections([])
         self.text_view.clear()
         self.document_quotations.blockSignals(True)
@@ -1431,6 +1536,393 @@ class MainWindow(QMainWindow):
                 self.documents.setCurrentRow(row)
                 return
         self._show("refusal", messages.DOCUMENT_NOT_LISTED)
+
+    # --- typed document attributes (Stage A7.4) ----------------------------------------------------------------------
+
+    @staticmethod
+    def _fixed_hint(label: QLabel) -> None:
+        """A one-line hint of constant size and always visible: its text changes with every document selection, and a
+        label that wraps, or appears and disappears, makes the window lay out again while a document is being shown."""
+        label.setWordWrap(False)
+        label.setFixedHeight(label.fontMetrics().height() + 4)
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    @staticmethod
+    def _attribute_table(headers: tuple[str, str, str], name: str) -> QTableWidget:
+        """A read-only, single-selection table whose long names and values wrap instead of being cut off."""
+        table = QTableWidget(0, 3)
+        table.setObjectName(name)
+        table.setHorizontalHeaderLabels(list(headers))
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setWordWrap(True)
+        table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)  # content never sizes the window
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header = table.horizontalHeader()
+        is_values = name == "documentAttributes"
+        resize = QHeaderView.ResizeMode
+        header.setSectionResizeMode(0, resize.Interactive if is_values else resize.Stretch)
+        header.setSectionResizeMode(1, resize.ResizeToContents)
+        header.setSectionResizeMode(2, resize.Stretch if is_values else resize.ResizeToContents)
+        if is_values:
+            table.setColumnWidth(0, 250)
+        return table
+
+    def _plain_action(self, label: str, slot: Callable[[], None]) -> QAction:
+        action = QAction(label, self)
+        action.triggered.connect(slot)
+        return action
+
+    @staticmethod
+    def _button_row(name: str, actions: tuple[QAction, ...]) -> QWidget:
+        """A row of text buttons, one per action. Not a ``QToolBar``: a tool bar nested in the window re-lays out the
+        window's own tool bar areas whenever its actions are enabled or disabled (Stage A7.4)."""
+        row = QWidget()
+        row.setObjectName(name)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for action in actions:
+            button = QToolButton()
+            button.setDefaultAction(action)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button.setAutoRaise(True)
+            layout.addWidget(button)
+        layout.addStretch(1)
+        return row
+
+    def _build_attribute_panel(self) -> QWidget:
+        """The bottom panel: the project's attribute definitions (left) and the selected document's attributes (right),
+        each with its own buttons, so no toolbar row overflows and the existing panes keep their place. It is part of
+        the central layout (a vertical splitter the person can drag), not a dock: a dock re-sizes the window."""
+        self.action_new_attribute = self._plain_action(messages.NEW_ATTRIBUTE, self.new_attribute)
+        self.action_edit_attribute = self._plain_action(messages.EDIT_ATTRIBUTE, self.edit_attribute)
+        self.action_delete_attribute = self._plain_action(messages.DELETE_ATTRIBUTE, self.delete_attribute)
+        self.action_edit_document_attributes = self._plain_action(
+            messages.EDIT_DOCUMENT_ATTRIBUTES, self.edit_document_attributes
+        )
+        definitions_bar = self._button_row(
+            "attributeActions", (self.action_new_attribute, self.action_edit_attribute, self.action_delete_attribute)
+        )
+        values_bar = self._button_row("documentAttributeActions", (self.action_edit_document_attributes,))
+        content = QWidget()
+        columns = QHBoxLayout(content)
+        columns.setContentsMargins(6, 2, 6, 2)
+        for hint, table, bar in (
+            (self.attribute_hint, self.attributes, definitions_bar),
+            (self.doc_attribute_hint, self.doc_attribute_table, values_bar),
+        ):
+            column = QVBoxLayout()
+            column.setSpacing(2)
+            column.addWidget(hint)  # the column's title, followed by what to do when there is nothing to show
+            column.addWidget(table)
+            column.addWidget(bar)
+            columns.addLayout(column, 1)
+        content.setObjectName("attributePanel")
+        content.setMinimumHeight(110)
+        self.attribute_panel = content
+        self._show_attribute_hints()
+        return content
+
+    def _selected_attribute(self) -> AttributeDefinition | None:
+        row = self.attributes.currentRow()
+        item = self.attributes.item(row, 0) if row >= 0 else None
+        if item is None:
+            return None
+        attribute_id = item.data(ID_ROLE)
+        return next((a for a in self._attributes if a.attribute_id == attribute_id), None)
+
+    def _selected_document_id(self) -> DocumentId | None:
+        selected = self._selected_id(self.documents)
+        return None if selected is None else DocumentId(selected)
+
+    def _show_attribute_hints(self) -> None:
+        """The empty states: no attributes, no document selected, a project that has no attribute to show."""
+        definitions = "" if self._attributes or not self._project_open else messages.NO_ATTRIBUTES
+        self.attribute_hint.setText(_titled(messages.ATTRIBUTES_TITLE, definitions))
+        if not self._project_open or self._selected_document_id() is None:
+            text = messages.NO_DOCUMENT_SELECTED
+        elif self._doc_attrs is not None and not self._doc_attrs.rows:
+            text = messages.NO_ATTRIBUTES
+        else:
+            text = ""
+        self.doc_attribute_hint.setText(_titled(messages.DOCUMENT_ATTRIBUTES_TITLE, text))
+
+    # -- the definitions panel
+
+    def _reload_attributes(self, select: AttributeId | None = None) -> None:
+        """Ask for the definitions again. Only the newest request of the panel may change it (strict latest wins)."""
+        self._attributes_seq += 1
+        seq = self._attributes_seq  # this request's identity
+        selected = self._selected_attribute()
+        keep = select if select is not None else (selected.attribute_id if selected is not None else None)
+        self._submit(
+            LoadAttributes(),
+            lambda value: self._attributes_loaded(seq, keep, value),
+            lambda error: self._attributes_failed(seq, error),
+        )
+
+    def _attributes_loaded(self, seq: int, keep: str | None, value: object) -> bool:
+        if seq != self._attributes_seq:
+            return False  # a newer request exists (or the panel was cleared): this reply is obsolete
+        assert isinstance(value, tuple)
+        self._attributes = value
+        self._fill_attributes(keep)
+        return True
+
+    def _attributes_failed(self, seq: int, error: ErrorInfo) -> None:
+        if seq != self._attributes_seq:
+            return
+        self._clear_attributes()
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.attribute_error_text(error, error.reason)
+        )
+
+    def _clear_attributes(self) -> None:
+        self._attributes_seq += 1  # a reply to any earlier request must not repopulate the cleared panel
+        self._attributes = ()
+        self.attributes.blockSignals(True)
+        self.attributes.setRowCount(0)
+        self.attributes.blockSignals(False)
+        self._show_attribute_hints()
+        self._update_actions()
+
+    def _fill_attributes(self, keep: str | None) -> None:
+        collator = QCollator(QLocale("es"))
+
+        def by_name(a: AttributeDefinition, b: AttributeDefinition) -> int:
+            """Spanish collation, then exact code points, then id (deterministic for equal-looking names)."""
+            return (
+                collator.compare(a.name, b.name)
+                or (a.name > b.name) - (a.name < b.name)
+                or (a.attribute_id > b.attribute_id) - (a.attribute_id < b.attribute_id)
+            )
+
+        ordered = sorted(self._attributes, key=cmp_to_key(by_name))
+        self.attributes.blockSignals(True)
+        self.attributes.setRowCount(0)
+        current = -1
+        for row, attribute in enumerate(ordered):
+            self.attributes.insertRow(row)
+            name = QTableWidgetItem(attribute.name)
+            name.setData(ID_ROLE, attribute.attribute_id)
+            name.setToolTip(attribute.description or attribute.name)
+            kind = QTableWidgetItem(messages.attribute_type_label(attribute.value_type))
+            count = QTableWidgetItem(str(attribute.value_count))
+            count.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            for column, item in enumerate((name, kind, count)):
+                self.attributes.setItem(row, column, item)
+            if attribute.attribute_id == keep:
+                current = row
+        if current >= 0:
+            self.attributes.setCurrentCell(current, 0)
+        else:
+            self.attributes.setCurrentCell(-1, -1)
+        self.attributes.resizeRowsToContents()
+        self.attributes.blockSignals(False)
+        self._show_attribute_hints()
+        self._update_actions()
+
+    # -- the selected document's panel
+
+    def _reload_document_attributes(self, *, new_document: bool = False) -> None:
+        """Ask for the selected document's attributes. Every request advances the panel's sequence and the reply must
+        also be for the document that is selected when it arrives, so an answer for document A never shows under B.
+        The edit action is off until the fresh answer is in (a refresh keeps the old rows on screen meanwhile)."""
+        self._doc_attrs_seq += 1
+        seq = self._doc_attrs_seq
+        self._doc_attrs = None
+        document_id = self._selected_document_id()
+        if new_document or document_id is None or not self._project_open:
+            self._fill_document_attributes()
+        if document_id is None or not self._project_open or self._closing:
+            self._show_attribute_hints()
+            self._update_actions()
+            return
+        self._submit(
+            LoadDocumentAttributes(document_id),
+            lambda value: self._document_attributes_loaded(seq, document_id, value),
+            lambda error: self._document_attributes_failed(seq, document_id, error),
+        )
+        self._show_attribute_hints()
+        self._update_actions()
+
+    def _document_attributes_loaded(self, seq: int, document_id: DocumentId, value: object) -> bool:
+        if seq != self._doc_attrs_seq or document_id != self._selected_document_id():
+            return False  # a newer request exists, or another document is selected now: obsolete
+        assert isinstance(value, DocumentAttributes)
+        self._doc_attrs = value
+        self._fill_document_attributes()
+        self._show_attribute_hints()
+        self._update_actions()
+        return True
+
+    def _document_attributes_failed(self, seq: int, document_id: DocumentId, error: ErrorInfo) -> None:
+        if seq != self._doc_attrs_seq or document_id != self._selected_document_id():
+            return
+        self._clear_document_attributes()
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.attribute_error_text(error, error.reason)
+        )
+
+    def _clear_document_attributes(self) -> None:
+        self._doc_attrs_seq += 1  # a reply to any earlier request must not repopulate the cleared panel
+        self._doc_attrs = None
+        self._fill_document_attributes()
+        self._show_attribute_hints()
+        self._update_actions()
+
+    def _fill_document_attributes(self) -> None:
+        """Show ``self._doc_attrs`` (or nothing). A missing value reads (sin valor); a boolean false reads No."""
+        self.doc_attribute_table.setRowCount(0)
+        shown = self._doc_attrs
+        if shown is None:
+            return
+        collator = QCollator(QLocale("es"))
+
+        def by_name(a: AttributeValueRow, b: AttributeValueRow) -> int:
+            """Spanish collation, then exact code points, then id (deterministic for equal-looking names)."""
+            return (
+                collator.compare(a.name, b.name)
+                or (a.name > b.name) - (a.name < b.name)
+                or (a.attribute_id > b.attribute_id) - (a.attribute_id < b.attribute_id)
+            )
+
+        rows = sorted(shown.rows, key=cmp_to_key(by_name))
+        for index, row in enumerate(rows):
+            self.doc_attribute_table.insertRow(index)
+            name = QTableWidgetItem(row.name)
+            name.setData(ID_ROLE, row.attribute_id)
+            name.setToolTip(row.description or row.name)
+            kind = QTableWidgetItem(messages.attribute_type_label(row.value_type))
+            value = QTableWidgetItem(messages.attribute_value_display(row.value_type, row.value))
+            value.setToolTip(row.value if row.value is not None else messages.NO_VALUE_SHOWN)
+            for column, item in enumerate((name, kind, value)):
+                self.doc_attribute_table.setItem(index, column, item)
+        self.doc_attribute_table.resizeRowsToContents()
+
+    # -- definition commands
+
+    def new_attribute(self) -> None:
+        """Define an attribute: name, description and type (the type can be chosen only here)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        answer = self.prompts.attribute_form(self, messages.ATTRIBUTE_FORM_NEW, "", "", None)
+        if answer is not None:
+            name, description, value_type = answer
+            self._submit(
+                CreateAttribute(name, description, value_type), self._attribute_created, self._attribute_failed
+            )
+
+    def _attribute_created(self, value: object) -> None:
+        assert isinstance(value, str)
+        self._show("info", messages.ATTRIBUTE_CREATED)
+        self._reload_attributes(select=AttributeId(value))
+        self._reload_document_attributes()
+
+    def edit_attribute(self) -> None:
+        """Rename an attribute or change its description; its type is shown and cannot be changed."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        attribute = self._selected_attribute()
+        if attribute is None:
+            self._show("refusal", messages.NO_ATTRIBUTE_SELECTED)
+            return
+        answer = self.prompts.attribute_form(
+            self, messages.ATTRIBUTE_FORM_EDIT, attribute.name, attribute.description, attribute.value_type
+        )
+        if answer is None:
+            return
+        name, description, _type = answer
+        if (name, description) == (attribute.name, attribute.description):
+            self._show("info", messages.ATTRIBUTE_UNCHANGED)
+            return
+        self._submit(EditAttribute(attribute, name, description), self._attribute_edited, self._attribute_failed)
+
+    def _attribute_edited(self, value: object) -> None:
+        assert isinstance(value, AttributeChange)
+        self._show("info", messages.ATTRIBUTE_EDITED if value.changed else messages.ATTRIBUTE_UNCHANGED)
+        self._reload_attributes(select=value.attribute_id)
+        self._reload_document_attributes()
+
+    def delete_attribute(self) -> None:
+        """Delete an attribute and its values after a confirmation that states how many values go."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        attribute = self._selected_attribute()
+        if attribute is None:
+            self._show("refusal", messages.NO_ATTRIBUTE_SELECTED)
+            return
+        if not self.prompts.confirm_attribute_action(
+            self,
+            messages.ATTRIBUTE_DELETE_ACCEPT,
+            messages.attribute_delete_confirmation(attribute.name, attribute.value_count),
+            messages.ATTRIBUTE_DELETE_ACCEPT,
+        ):
+            return
+        self._submit(DeleteAttribute(attribute), self._attribute_deleted, self._attribute_failed)
+
+    def _attribute_deleted(self, value: object) -> None:
+        assert isinstance(value, AttributeDeletion)
+        self._show("info", messages.attribute_deleted_text(value.removed_values))
+        self._reload_attributes()
+        self._reload_document_attributes()
+
+    def _attribute_failed(self, error: ErrorInfo) -> None:
+        """A refused or failed definition command: say why. A stale view or a vanished attribute also refreshes both
+        panels, so the next attempt starts from what is stored."""
+        self._show(
+            "error" if error.category == "internal" else "refusal", messages.attribute_error_text(error, error.reason)
+        )
+        if self._project_open and not self._closing and error.code == "REFERENCE_NOT_FOUND":
+            self._reload_attributes()
+            self._reload_document_attributes()
+
+    # -- value commands
+
+    def edit_document_attributes(self) -> None:
+        """Edit every attribute of the selected document in one dialog and save it as one change."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        document_id = self._selected_document_id()
+        if document_id is None:
+            self._show("refusal", messages.NO_DOCUMENT_FOR_ATTRIBUTES)
+            return
+        shown = self._doc_attrs
+        if shown is None or shown.document_id != document_id:
+            self._show("info", messages.ATTRIBUTES_NOT_LOADED)
+            return
+        if not shown.rows:
+            self._show("refusal", messages.DEFINE_ATTRIBUTES_FIRST)
+            return
+        answer = self.prompts.edit_document_attributes(self, self._document_names.get(document_id, ""), shown.rows)
+        if answer is None:
+            return
+        changes = {
+            row.attribute_id: answer[row.attribute_id]
+            for row in shown.rows
+            if row.attribute_id in answer and answer[row.attribute_id] != row.value
+        }
+        if not changes:
+            self._show("info", messages.ATTRIBUTE_UNCHANGED)
+            return
+        self._submit(SetDocumentAttributes(document_id, shown.stored, changes), self._values_saved, self._values_failed)
+
+    def _values_saved(self, value: object) -> None:
+        assert isinstance(value, DocumentValuesChange)
+        self._show("info", messages.attribute_values_saved_text(value.added, value.replaced, value.cleared))
+        self._reload_attributes()  # the value counts changed
+        self._reload_document_attributes()
+
+    def _values_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.attribute_error_text(error, error.reason, context="values"),
+        )
+        if self._project_open and not self._closing and error.code == "REFERENCE_NOT_FOUND":
+            self._reload_attributes()
+            self._reload_document_attributes()
 
     # --- navigation from coded results to the source passage (Stage 5.7) ---------------------------------------------
 
