@@ -2,7 +2,8 @@
 
 ``SCHEMA_V1`` is the frozen list of statements that creates a version-1 project. It is executed one statement at a
 time inside the single creation transaction of ``storage.project_file`` (never with ``executescript``). Creating a
-project (version 0 to 1) is not a migration; the production migration chain (`storage.migrations`) is empty in M1.
+project is not a migration. Later versions are numbered migration steps (`storage.migrations`): ``SCHEMA_V2_STEP``
+below is the step 1 to 2, which a fresh project also receives right after ``SCHEMA_V1``.
 
 Conventions every table follows:
 
@@ -25,7 +26,7 @@ from aspicioqda.storage.connection import open_reference_store
 from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
 #: The schema version this build creates and opens (``PRAGMA user_version``).
-CURRENT_SCHEMA_VERSION: Final = 1
+CURRENT_SCHEMA_VERSION: Final = 2
 
 _HEX: Final = "[0-9a-f]"
 _DIGIT: Final = "[0-9]"
@@ -179,6 +180,72 @@ SCHEMA_V1: Final[tuple[str, ...]] = (
     "  WHERE r.seq = (SELECT MAX(s.seq) FROM source_revision s WHERE s.document_id = r.document_id)",
 )
 
+# --- schema v2 step (Stage A7.2b): document groups and typed document attributes -----------------------------------
+# Additive only: four new tables and their indexes; no existing table, row or object changes. Applied to a v1 project by
+# the production migration 1 -> 2 (``storage.migrations``) and, after SCHEMA_V1, to every new project.
+
+_VALUE_TYPES: Final = "value_type IN ('text', 'number', 'date', 'boolean')"
+
+# The canonical forms of ``domain.attribute_values`` as SQLite expressions. ``tests/storage/test_schema_v2.py`` proves
+# that this CHECK and the domain validator accept exactly the same values. Only deterministic built-ins are used, so
+# the CHECK works with ``trusted_schema=OFF``.
+_NUMBER_CHECK: Final = (
+    "value NOT GLOB '*[^0-9.-]*' AND value NOT GLOB '?*-*' AND value NOT GLOB '*.*.*' AND value GLOB '*[0-9]'"
+    " AND value NOT GLOB '.*' AND value NOT GLOB '-.*' AND value NOT GLOB '0[0-9]*' AND value NOT GLOB '-0[0-9]*'"
+    " AND value NOT GLOB '*.*0' AND value <> '-0'"
+    " AND length(replace(replace(value, '-', ''), '.', '')) <= 28"
+)
+_DATE_CHECK: Final = (
+    f"value GLOB '{_DIGIT * 4}-{_DIGIT * 2}-{_DIGIT * 2}' AND substr(value, 1, 4) <> '0000' AND date(value) IS value"
+)
+_VALUE_CHECK: Final = (
+    "(value_type = 'text' AND length(value) <= 1000)"
+    " OR (value_type = 'boolean' AND value IN ('true', 'false'))"
+    f" OR (value_type = 'date' AND {_DATE_CHECK})"
+    f" OR (value_type = 'number' AND {_NUMBER_CHECK})"
+)
+
+SCHEMA_V2_STEP: Final[tuple[str, ...]] = (
+    _table(
+        "document_group",
+        _text("id", _uuid("id"), extra="PRIMARY KEY"),
+        _non_empty("name"),
+        _description("description"),
+        *_audit(),
+    ),
+    "CREATE UNIQUE INDEX document_group_name ON document_group (name)",
+    _table(
+        "document_group_member",
+        _text("group_id", extra="REFERENCES document_group(id) ON DELETE CASCADE"),
+        _text("document_id", extra="REFERENCES document(id) ON DELETE RESTRICT"),
+        *_audit(modified=False),
+        "PRIMARY KEY (group_id, document_id)",
+    ),
+    "CREATE INDEX document_group_member_by_document ON document_group_member (document_id)",
+    _table(
+        "attribute",
+        _text("id", _uuid("id"), extra="PRIMARY KEY"),
+        _non_empty("name"),
+        _text("value_type", _VALUE_TYPES),
+        _description("description"),
+        *_audit(),
+        "UNIQUE (id, value_type)",
+    ),
+    "CREATE UNIQUE INDEX attribute_name ON attribute (name)",
+    _table(
+        "document_attribute_value",
+        _text("document_id", extra="REFERENCES document(id) ON DELETE RESTRICT"),
+        _text("attribute_id"),
+        _text("value_type", _VALUE_TYPES),
+        _non_empty("value"),
+        *_audit(),
+        "PRIMARY KEY (document_id, attribute_id)",
+        "FOREIGN KEY (attribute_id, value_type) REFERENCES attribute (id, value_type) ON DELETE CASCADE",
+        f"CHECK ({_VALUE_CHECK})",
+    ),
+    "CREATE INDEX document_attribute_value_by_attribute ON document_attribute_value (attribute_id, value_type, value)",
+)
+
 # Tables SQLite itself creates when an external tool runs ANALYZE. They only hold query-planner statistics.
 _TOLERATED: Final = frozenset({"sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"})
 
@@ -190,7 +257,7 @@ _SCHEMA_QUERY: Final = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDE
 def statements_for(version: int) -> tuple[str, ...]:
     """Every statement that builds production schema ``version`` from an empty database, in order.
 
-    ``SCHEMA_V1`` followed by the production migrations up to ``version`` (``storage.migrations``; empty in M1), so
+    ``SCHEMA_V1`` followed by the production migrations up to ``version`` (``storage.migrations``), so
     a fresh build and a migrated project are compared against the same statements.
     """
     from aspicioqda.storage.migrations import PRODUCTION_MIGRATIONS  # migrations imports this module

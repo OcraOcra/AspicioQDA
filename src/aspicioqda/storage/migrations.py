@@ -1,7 +1,9 @@
 """Numbered forward migrations of existing projects (ADR-004 A5a, decision D5). Steps 3.6 and 4.2b.
 
-**Production state in M1:** ``PRODUCTION_MIGRATIONS`` is empty and ``CURRENT_SCHEMA_VERSION`` is 1, so there is
-nothing to migrate. Creating a project (version 0 to 1, ``storage.project_file``) is not a migration.
+**Production state (Stage A7.2b):** ``PRODUCTION_MIGRATIONS`` holds one step, 1 to 2
+(``document_groups_attributes``, ``schema.SCHEMA_V2_STEP``), and ``CURRENT_SCHEMA_VERSION`` is 2. Only this
+module's ``migrate_project`` applies it; ordinary opening refuses a v1 project (``MIGRATION_REQUIRED``) and never
+migrates. Creating a project (version 0 to the current version, ``storage.project_file``) is not a migration.
 
 **Registry.** A ``MigrationRegistry`` is an immutable chain of ``Migration`` steps, each advancing exactly one version
 from schema 1, plus the *source checks*: for each version a project may be migrated from, the application integrity
@@ -177,9 +179,12 @@ class MigrationRegistry:
         return dict(self.source_checks).get(version)
 
 
-#: The production chain. Empty in M1: CURRENT_SCHEMA_VERSION is 1. Adding a step needs separate authorization.
-#: Version 1 is checked by ``integrity.check_full_v1`` (pinned to schema v1).
-PRODUCTION_MIGRATIONS: Final = MigrationRegistry((), source_checks=((1, integrity.check_full_v1),))
+#: The production chain: one step, 1 to 2 (Stage A7.2b). Adding a step needs separate authorization. Each version
+#: is checked by the integrity checker of that version, ``check_full_v1`` and ``check_full_v2``, each pinned.
+PRODUCTION_MIGRATIONS: Final = MigrationRegistry(
+    (Migration(1, 2, "document_groups_attributes", schema.SCHEMA_V2_STEP),),
+    source_checks=((1, integrity.check_full_v1), (2, integrity.check_full_v2)),
+)
 
 
 # --- verified backup evidence ---------------------------------------------------------------------------------------
@@ -267,8 +272,8 @@ class MigrationResult:
 def migrate_project(path: Path, *, lock: ProjectLock, policy: ConnectionPolicy = PROJECT_POLICY) -> MigrationResult:
     """Bring a project to ``CURRENT_SCHEMA_VERSION`` with the production chain (see the module docstring).
 
-    A project already at the current version is left untouched. In M1 the production chain is empty, so this never
-    changes a file. Afterwards the caller opens the project with ``open_project`` as usual.
+    A project already at the current version is left untouched. A v1 project is migrated to v2 behind a verified
+    backup. Afterwards the caller opens the project with ``open_project`` as usual.
     """
     return _migrate(path, PRODUCTION_MIGRATIONS, lock=lock, policy=policy)
 

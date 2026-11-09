@@ -246,13 +246,22 @@ def refused(path: Path, action: Callable[[], object], error: type[BaseException]
 # --- registry -------------------------------------------------------------------------------------------------------
 
 
-def test_production_registry_is_empty_and_matches_schema_v1() -> None:
-    assert PRODUCTION_MIGRATIONS.migrations == ()
-    assert PRODUCTION_MIGRATIONS.latest == schema.CURRENT_SCHEMA_VERSION == 1
+def test_production_registry_has_the_one_v2_step_and_keeps_schema_v1() -> None:
+    (step,) = PRODUCTION_MIGRATIONS.migrations  # exactly one production migration (Stage A7.2b)
+    assert (step.from_version, step.to_version, step.name) == (1, 2, "document_groups_attributes")
+    assert step.statements == schema.SCHEMA_V2_STEP
+    assert PRODUCTION_MIGRATIONS.latest == schema.CURRENT_SCHEMA_VERSION == 2
+    # version 1 is still exactly the frozen v1 schema; version 2 is v1 plus the step
     assert PRODUCTION_MIGRATIONS.statements_for(1) == schema.SCHEMA_V1 == schema.statements_for(1)
+    assert (
+        PRODUCTION_MIGRATIONS.statements_for(2) == schema.SCHEMA_V1 + schema.SCHEMA_V2_STEP == schema.statements_for(2)
+    )
     assert PRODUCTION_MIGRATIONS.expected_schema(1) == schema.expected_schema(1)
+    assert PRODUCTION_MIGRATIONS.expected_schema(2) == schema.expected_schema(2)
+    # each version is validated by the checker of its own version
+    assert dict(PRODUCTION_MIGRATIONS.source_checks) == {1: check_full_v1, 2: integrity.check_full_v2}
     with pytest.raises(ValueError, match="unknown schema version"):
-        PRODUCTION_MIGRATIONS.statements_for(2)
+        PRODUCTION_MIGRATIONS.statements_for(3)
 
 
 def test_test_chain_keeps_order_and_builds_each_version() -> None:

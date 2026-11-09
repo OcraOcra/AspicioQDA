@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from tests.storage.migration_support import V_BASE
 
 from aspicioqda.domain.digests import sha256_bytes
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError, StorageError
@@ -768,7 +769,7 @@ def test_second_instance_cannot_migrate_an_open_project(project: Path, spawn: Ca
     assert project.read_bytes() == before  # without the lock there is no way to call migrate_project
     assert first.ask("CLOSE") == "CLOSED" and first.ask("RELEASE") == "RELEASED"
     with acquire_project_lock(project, retry_seconds=0) as lock:
-        assert migrate_project(project, lock=lock) == MigrationResult(1, 1, ())
+        assert migrate_project(project, lock=lock) == MigrationResult(V_BASE, V_BASE, ())
     assert first.finish() == 0
 
 

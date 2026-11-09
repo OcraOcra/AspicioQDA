@@ -72,6 +72,9 @@ FULL_CHECKS = (
     Check.CODE_HIERARCHY,
     Check.FILE_NAMES,
 )
+#: A project at the current schema (v2) also runs the attribute-value check in its full check; the fast check
+#: is unchanged.
+FULL_CHECKS_V2 = (*FULL_CHECKS, Check.ATTRIBUTE_VALUES)
 
 
 @dataclass(frozen=True)
@@ -163,7 +166,7 @@ def test_clean_project_has_no_findings(sample: Sample, check: Callable[[Path, st
     fast = check(sample.path, "fast")
     full = check(sample.path, "full")
     assert (fast.level, fast.checks, fast.violations, fast.complete) == ("fast", FAST_CHECKS, (), True)
-    assert (full.level, full.checks, full.violations, full.complete) == ("full", FULL_CHECKS, (), True)
+    assert (full.level, full.checks, full.violations, full.complete) == ("full", FULL_CHECKS_V2, (), True)
     assert full.is_clean and full.is_sound and not full.has_corruption and not full.needs_review
 
 
@@ -1124,15 +1127,50 @@ def test_the_current_version_checkers_refuse_a_version_without_checks(
         store.close()
 
 
-def test_only_schema_v1_has_text_columns() -> None:
-    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {integrity.V1} == {1}
+def test_text_columns_by_version() -> None:
+    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {integrity.V1, integrity.V2} == {1, 2}
     assert integrity._text_columns(1) is integrity._TEXT_COLUMNS_V1
-    assert set(integrity._text_columns(1)) == {
-        EntityKind.AUTHOR,
-        EntityKind.PROJECT_INFO,
-        EntityKind.DOCUMENT,
-        EntityKind.SOURCE_REVISION,
-        EntityKind.QUOTATION,
-        EntityKind.CODE,
-        EntityKind.CODING,
+    assert integrity._text_columns(2) is integrity._TEXT_COLUMNS_V2
+    audit = ("created_at", "created_by", "modified_at", "modified_by")
+    # The v1 mapping is a frozen contract (check_full_v1 and every v1 golden depend on it): pinned literally.
+    assert integrity._text_columns(1) == {
+        EntityKind.AUTHOR: ("id", "display_name"),
+        EntityKind.PROJECT_INFO: ("id", "name", "description", *audit),
+        EntityKind.DOCUMENT: ("id", "name", "description", *audit),
+        EntityKind.SOURCE_REVISION: (
+            "id",
+            "document_id",
+            "original_sha256",
+            "original_filename",
+            "source_format",
+            "extractor_version",
+            "encoding",
+            "eol_style",
+            "text_sha256",
+            "created_at",
+        ),
+        EntityKind.QUOTATION: (
+            "id",
+            "document_id",
+            "revision_id",
+            "revision_text_sha256",
+            "anchor_kind",
+            "text_snapshot",
+            "comment",
+            "created_at",
+            "created_by",
+            "modified_at",
+            "modified_by",
+        ),
+        EntityKind.CODE: ("id", "parent_id", "name", "color", "description", *audit),
+        EntityKind.CODING: ("id", "quotation_id", "code_id", "created_at", "created_by"),
+    }
+    # Version 2 keeps every v1 entry exactly and adds the four new tables.
+    v1, v2 = integrity._text_columns(1), integrity._text_columns(2)
+    assert {kind: columns for kind, columns in v2.items() if kind in v1} == v1
+    assert {kind: columns for kind, columns in v2.items() if kind not in v1} == {
+        EntityKind.DOCUMENT_GROUP: ("id", "name", "description", *audit),
+        EntityKind.DOCUMENT_GROUP_MEMBER: ("document_id", "group_id", "created_at", "created_by"),
+        EntityKind.ATTRIBUTE: ("id", "name", "value_type", "description", *audit),
+        EntityKind.DOCUMENT_ATTRIBUTE_VALUE: ("document_id", "attribute_id", "value_type", "value", *audit),
     }

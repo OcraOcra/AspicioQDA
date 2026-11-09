@@ -158,7 +158,6 @@ def populated(v1_store: ProjectStore) -> Iterator[ProjectStore]:
 
 
 def test_schema_v1_is_frozen() -> None:
-    assert CURRENT_SCHEMA_VERSION == 1
     assert hashlib.sha256("\n".join(SCHEMA_V1).encode("utf-8")).hexdigest() == SCHEMA_V1_SHA256
     assert statements_for(1) == SCHEMA_V1
     assert all(not statement.rstrip().endswith(";") for statement in SCHEMA_V1)  # one statement each
@@ -184,9 +183,12 @@ def test_schema_objects(v1_store: ProjectStore) -> None:
     assert {name for kind, name in objects if kind == "index" and not name.startswith("sqlite_autoindex_")} == indexes
     assert {name for kind, name in objects if kind == "view"} == {"current_revision"}
     assert not {name for kind, name in objects if kind == "trigger"}
+    # The store is a project at the current schema: the v1 tables plus those of every later schema version.
+    current = {name for kind, name, _table, _sql in expected_schema(CURRENT_SCHEMA_VERSION) if kind == "table"}
+    assert tables <= current
     with v1_store.read() as read:
         strict = read.query("SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND type = 'table'")
-    assert {name: flag for name, flag in strict if not name.startswith("sqlite_")} == dict.fromkeys(tables, 1)
+    assert {name: flag for name, flag in strict if not name.startswith("sqlite_")} == dict.fromkeys(current, 1)
 
 
 def test_every_text_column_has_the_nul_rule() -> None:

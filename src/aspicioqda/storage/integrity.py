@@ -12,6 +12,13 @@ Two levels:
   stored slice, code-hierarchy cycles and bare original file names. Cost: it reads and hashes the whole corpus once,
   one revision at a time (memory is bounded by the largest revision); snapshot checks use SQLite ``substr``.
 
+Schema versions (Stage A7.1/A7.2b): the application checks are written per schema version. ``check_fast`` and
+``check_full`` follow ``CURRENT_SCHEMA_VERSION``; ``check_full_v1`` and ``check_full_v2`` are pinned to their version
+(the migration engine and recovery pick the checker of a file's own version). Version 2 adds the four group and
+attribute tables to the foreign-key and text checks and, in the full check only, revalidates every attribute value with
+``domain.attribute_values``; the fast check still reads no content. A version without checks is refused
+(``ValueError``).
+
 Severities:
 
 - ``CORRUPTION``: the database itself is damaged or not ours (pages, indexes, stored values that break the schema's
@@ -38,6 +45,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Literal
 
+from aspicioqda.domain.attribute_values import is_canonical
 from aspicioqda.domain.digests import sha256_bytes
 from aspicioqda.domain.errors import ErrorCode, IntegrityError
 from aspicioqda.domain.ids import parse_id
@@ -65,6 +73,10 @@ class EntityKind(StrEnum):
     QUOTATION = "quotation"
     CODE = "code"
     CODING = "coding"
+    DOCUMENT_GROUP = "document_group"
+    DOCUMENT_GROUP_MEMBER = "document_group_member"
+    ATTRIBUTE = "attribute"
+    DOCUMENT_ATTRIBUTE_VALUE = "document_attribute_value"
 
 
 class ViolationCode(StrEnum):
@@ -90,6 +102,7 @@ class ViolationCode(StrEnum):
     SNAPSHOT_MISMATCH = "SNAPSHOT_MISMATCH"
     CODE_CYCLE = "CODE_CYCLE"
     FILENAME_NOT_BARE = "FILENAME_NOT_BARE"
+    ATTRIBUTE_VALUE_INVALID = "ATTRIBUTE_VALUE_INVALID"  # schema v2 and later
     # Review: valid data needing a decision.
     QUOTATION_ON_HISTORICAL_REVISION = "QUOTATION_ON_HISTORICAL_REVISION"
     CODING_ON_NON_CODABLE_CODE = "CODING_ON_NON_CODABLE_CODE"
@@ -132,6 +145,7 @@ class Check(StrEnum):
     SNAPSHOTS = "snapshots"
     CODE_HIERARCHY = "code_hierarchy"
     FILE_NAMES = "file_names"
+    ATTRIBUTE_VALUES = "attribute_values"  # schema v2 and later, full check only
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +156,8 @@ class Violation:
     entity_kind: EntityKind
     entity_id: str | None = None
     count: int = 1
+    #: The other side of a damaged association row (the group or attribute id), when it can be read; never content.
+    related_id: str | None = None
 
     @property
     def severity(self) -> Severity:
@@ -196,8 +212,9 @@ def check_full(store: ProjectStore) -> IntegrityReport:
     return _run(store, "full", skip_open_checks=False, version=schema.CURRENT_SCHEMA_VERSION)
 
 
-#: The schema version whose invariants ``check_full_v1`` checks.
+#: The schema versions whose invariants ``check_full_v1`` and ``check_full_v2`` check.
 V1: Final = 1
+V2: Final = 2
 
 
 def _require_supported(version: object) -> None:
@@ -221,6 +238,12 @@ def check_full_v1(store: ProjectStore) -> IntegrityReport:
     return _run(store, "full", skip_open_checks=False, version=V1)
 
 
+def check_full_v2(store: ProjectStore) -> IntegrityReport:
+    """The full check of a **schema v2** project, pinned to v2 (Stage A7.2b): the v1 invariants, the four group and
+    attribute tables, and every stored attribute value revalidated with ``domain.attribute_values``. Never writes."""
+    return _run(store, "full", skip_open_checks=False, version=V2)
+
+
 # --- the run ------------------------------------------------------------------------------------------------------
 
 
@@ -233,13 +256,15 @@ class _Collector:
         self.counts: dict[ViolationCode, int] = {}
         self.truncated = False
 
-    def add(self, code: ViolationCode, kind: EntityKind, entity_id: object = None, count: int = 1) -> None:
+    def add(
+        self, code: ViolationCode, kind: EntityKind, entity_id: object = None, count: int = 1, related_id: object = None
+    ) -> None:
         seen = self.counts.get(code, 0)
         self.counts[code] = seen + 1
         if seen >= MAX_PER_CODE:
             self.truncated = True
             return
-        self.violations.append(Violation(code, kind, _safe_id(entity_id), count))
+        self.violations.append(Violation(code, kind, _safe_id(entity_id), count, _safe_id(related_id)))
 
 
 def _run(
@@ -255,7 +280,13 @@ def _run(
             _application(read, found, full=level == "full", version=version)
     ordered = sorted(
         found.violations,
-        key=lambda v: (list(Severity).index(v.severity), v.code.value, v.entity_kind.value, v.entity_id or ""),
+        key=lambda v: (
+            list(Severity).index(v.severity),
+            v.code.value,
+            v.entity_kind.value,
+            v.entity_id or "",
+            v.related_id or "",
+        ),
     )
     totals = tuple(sorted(found.counts.items()))
     return IntegrityReport(level, tuple(found.checks), tuple(ordered), complete, found.truncated, totals)
@@ -312,17 +343,33 @@ def _classify_sqlite_check(rows: list[tuple[object, ...]], found: _Collector, ve
     return pages_intact
 
 
+#: Association tables (schema v2) have a composite key and no ``id``: the damaged row is named by its document, and the
+#: other side of the relationship (group or attribute) is kept as ``related_id``. Every other table is named by ``id``.
+_ASSOCIATION_COLUMNS: Final = {
+    EntityKind.DOCUMENT_GROUP_MEMBER: ("document_id", "group_id"),
+    EntityKind.DOCUMENT_ATTRIBUTE_VALUE: ("document_id", "attribute_id"),
+}
+
+
 def _foreign_keys(read: ReadTransaction, found: _Collector) -> None:
     for table, rowid, _parent, _fkid in read.query("SELECT * FROM pragma_foreign_key_check"):
         kind = _TABLES.get(table) if isinstance(table, str) else None
-        entity_id = None
+        entity_id: object = None
+        related_id: object = None
         if kind is not None and isinstance(rowid, int):
-            entity_id = _first(read.query(f"SELECT CAST(id AS BLOB) FROM {kind.value} WHERE rowid = ?", (rowid,)))
-        found.add(ViolationCode.FOREIGN_KEY_BROKEN, kind or EntityKind.DATABASE, entity_id)
+            entity_column, related_column = _ASSOCIATION_COLUMNS.get(kind, ("id", None))
+            selected = f"CAST({entity_column} AS BLOB)"
+            if related_column is not None:
+                selected += f", CAST({related_column} AS BLOB)"
+            rows = read.query(f"SELECT {selected} FROM {kind.value} WHERE rowid = ?", (rowid,))
+            if rows:
+                entity_id = rows[0][0]
+                related_id = rows[0][1] if related_column is not None else None
+        found.add(ViolationCode.FOREIGN_KEY_BROKEN, kind or EntityKind.DATABASE, entity_id, related_id=related_id)
 
 
 def _application(read: ReadTransaction, found: _Collector, *, full: bool, version: int) -> None:
-    """The application invariants of schema ``version`` (only schema v1 exists; see ``_require_supported``)."""
+    """The application invariants of schema ``version``: those of v1 and, from v2, the attribute-value check."""
     _require_supported(version)
     found.checks.append(Check.PROJECT_INFO)
     rows = read.query("SELECT count(*) FROM project_info")[0][0]
@@ -368,6 +415,8 @@ def _application(read: ReadTransaction, found: _Collector, *, full: bool, versio
         _snapshots(read, found)
         _code_cycles(read, found)
         _file_names(read, found)
+        if version >= V2:
+            _attribute_values(read, found)
 
 
 def _revision_content(read: ReadTransaction, found: _Collector) -> None:
@@ -445,8 +494,19 @@ _TEXT_COLUMNS_V1: Final = {
     EntityKind.CODING: ("id", "quotation_id", "code_id", "created_at", "created_by"),
 }
 
+_AUDIT: Final = ("created_at", "created_by", "modified_at", "modified_by")
+
+# Schema v2 adds four tables; every column of v1 stays as it is. The first column is the id reported for a damaged row.
+_TEXT_COLUMNS_V2: Final = {
+    **_TEXT_COLUMNS_V1,
+    EntityKind.DOCUMENT_GROUP: ("id", "name", "description", *_AUDIT),
+    EntityKind.DOCUMENT_GROUP_MEMBER: ("document_id", "group_id", "created_at", "created_by"),
+    EntityKind.ATTRIBUTE: ("id", "name", "value_type", "description", *_AUDIT),
+    EntityKind.DOCUMENT_ATTRIBUTE_VALUE: ("document_id", "attribute_id", "value_type", "value", *_AUDIT),
+}
+
 #: The text columns each supported schema version checks. A version missing here is refused (``_require_supported``).
-_TEXT_COLUMNS_BY_VERSION: Final = {V1: _TEXT_COLUMNS_V1}
+_TEXT_COLUMNS_BY_VERSION: Final = {V1: _TEXT_COLUMNS_V1, V2: _TEXT_COLUMNS_V2}
 
 
 def _text_columns(version: int) -> dict[EntityKind, tuple[str, ...]]:
@@ -511,6 +571,35 @@ def _file_names(read: ReadTransaction, found: _Collector) -> None:
         " OR instr(original_filename, char(92)) > 0 OR original_filename IN ('.', '..') ORDER BY rowid"
     ):
         found.add(ViolationCode.FILENAME_NOT_BARE, EntityKind.SOURCE_REVISION, rev)
+
+
+def _attribute_values(read: ReadTransaction, found: _Collector) -> None:
+    """Every stored attribute value must be the canonical text of its type (``domain.attribute_values``), the same rule
+    the table's CHECK enforces, so a file edited outside SQLite's constraints is still caught. Values that are not
+    UTF-8 are reported by the text-encoding check and skipped here."""
+    found.checks.append(Check.ATTRIBUTE_VALUES)
+    for (rowid,) in read.query("SELECT rowid FROM document_attribute_value ORDER BY rowid"):
+        rows = read.query(
+            "SELECT CAST(document_id AS BLOB), CAST(attribute_id AS BLOB), CAST(value_type AS BLOB),"
+            " CAST(value AS BLOB) FROM document_attribute_value WHERE rowid = ?",
+            (rowid,),
+        )
+        if not rows:  # pragma: no cover - the snapshot of one read transaction cannot lose a row
+            continue
+        document_id, attribute_id, raw_type, raw_value = rows[0]
+        if not isinstance(raw_type, bytes) or not isinstance(raw_value, bytes):
+            continue
+        try:
+            value_type, value = raw_type.decode("utf-8"), raw_value.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if not is_canonical(value_type, value):
+            found.add(
+                ViolationCode.ATTRIBUTE_VALUE_INVALID,
+                EntityKind.DOCUMENT_ATTRIBUTE_VALUE,
+                document_id,
+                related_id=attribute_id,
+            )
 
 
 # --- helpers --------------------------------------------------------------------------------------------------------

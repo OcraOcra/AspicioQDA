@@ -190,7 +190,7 @@ def created_v1_project(tmp_path: Path, lock_for: LockFor) -> Callable[..., Path]
 
 @pytest.fixture
 def v1_store(created_project: Callable[..., Path], lock_for: LockFor) -> Iterator[ProjectStore]:
-    """An open schema-v1 project (closed after the test)."""
+    """An open project at the current schema (closed after the test); its name dates from schema v1."""
     path = created_project()
     store = open_project(path, lock=lock_for(path))
     yield store
