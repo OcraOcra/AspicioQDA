@@ -1,0 +1,334 @@
+{
+  "corpus": {
+    "main_sha256": "622710d009f6fc21a0b202f17c140ab8145b52167b7b0232fb61edfbfb38b4c5",
+    "paragraph_sha256": "e90c1c6760c9d4364c2716e4dfaad97c11cbd651fdf9cfeebcf6fe8ee985d1e7"
+  },
+  "generated_utc": "2026-11-09T22:14:14Z",
+  "method": "fresh copy of the closed genuine v1 project per run; 'db|' rows are application and storage calls in this process, 'gui|' rows the real window and worker on the platform named above; wall clock; commands that take a verified backup include it; no thresholds",
+  "metrics": [
+    {
+      "id": "db|add-only batch of all attribute values to one document (no backup)",
+      "max": 394.57,
+      "median": 17.13,
+      "min": 13.73,
+      "runs": [
+        13.73,
+        19.04,
+        394.57,
+        14.92,
+        17.13
+      ]
+    },
+    {
+      "id": "db|clear all attribute values of one document (verified backup first)",
+      "max": 6721.68,
+      "median": 6297.48,
+      "min": 6009.07,
+      "runs": [
+        6244.62,
+        6692.11,
+        6009.07,
+        6297.48,
+        6721.68
+      ]
+    },
+    {
+      "id": "db|delete a group of 60 members (verified backup first)",
+      "max": 8019.5,
+      "median": 6487.06,
+      "min": 5405.97,
+      "runs": [
+        6484.25,
+        6487.06,
+        5405.97,
+        8019.5,
+        7047.61
+      ]
+    },
+    {
+      "id": "db|list attribute definitions with counts",
+      "max": 2.17,
+      "median": 1.41,
+      "min": 1.17,
+      "runs": [
+        1.41,
+        1.7,
+        2.17,
+        1.17,
+        1.3
+      ]
+    },
+    {
+      "id": "db|list groups with their members, first call",
+      "max": 33.92,
+      "median": 24.23,
+      "min": 16.38,
+      "runs": [
+        19.52,
+        24.23,
+        25.36,
+        16.38,
+        33.92
+      ]
+    },
+    {
+      "id": "db|list groups with their members, repeated (median of 5)",
+      "max": 28.95,
+      "median": 15.36,
+      "min": 14.27,
+      "runs": [
+        14.27,
+        21.72,
+        28.95,
+        15.36,
+        14.72
+      ]
+    },
+    {
+      "id": "db|migrate genuine v1 and open (backup, integrity, protective backup)",
+      "max": 20605.0,
+      "median": 19162.82,
+      "min": 16546.07,
+      "runs": [
+        19162.82,
+        20605.0,
+        17808.65,
+        16546.07,
+        20106.71
+      ]
+    },
+    {
+      "id": "db|read one document's attributes (median of 5)",
+      "max": 2.9,
+      "median": 1.64,
+      "min": 1.32,
+      "runs": [
+        1.64,
+        2.9,
+        1.71,
+        1.32,
+        1.63
+      ]
+    },
+    {
+      "id": "db|rename a group (verified backup first)",
+      "max": 7289.39,
+      "median": 6423.27,
+      "min": 5564.09,
+      "runs": [
+        6423.27,
+        7289.39,
+        5574.83,
+        5564.09,
+        6690.72
+      ]
+    },
+    {
+      "id": "db|rename an attribute (verified backup first)",
+      "max": 7036.79,
+      "median": 6308.58,
+      "min": 5463.73,
+      "runs": [
+        6308.58,
+        6644.24,
+        5463.73,
+        5843.61,
+        7036.79
+      ]
+    },
+    {
+      "id": "db|reopen the v2 project (includes its protective backup)",
+      "max": 200.69,
+      "median": 176.81,
+      "min": 143.13,
+      "runs": [
+        163.02,
+        176.81,
+        143.13,
+        198.07,
+        200.69
+      ]
+    },
+    {
+      "id": "db|the members of one group",
+      "max": 0.38,
+      "median": 0.28,
+      "min": 0.21,
+      "runs": [
+        0.22,
+        0.38,
+        0.32,
+        0.28,
+        0.21
+      ]
+    },
+    {
+      "id": "definitions",
+      "max": 20.0,
+      "median": 20.0,
+      "min": 20.0,
+      "runs": [
+        20.0,
+        20.0,
+        20.0,
+        20.0,
+        20.0
+      ]
+    },
+    {
+      "id": "groups",
+      "max": 40.0,
+      "median": 40.0,
+      "min": 40.0,
+      "runs": [
+        40.0,
+        40.0,
+        40.0,
+        40.0,
+        40.0
+      ]
+    },
+    {
+      "id": "gui|navigate from the short document to a late coded quotation",
+      "max": 2437.75,
+      "median": 1725.38,
+      "min": 1544.44,
+      "runs": [
+        2437.75,
+        2125.12,
+        1544.44,
+        1674.35,
+        1725.38
+      ]
+    },
+    {
+      "id": "gui|open the project until idle with the group and attribute panels filled",
+      "max": 9505.83,
+      "median": 6221.13,
+      "min": 6015.86,
+      "runs": [
+        9505.83,
+        6980.68,
+        6015.86,
+        6221.13,
+        6158.32
+      ]
+    },
+    {
+      "id": "gui|select a code and list its coded quotations",
+      "max": 57.87,
+      "median": 49.3,
+      "min": 22.37,
+      "runs": [
+        57.87,
+        51.4,
+        22.37,
+        39.46,
+        49.3
+      ]
+    },
+    {
+      "id": "gui|show the 1.9 M code point document until displayed and idle (with its attributes)",
+      "max": 2063.03,
+      "median": 1450.33,
+      "min": 1296.16,
+      "runs": [
+        2063.03,
+        2015.53,
+        1296.16,
+        1437.05,
+        1450.33
+      ]
+    },
+    {
+      "id": "gui|show the short document until displayed and idle (with its attributes)",
+      "max": 127.05,
+      "median": 75.32,
+      "min": 63.37,
+      "runs": [
+        93.95,
+        127.05,
+        63.37,
+        71.32,
+        75.32
+      ]
+    },
+    {
+      "id": "gui|show the single-paragraph document until displayed and idle (with its attributes)",
+      "max": 1241.18,
+      "median": 752.5,
+      "min": 691.4,
+      "runs": [
+        1241.18,
+        927.71,
+        691.4,
+        752.5,
+        710.38
+      ]
+    },
+    {
+      "id": "gui|viewport width changed during the session (pixels)",
+      "max": 512.0,
+      "median": 0.0,
+      "min": 0.0,
+      "runs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        512.0
+      ]
+    },
+    {
+      "id": "gui|window width changed during the session (pixels)",
+      "max": 512.0,
+      "median": 0.0,
+      "min": 0.0,
+      "runs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        512.0
+      ]
+    },
+    {
+      "id": "memberships",
+      "max": 2400.0,
+      "median": 2400.0,
+      "min": 2400.0,
+      "runs": [
+        2400.0,
+        2400.0,
+        2400.0,
+        2400.0,
+        2400.0
+      ]
+    },
+    {
+      "id": "values",
+      "max": 5980.0,
+      "median": 5980.0,
+      "min": 5980.0,
+      "runs": [
+        5980.0,
+        5980.0,
+        5980.0,
+        5980.0,
+        5980.0
+      ]
+    }
+  ],
+  "os": "Windows-11-10.0.26300-SP0",
+  "python": "3.15.2",
+  "qt_platform": "windows",
+  "runs": 5,
+  "setup": {
+    "attributes": 20,
+    "groups": 40,
+    "members_per_group": 60,
+    "small_documents": 300
+  },
+  "template_project_mib": 11.5,
+  "tool": "tools/a7_benchmark.py (Stage A7.5)"
+}

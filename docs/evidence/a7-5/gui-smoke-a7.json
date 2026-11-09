@@ -1,0 +1,127 @@
+{
+  "banner_values": "Se convirti\u00f3 el formato de un n\u00famero al formato can\u00f3nico (punto decimal). Rev\u00edselo y pulse Guardar de nuevo para confirmar.",
+  "checks": {
+    "accepted_opened": true,
+    "boolean_false_stored_and_no_value_has_no_row": true,
+    "cancelled_deletion_changed_nothing": true,
+    "cancelled_removal_changed_nothing": true,
+    "closed_lock_free": true,
+    "confirmed_deletion_applied": true,
+    "confirmed_removal_applied": true,
+    "decimal_comma_needed_a_second_confirmation": true,
+    "declined_file_unchanged": true,
+    "declined_nothing_opened": true,
+    "exact_decimal_stored_canonical": true,
+    "final_lock_free": true,
+    "grupos_toolbar_and_panel_buttons_visible": true,
+    "migration_backup_named": true,
+    "native_platform": true,
+    "navigated_to_the_coded_quotation": true,
+    "no_dialog_script_failed": true,
+    "oracle_attributes": true,
+    "oracle_groups": true,
+    "oracle_research_records_equal_the_v1_baseline": true,
+    "panel_shows_false_and_no_value_apart": true,
+    "reopened_without_dialog": true,
+    "research_records_preserved_after_migration": true,
+    "singular_confirmation": true,
+    "text_kept_exactly": true,
+    "window_and_viewport_width_stable_since_migration": true,
+    "worker_finished": true
+  },
+  "confirmation_confirm-delete": "Se eliminar\u00e1 el atributo \u00abEdad\u00bb y 1 valor de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+  "confirmation_confirm-delete-cancel": "Se eliminar\u00e1 el atributo \u00abEdad\u00bb y 1 valor de documentos. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer.",
+  "confirmation_confirm-remove": "Se quitar\u00e1n 2 documentos del grupo \u00abMunicipio A\u00bb. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada.",
+  "confirmation_confirm-remove-cancel": "Se quitar\u00e1n 2 documentos del grupo \u00abMunicipio A\u00bb. Los documentos no se eliminan. Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada.",
+  "consent_buttons_consent-accept": [
+    "Migrar proyecto",
+    "No migrar"
+  ],
+  "consent_buttons_consent-decline": [
+    "Migrar proyecto",
+    "No migrar"
+  ],
+  "default_button_confirm-delete": "Cancelar",
+  "default_button_confirm-delete-cancel": "Cancelar",
+  "default_button_confirm-remove": "Cancelar",
+  "default_button_confirm-remove-cancel": "Cancelar",
+  "document_panel": {
+    "Activo": "No",
+    "Confirmado": "(sin valor)",
+    "Edad": "1234567890,12345678",
+    "Fecha": "09/11/2026",
+    "Sector": "  Educaci\u00f3n y salud  "
+  },
+  "geometry": {
+    "after migration": [
+      1024,
+      576,
+      432
+    ],
+    "after navigation": [
+      1024,
+      576,
+      432
+    ]
+  },
+  "known_codigos_toolbar_hidden_actions": [
+    "Editar c\u00f3digo\u2026",
+    "Exportar libro de c\u00f3digos\u2026",
+    "Mover c\u00f3digo\u2026"
+  ],
+  "messages_values": [
+    "",
+    "Se guardar\u00e1 como 1234567890.12345678 (formato can\u00f3nico; conversi\u00f3n pendiente de confirmar).",
+    "Se guardar\u00e1 como 2026-11-09.",
+    "",
+    "Sin valor en este documento."
+  ],
+  "ok": true,
+  "oracle_groups": {
+    "Municipio A": 1,
+    "Municipio de la regi\u00f3n norte \u2014 muestra \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (segunda fase de estudio)": 1
+  },
+  "panel_after_reopen": {
+    "Activo": "No",
+    "Confirmado": "(sin valor)",
+    "Fecha": "09/11/2026",
+    "Sector": "  Educaci\u00f3n y salud  "
+  },
+  "platform": "windows",
+  "script_failures": [],
+  "visible_actions": {
+    "C\u00f3digos": {
+      "Editar c\u00f3digo\u2026": false,
+      "Exportar libro de c\u00f3digos\u2026": false,
+      "Mover c\u00f3digo\u2026": false,
+      "Nuevo subc\u00f3digo\u2026": true
+    },
+    "Grupos": {
+      "Abrir documento del grupo": true,
+      "Editar grupo\u2026": true,
+      "Eliminar grupo\u2026": true,
+      "Miembros del grupo\u2026": true,
+      "Nuevo grupo\u2026": true
+    },
+    "Proyecto": {
+      "Abrir proyecto\u2026": true,
+      "Aplicar c\u00f3digo": true,
+      "A\u00f1adir autor\u00eda\u2026": false,
+      "Cerrar proyecto": true,
+      "Crear cita": true,
+      "Crear cita y aplicar c\u00f3digo": false,
+      "Exportar resultados\u2026": false,
+      "Importar documento\u2026": true,
+      "Ir a la cita": false,
+      "Nuevo c\u00f3digo\u2026": true,
+      "Nuevo proyecto\u2026": true,
+      "Quitar c\u00f3digo\u2026": false
+    },
+    "panel buttons": {
+      "Editar atributo": true,
+      "Editar atributos": true,
+      "Eliminar atributo": true,
+      "Nuevo atributo": true
+    }
+  }
+}

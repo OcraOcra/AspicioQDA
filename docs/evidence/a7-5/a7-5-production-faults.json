@@ -1,0 +1,1748 @@
+{
+  "migrate_production_after_commit": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "directly_openable": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 0,
+        "resolved_by_authorized_resolution": 0,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_after_commit": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_after_commit": 3
+    },
+    "resources": {
+      "elapsed_s": 1.4,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 24.4,
+      "peak_scratch_mib": 0.3,
+      "terminated_workers": 3
+    },
+    "results": [
+      {
+        "availability": "directly_openable",
+        "checkpoint": "after_commit",
+        "expected": "v2_committed_opens_no_replay",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          }
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 1,
+        "scenario": "migrate_production_after_commit",
+        "seed": 2853315516,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.3,
+          "surviving_processes": 0
+        }
+      },
+      {
+        "availability": "directly_openable",
+        "checkpoint": "after_commit",
+        "expected": "v2_committed_opens_no_replay",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          }
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 2,
+        "scenario": "migrate_production_after_commit",
+        "seed": 1723275701,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.4,
+          "surviving_processes": 0
+        }
+      },
+      {
+        "availability": "directly_openable",
+        "checkpoint": "after_commit",
+        "expected": "v2_committed_opens_no_replay",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          }
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 3,
+        "scenario": "migrate_production_after_commit",
+        "seed": 2547087157,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.4,
+          "surviving_processes": 0
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  },
+  "migrate_production_after_migration": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "directly_openable": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 0,
+        "resolved_by_authorized_resolution": 0,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_after_migration": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_after_migration": 3
+    },
+    "resources": {
+      "elapsed_s": 1.4,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 24.4,
+      "peak_scratch_mib": 0.3,
+      "terminated_workers": 3
+    },
+    "results": [
+      {
+        "availability": "directly_openable",
+        "checkpoint": "after_migration",
+        "expected": "v2_committed_opens_no_replay",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          }
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 1,
+        "scenario": "migrate_production_after_migration",
+        "seed": 1305770712,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.4,
+          "surviving_processes": 0
+        }
+      },
+      {
+        "availability": "directly_openable",
+        "checkpoint": "after_migration",
+        "expected": "v2_committed_opens_no_replay",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          }
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 2,
+        "scenario": "migrate_production_after_migration",
+        "seed": 3672624387,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.4,
+          "surviving_processes": 0
+        }
+      },
+      {
+        "availability": "directly_openable",
+        "checkpoint": "after_migration",
+        "expected": "v2_committed_opens_no_replay",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          }
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 3,
+        "scenario": "migrate_production_after_migration",
+        "seed": 771348027,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.2,
+          "surviving_processes": 0
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  },
+  "migrate_production_backup_failed": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "migration_required_unchanged": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 0,
+        "resolved_by_authorized_resolution": 0,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_backup_failed": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_backup_failed": 3
+    },
+    "resources": {
+      "elapsed_s": 1.4,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 0.0,
+      "peak_scratch_mib": 0.1,
+      "terminated_workers": 0
+    },
+    "results": [
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:UNSUPPORTED_LOCATION"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 1,
+        "scenario": "migrate_production_backup_failed",
+        "seed": 3695747771,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:UNSUPPORTED_LOCATION"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 2,
+        "scenario": "migrate_production_backup_failed",
+        "seed": 239374599,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:UNSUPPORTED_LOCATION"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 3,
+        "scenario": "migrate_production_backup_failed",
+        "seed": 740920013,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  },
+  "migrate_production_before_commit": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "recoverable_through_authorized_procedure": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 3,
+        "resolved_by_authorized_resolution": 3,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_before_commit": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_before_commit": 3
+    },
+    "resources": {
+      "elapsed_s": 2.1,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 24.6,
+      "peak_scratch_mib": 0.5,
+      "terminated_workers": 3
+    },
+    "results": [
+      {
+        "availability": "recoverable_through_authorized_procedure",
+        "checkpoint": "before_commit",
+        "expected": "v1_unchanged_recoverable_then_migrates",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": true,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "files_after_resolution": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 1,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 1
+          },
+          "finding": "inert_journal_blocks_project",
+          "inspection": [
+            "inert_journal",
+            "sqlite_reports_not_hot"
+          ],
+          "journal_present": true,
+          "open": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "open_after_kill": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "open_after_resolution": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_again": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "rerun": {
+            "from": 1,
+            "steps": 1,
+            "to": 2
+          },
+          "resolution": {
+            "committed_version": 1,
+            "inspection": "inert",
+            "journal_set_aside": true,
+            "marker": "removed",
+            "outcome": "inert_journal_set_aside",
+            "reason": null
+          },
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          }
+        },
+        "recovery_authorization": "required",
+        "repetition": 1,
+        "scenario": "migrate_production_before_commit",
+        "seed": 3001351609,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.6,
+          "surviving_processes": 0
+        }
+      },
+      {
+        "availability": "recoverable_through_authorized_procedure",
+        "checkpoint": "before_commit",
+        "expected": "v1_unchanged_recoverable_then_migrates",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": true,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "files_after_resolution": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 1,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 1
+          },
+          "finding": "inert_journal_blocks_project",
+          "inspection": [
+            "inert_journal",
+            "sqlite_reports_not_hot"
+          ],
+          "journal_present": true,
+          "open": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "open_after_kill": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "open_after_resolution": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_again": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "rerun": {
+            "from": 1,
+            "steps": 1,
+            "to": 2
+          },
+          "resolution": {
+            "committed_version": 1,
+            "inspection": "inert",
+            "journal_set_aside": true,
+            "marker": "removed",
+            "outcome": "inert_journal_set_aside",
+            "reason": null
+          },
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          }
+        },
+        "recovery_authorization": "required",
+        "repetition": 2,
+        "scenario": "migrate_production_before_commit",
+        "seed": 3336919384,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.1,
+          "surviving_processes": 0
+        }
+      },
+      {
+        "availability": "recoverable_through_authorized_procedure",
+        "checkpoint": "before_commit",
+        "expected": "v1_unchanged_recoverable_then_migrates",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": true,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "files_after_resolution": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 1,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 1
+          },
+          "finding": "inert_journal_blocks_project",
+          "inspection": [
+            "inert_journal",
+            "sqlite_reports_not_hot"
+          ],
+          "journal_present": true,
+          "open": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "open_after_kill": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "open_after_resolution": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_again": [
+            "RECOVERY_REQUIRED",
+            "rollback_journal_present"
+          ],
+          "rerun": {
+            "from": 1,
+            "steps": 1,
+            "to": 2
+          },
+          "resolution": {
+            "committed_version": 1,
+            "inspection": "inert",
+            "journal_set_aside": true,
+            "marker": "removed",
+            "outcome": "inert_journal_set_aside",
+            "reason": null
+          },
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          }
+        },
+        "recovery_authorization": "required",
+        "repetition": 3,
+        "scenario": "migrate_production_before_commit",
+        "seed": 3890875120,
+        "status": "pass",
+        "termination": {
+          "exit_code": "0xc0de",
+          "launcher_distinct": true,
+          "method": "TerminateJobObject",
+          "peak_job_memory_mib": 24.2,
+          "surviving_processes": 0
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  },
+  "migrate_production_failed_step": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "migration_required_unchanged": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 0,
+        "resolved_by_authorized_resolution": 0,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_failed_step": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_failed_step": 3
+    },
+    "resources": {
+      "elapsed_s": 1.6,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 0.0,
+      "peak_scratch_mib": 0.2,
+      "terminated_workers": 0
+    },
+    "results": [
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_rolled_back_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:IO_FAILURE"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 1,
+        "scenario": "migrate_production_failed_step",
+        "seed": 3952750636,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_rolled_back_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:IO_FAILURE"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 2,
+        "scenario": "migrate_production_failed_step",
+        "seed": 29051941,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_rolled_back_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:IO_FAILURE"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 3,
+        "scenario": "migrate_production_failed_step",
+        "seed": 813404337,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  },
+  "migrate_production_invalid_source": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "migration_required_unchanged": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 0,
+        "resolved_by_authorized_resolution": 0,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_invalid_source": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_invalid_source": 3
+    },
+    "resources": {
+      "elapsed_s": 1.5,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 0.0,
+      "peak_scratch_mib": 0.2,
+      "terminated_workers": 0
+    },
+    "results": [
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:MIGRATION_PRECONDITION_FAILED"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 1,
+        "scenario": "migrate_production_invalid_source",
+        "seed": 4220740953,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:MIGRATION_PRECONDITION_FAILED"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 2,
+        "scenario": "migrate_production_invalid_source",
+        "seed": 726516265,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "migration_required_unchanged",
+        "checkpoint": "none",
+        "expected": "refused_v1_unchanged",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "open_after_kill": [
+            "MIGRATION_REQUIRED",
+            "-"
+          ],
+          "state": {
+            "header_version": 1,
+            "integrity": true,
+            "schema_v1_exact": true,
+            "schema_v2_exact": false,
+            "v2_tables": 0
+          },
+          "worker_outcome": "migration_failed:MIGRATION_PRECONDITION_FAILED"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 3,
+        "scenario": "migrate_production_invalid_source",
+        "seed": 526936523,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  },
+  "migrate_production_uncertain_commit": {
+    "antivirus": {
+      "am_service_enabled": true,
+      "antivirus_enabled": true,
+      "real_time_protection": "confirmed_active",
+      "real_time_protection_enabled": true,
+      "running_mode": "Normal",
+      "source": "Get-MpComputerStatus (read only; third-party products not detected)"
+    },
+    "availability": {
+      "directly_openable": 3
+    },
+    "commit_window": {},
+    "counts": {
+      "fail": 0,
+      "inconclusive": 0,
+      "pass": 3
+    },
+    "environment_errors": [],
+    "findings": {
+      "deferred_restart": {
+        "occurrences": 0,
+        "summary": "A hot recovery or inert resolution interrupted after its marker was published while the journal is still in place stays safely blocked: no restart procedure exists yet (deferred, ADR-004)."
+      },
+      "inert_journal_blocks_project": {
+        "occurrences": 0,
+        "resolved_by_authorized_resolution": 0,
+        "summary": "A writer killed before COMMIT whose journal header was never synced (no page spilled: every small command) leaves a journal SQLite reports not hot. The normal opening still refuses it; since Stage 4.4a-R2 the explicitly authorized inert-journal resolution sets it aside after preservation and full verification (ADR-004 inert-journal amendment)."
+      }
+    },
+    "harness": "Stage 4.4b",
+    "limits": {
+      "active_processes": 4,
+      "commit_delay_max_ms": {
+        "large": 35.0,
+        "small": 8.0
+      },
+      "job_memory_mib": 1536,
+      "max_terminations": 200,
+      "process_memory_mib": 768,
+      "run_timeout_s": 2700.0,
+      "scratch_mib": 512,
+      "worker_timeout_s": 60.0
+    },
+    "per_scenario": {
+      "migrate_production_uncertain_commit": {
+        "fail": 0,
+        "inconclusive": 0,
+        "pass": 3
+      }
+    },
+    "plan": {
+      "migrate_production_uncertain_commit": 3
+    },
+    "resources": {
+      "elapsed_s": 1.7,
+      "left_behind_folders": 0,
+      "peak_job_memory_mib": 0.0,
+      "peak_scratch_mib": 0.3,
+      "terminated_workers": 0
+    },
+    "results": [
+      {
+        "availability": "directly_openable",
+        "checkpoint": "none",
+        "expected": "reported_uncertain_actually_v2",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          },
+          "worker_outcome": "migration_uncertain:COMMIT_OUTCOME_UNKNOWN"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 1,
+        "scenario": "migrate_production_uncertain_commit",
+        "seed": 1100637168,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "directly_openable",
+        "checkpoint": "none",
+        "expected": "reported_uncertain_actually_v2",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          },
+          "worker_outcome": "migration_uncertain:COMMIT_OUTCOME_UNKNOWN"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 2,
+        "scenario": "migrate_production_uncertain_commit",
+        "seed": 3534280028,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      },
+      {
+        "availability": "directly_openable",
+        "checkpoint": "none",
+        "expected": "reported_uncertain_actually_v2",
+        "failures": [],
+        "observed": {
+          "backups": {
+            "incomplete_bytes": false,
+            "invalid_manifests": 0,
+            "purposes": [
+              "migration"
+            ],
+            "statuses": [
+              "recorded"
+            ]
+          },
+          "files_after": {
+            "creating_temporaries": 0,
+            "journal": false,
+            "marker": false,
+            "preservations": 0,
+            "preservations_complete": true,
+            "project": true,
+            "set_aside_journals": 0
+          },
+          "open": [
+            "opened",
+            "full_check_sound"
+          ],
+          "open_after_kill": [
+            "opened",
+            "full_check_sound"
+          ],
+          "rerun": {
+            "from": 2,
+            "steps": 0,
+            "to": 2
+          },
+          "state": {
+            "header_version": 2,
+            "integrity": true,
+            "schema_v1_exact": false,
+            "schema_v2_exact": true,
+            "v2_tables": 4
+          },
+          "worker_outcome": "migration_uncertain:COMMIT_OUTCOME_UNKNOWN"
+        },
+        "recovery_authorization": "not_needed",
+        "repetition": 3,
+        "scenario": "migrate_production_uncertain_commit",
+        "seed": 764321124,
+        "status": "pass",
+        "termination": {
+          "method": "normal_exit"
+        }
+      }
+    ],
+    "runtime": {
+      "compile_options_sha256": "5e6e32ec78c079faee298e32450347df3d69523d22f4f5eb1d7c1d0ce4f90d9e",
+      "python": "3.15.2",
+      "recovery_runtime_validated": true,
+      "sqlite_source_id": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+      "sqlite_version": "3.53.4"
+    },
+    "scope": "Process termination of harness-owned workers on local NTFS, synthetic projects: deterministic checkpoints, plus seeded delays into COMMIT whose effect is classified from the files. Not evidence about power loss, hardware or file-system faults, or sync interference; antivirus as recorded above.",
+    "seed": 0,
+    "skipped_runs": {},
+    "stopped": null
+  }
+}

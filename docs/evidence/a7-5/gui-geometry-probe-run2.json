@@ -1,0 +1,308 @@
+{
+  "a7_content": true,
+  "detail": [
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [],
+      "widths": {
+        "after listing": 1280,
+        "after navigation": 1280,
+        "after open": 1280,
+        "after show 1.9 M": 1280,
+        "after show short": 1280,
+        "after show short again": 1280,
+        "after show single-paragraph": 1280
+      }
+    },
+    {
+      "events": [],
+      "widths": {
+        "after listing": 1280,
+        "after navigation": 1280,
+        "after open": 1280,
+        "after show 1.9 M": 1280,
+        "after show short": 1280,
+        "after show short again": 1280,
+        "after show single-paragraph": 1280
+      }
+    },
+    {
+      "events": [],
+      "widths": {
+        "after listing": 1280,
+        "after navigation": 1280,
+        "after open": 1280,
+        "after show 1.9 M": 1280,
+        "after show short": 1280,
+        "after show short again": 1280,
+        "after show single-paragraph": 1280
+      }
+    },
+    {
+      "events": [],
+      "widths": {
+        "after listing": 1280,
+        "after navigation": 1280,
+        "after open": 1280,
+        "after show 1.9 M": 1280,
+        "after show short": 1280,
+        "after show short again": 1280,
+        "after show single-paragraph": 1280
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    },
+    {
+      "events": [
+        {
+          "busy_indicator": "",
+          "frames": [
+            "one_run:112",
+            "main:180",
+            "<module>:197"
+          ],
+          "minimum_width": 473,
+          "new_width": 1024,
+          "old_width": 1280,
+          "step": "start"
+        }
+      ],
+      "widths": {
+        "after listing": 1024,
+        "after navigation": 1024,
+        "after open": 1024,
+        "after show 1.9 M": 1024,
+        "after show short": 1024,
+        "after show short again": 1024,
+        "after show single-paragraph": 1024
+      }
+    }
+  ],
+  "qt_platform": "windows",
+  "runs": 14,
+  "runs_with_a_width_change": 10,
+  "small_documents": 300,
+  "tool": "tools/gui_geometry_probe.py (Stage A7.5)"
+}
