@@ -1,0 +1,4886 @@
+{
+ "body": {
+  "filter_errors": {
+   "boolean_wrong_case": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "filter_value",
+      "reason": "not_boolean"
+     },
+     "entity_ids": [
+      "attribute:Activo"
+     ]
+    }
+   },
+   "condition_empty": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "document_filter",
+      "reason": "empty_condition"
+     },
+     "entity_ids": [
+      "unknown-attribute"
+     ]
+    }
+   },
+   "conditions_duplicate": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "document_filter",
+      "reason": "duplicate_condition"
+     },
+     "entity_ids": [
+      "unknown-attribute"
+     ]
+    }
+   },
+   "criteria_wrong_type": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "document_filter",
+      "reason": "criteria_type"
+     },
+     "entity_ids": []
+    }
+   },
+   "date_not_a_real_date": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "filter_value",
+      "reason": "not_a_calendar_date"
+     },
+     "entity_ids": [
+      "attribute:Fecha"
+     ]
+    }
+   },
+   "group_id_not_canonical": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "document_filter",
+      "reason": "group_id_format"
+     },
+     "entity_ids": []
+    }
+   },
+   "number_exponent": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "filter_value",
+      "reason": "not_canonical_number"
+     },
+     "entity_ids": [
+      "attribute:Cifra"
+     ]
+    }
+   },
+   "number_not_canonical": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "filter_value",
+      "reason": "not_canonical_number"
+     },
+     "entity_ids": [
+      "attribute:Cifra"
+     ]
+    }
+   },
+   "text_empty_value": {
+    "error": {
+     "class": "ValidationError",
+     "code": "CONSTRAINT_VIOLATION",
+     "detail": {
+      "field": "filter_value",
+      "reason": "empty"
+     },
+     "entity_ids": [
+      "attribute:Sector"
+     ]
+    }
+   },
+   "unknown_attribute": {
+    "error": {
+     "class": "ValidationError",
+     "code": "REFERENCE_NOT_FOUND",
+     "detail": {
+      "entity": "attribute",
+      "reason": "unknown"
+     },
+     "entity_ids": [
+      "unknown-attribute"
+     ]
+    }
+   },
+   "unknown_group": {
+    "error": {
+     "class": "ValidationError",
+     "code": "REFERENCE_NOT_FOUND",
+     "detail": {
+      "entity": "document_group",
+      "reason": "unknown"
+     },
+     "entity_ids": [
+      "unknown-group"
+     ]
+    }
+   }
+  },
+  "filters": {
+   "activo_false_is_not_missing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Activo",
+        "include_missing": false,
+        "values": [
+         "false"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Dos"
+     ],
+     "total": 6
+    }
+   },
+   "activo_missing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Activo",
+        "include_missing": true,
+        "values": []
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Cuatro",
+      "doc:Cinco",
+      "doc:Seis"
+     ],
+     "total": 6
+    }
+   },
+   "activo_true": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Activo",
+        "include_missing": false,
+        "values": [
+         "true"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Tres"
+     ],
+     "total": 6
+    }
+   },
+   "activo_true_or_false": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Activo",
+        "include_missing": false,
+        "values": [
+         "false",
+         "true"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Dos",
+      "doc:Tres"
+     ],
+     "total": 6
+    }
+   },
+   "cifra_28_digits_exact": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Cifra",
+        "include_missing": false,
+        "values": [
+         "1234567890123456789012345678"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Dos"
+     ],
+     "total": 6
+    }
+   },
+   "cifra_decimal": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Cifra",
+        "include_missing": false,
+        "values": [
+         "3.5"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno"
+     ],
+     "total": 6
+    }
+   },
+   "cifra_missing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Cifra",
+        "include_missing": true,
+        "values": []
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Cuatro",
+      "doc:Cinco",
+      "doc:Seis"
+     ],
+     "total": 6
+    }
+   },
+   "cifra_neighbour_matches_nothing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Cifra",
+        "include_missing": false,
+        "values": [
+         "1234567890123456789012345679"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   },
+   "empty": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Dos",
+      "doc:Tres",
+      "doc:Cuatro",
+      "doc:Cinco",
+      "doc:Seis"
+     ],
+     "total": 6
+    }
+   },
+   "empty_group_and_missing_sector": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": true,
+        "values": []
+       }
+      ],
+      "group_ids": [
+       "group:Sin miembros"
+      ]
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   },
+   "fecha_or_missing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Fecha",
+        "include_missing": true,
+        "values": [
+         "2026-02-28"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Tres",
+      "doc:Cuatro",
+      "doc:Cinco",
+      "doc:Seis"
+     ],
+     "total": 6
+    }
+   },
+   "fecha_shared": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Fecha",
+        "include_missing": false,
+        "values": [
+         "2026-11-07"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Dos"
+     ],
+     "total": 6
+    }
+   },
+   "four_conditions_and_group": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Activo",
+        "include_missing": false,
+        "values": [
+         "true"
+        ]
+       },
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Cifra",
+        "include_missing": false,
+        "values": [
+         "-0.25"
+        ]
+       },
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Fecha",
+        "include_missing": false,
+        "values": [
+         "2026-02-28"
+        ]
+       },
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Salud"
+        ]
+       }
+      ],
+      "group_ids": [
+       "group:Municipio B"
+      ]
+     },
+     "document_ids": [
+      "doc:Tres"
+     ],
+     "total": 6
+    }
+   },
+   "group_a": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [],
+      "group_ids": [
+       "group:Municipio A"
+      ]
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Dos",
+      "doc:Tres"
+     ],
+     "total": 6
+    }
+   },
+   "group_a_and_salud": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Salud"
+        ]
+       }
+      ],
+      "group_ids": [
+       "group:Municipio A"
+      ]
+     },
+     "document_ids": [
+      "doc:Tres"
+     ],
+     "total": 6
+    }
+   },
+   "group_b": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [],
+      "group_ids": [
+       "group:Municipio B"
+      ]
+     },
+     "document_ids": [
+      "doc:Tres",
+      "doc:Cuatro"
+     ],
+     "total": 6
+    }
+   },
+   "group_empty": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [],
+      "group_ids": [
+       "group:Sin miembros"
+      ]
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   },
+   "groups_a_b_and_sector_missing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": true,
+        "values": []
+       }
+      ],
+      "group_ids": [
+       "group:Municipio A",
+       "group:Municipio B"
+      ]
+     },
+     "document_ids": [
+      "doc:Cuatro"
+     ],
+     "total": 6
+    }
+   },
+   "groups_a_or_b_tres_once": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [],
+      "group_ids": [
+       "group:Municipio A",
+       "group:Municipio B"
+      ]
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Dos",
+      "doc:Tres",
+      "doc:Cuatro"
+     ],
+     "total": 6
+    }
+   },
+   "salud_and_fecha_shared": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Fecha",
+        "include_missing": false,
+        "values": [
+         "2026-11-07"
+        ]
+       },
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Salud"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   },
+   "salud_and_true": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Activo",
+        "include_missing": false,
+        "values": [
+         "true"
+        ]
+       },
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Salud"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Tres"
+     ],
+     "total": 6
+    }
+   },
+   "sector_lowercase_matches_nothing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "salud"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   },
+   "sector_missing_only": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": true,
+        "values": []
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Cuatro"
+     ],
+     "total": 6
+    }
+   },
+   "sector_nfc": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Educaci\u00f3n"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno"
+     ],
+     "total": 6
+    }
+   },
+   "sector_nfc_or_nfd": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Educaci\u00f3n",
+         "Educacio\u0301n"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Uno",
+      "doc:Dos"
+     ],
+     "total": 6
+    }
+   },
+   "sector_nfd": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Educacio\u0301n"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Dos"
+     ],
+     "total": 6
+    }
+   },
+   "sector_salud": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Salud"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Tres",
+      "doc:Cinco"
+     ],
+     "total": 6
+    }
+   },
+   "sector_salud_nbsp": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Salud\u00a0"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Seis"
+     ],
+     "total": 6
+    }
+   },
+   "sector_salud_or_missing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": true,
+        "values": [
+         "Salud"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [
+      "doc:Tres",
+      "doc:Cuatro",
+      "doc:Cinco"
+     ],
+     "total": 6
+    }
+   },
+   "sector_without_accent_matches_nothing": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Educacion"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   },
+   "vanished_value": {
+    "ok": {
+     "__type__": "FilteredDocuments",
+     "criteria": {
+      "__type__": "DocumentFilter",
+      "conditions": [
+       {
+        "__type__": "AttributeCondition",
+        "attribute_id": "attribute:Sector",
+        "include_missing": false,
+        "values": [
+         "Valor que nadie tiene"
+        ]
+       }
+      ],
+      "group_ids": []
+     },
+     "document_ids": [],
+     "total": 6
+    }
+   }
+  },
+  "options": {
+   "__type__": "DocumentFilterOptions",
+   "attributes": [
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Sector",
+     "missing_count": 1,
+     "name": "Sector",
+     "value_type": "text",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "Educacio\u0301n"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "Educaci\u00f3n"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 2,
+       "value": "Salud"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "Salud\u00a0"
+      }
+     ]
+    },
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Cifra",
+     "missing_count": 3,
+     "name": "Cifra",
+     "value_type": "number",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "-0.25"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "3.5"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "1234567890123456789012345678"
+      }
+     ]
+    },
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Fecha",
+     "missing_count": 3,
+     "name": "Fecha",
+     "value_type": "date",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "2026-02-28"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 2,
+       "value": "2026-11-07"
+      }
+     ]
+    },
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Activo",
+     "missing_count": 3,
+     "name": "Activo",
+     "value_type": "boolean",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 2,
+       "value": "true"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "false"
+      }
+     ]
+    }
+   ],
+   "document_count": 6,
+   "groups": [
+    {
+     "__type__": "GroupChoice",
+     "group_id": "group:Municipio A",
+     "member_count": 3,
+     "name": "Municipio A"
+    },
+    {
+     "__type__": "GroupChoice",
+     "group_id": "group:Municipio B",
+     "member_count": 2,
+     "name": "Municipio B"
+    },
+    {
+     "__type__": "GroupChoice",
+     "group_id": "group:Sin miembros",
+     "member_count": 0,
+     "name": "Sin miembros"
+    }
+   ]
+  },
+  "options_with_vanished_value": {
+   "__type__": "DocumentFilterOptions",
+   "attributes": [
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Sector",
+     "missing_count": 1,
+     "name": "Sector",
+     "value_type": "text",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "Educacio\u0301n"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "Educaci\u00f3n"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 2,
+       "value": "Salud"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "Salud\u00a0"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 0,
+       "value": "Valor que nadie tiene"
+      }
+     ]
+    },
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Cifra",
+     "missing_count": 3,
+     "name": "Cifra",
+     "value_type": "number",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "-0.25"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "3.5"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "1234567890123456789012345678"
+      }
+     ]
+    },
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Fecha",
+     "missing_count": 3,
+     "name": "Fecha",
+     "value_type": "date",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "2026-02-28"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 2,
+       "value": "2026-11-07"
+      }
+     ]
+    },
+    {
+     "__type__": "AttributeChoices",
+     "attribute_id": "attribute:Activo",
+     "missing_count": 3,
+     "name": "Activo",
+     "value_type": "boolean",
+     "values": [
+      {
+       "__type__": "ValueChoice",
+       "count": 2,
+       "value": "true"
+      },
+      {
+       "__type__": "ValueChoice",
+       "count": 1,
+       "value": "false"
+      }
+     ]
+    }
+   ],
+   "document_count": 6,
+   "groups": [
+    {
+     "__type__": "GroupChoice",
+     "group_id": "group:Municipio A",
+     "member_count": 3,
+     "name": "Municipio A"
+    },
+    {
+     "__type__": "GroupChoice",
+     "group_id": "group:Municipio B",
+     "member_count": 2,
+     "name": "Municipio B"
+    },
+    {
+     "__type__": "GroupChoice",
+     "group_id": "group:Sin miembros",
+     "member_count": 0,
+     "name": "Sin miembros"
+    }
+   ]
+  },
+  "retrieval": {
+   "A": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:b+Raiz/Hijo A"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo B",
+        "code_name": "Hijo B",
+        "coding_id": "coding:b+Raiz/Hijo B"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 5,
+      "quotation_id": "q:b",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 4,
+      "text_snapshot": "\ud83d\ude00"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:h+Raiz/Hijo A"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 45,
+      "quotation_id": "q:h",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 40,
+      "text_snapshot": "nueve"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:l+Raiz/Hijo A"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A/Nieto",
+        "code_name": "Nieto",
+        "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Dos",
+      "end": 12,
+      "quotation_id": "q:l",
+      "revision_id": "rev:Dos",
+      "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+      "start": 8,
+      "text_snapshot": "tres"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:o+Raiz/Hijo A"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Categoria/Igual",
+        "code_name": "Igual",
+        "coding_id": "coding:o+Categoria/Igual"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Cinco",
+      "end": 5,
+      "quotation_id": "q:o",
+      "revision_id": "rev:Cinco",
+      "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+      "start": 0,
+      "text_snapshot": "Cinco"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Hijo A",
+      "code_name": "Hijo A",
+      "descendant_codes": 0,
+      "direct_quotations": 4,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 4,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:b+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:b+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:b+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 5,
+         "quotation_id": "q:b",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 4,
+         "text_snapshot": "\ud83d\ude00"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:h+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:h+Raiz/Hijo A"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 45,
+         "quotation_id": "q:h",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 40,
+         "text_snapshot": "nueve"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:l+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:l+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 12,
+         "quotation_id": "q:l",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 8,
+         "text_snapshot": "tres"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:o+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:o+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:o+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Cinco",
+         "end": 5,
+         "quotation_id": "q:o",
+         "revision_id": "rev:Cinco",
+         "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+         "start": 0,
+         "text_snapshot": "Cinco"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 4
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Hijo A",
+      "code_name": "Hijo A",
+      "descendant_codes": 1,
+      "direct_quotations": 4,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 7,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:a+Raiz/Hijo A/Nieto",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Hijo A",
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:b+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:b+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:b+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 5,
+         "quotation_id": "q:b",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 4,
+         "text_snapshot": "\ud83d\ude00"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:c+Raiz/Hijo A/Nieto",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Hijo A",
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:c+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 9,
+         "quotation_id": "q:c",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 6,
+         "text_snapshot": "dos"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:h+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:h+Raiz/Hijo A"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 45,
+         "quotation_id": "q:h",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 40,
+         "text_snapshot": "nueve"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:l+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         },
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:l+Raiz/Hijo A/Nieto",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Hijo A",
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:l+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 12,
+         "quotation_id": "q:l",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 8,
+         "text_snapshot": "tres"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:o+Raiz/Hijo A",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:o+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:o+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Cinco",
+         "end": 5,
+         "quotation_id": "q:o",
+         "revision_id": "rev:Cinco",
+         "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+         "start": 0,
+         "text_snapshot": "Cinco"
+        }
+       }
+      ],
+      "subcode_only_quotations": 2,
+      "total_quotations": 6
+     }
+    }
+   },
+   "B": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:b+Raiz/Hijo A"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo B",
+        "code_name": "Hijo B",
+        "coding_id": "coding:b+Raiz/Hijo B"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 5,
+      "quotation_id": "q:b",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 4,
+      "text_snapshot": "\ud83d\ude00"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo B",
+        "code_name": "Hijo B",
+        "coding_id": "coding:j+Raiz/Hijo B"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Dos",
+      "end": 7,
+      "quotation_id": "q:j",
+      "revision_id": "rev:Dos",
+      "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+      "start": 0,
+      "text_snapshot": "dos uno"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo B",
+        "code_name": "Hijo B",
+        "coding_id": "coding:m+Raiz/Hijo B"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:m+Raiz"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Tres",
+      "end": 7,
+      "quotation_id": "q:m",
+      "revision_id": "rev:Tres",
+      "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+      "start": 5,
+      "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Hijo B",
+      "code_name": "Hijo B",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:b+Raiz/Hijo B",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:b+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:b+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 5,
+         "quotation_id": "q:b",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 4,
+         "text_snapshot": "\ud83d\ude00"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:j+Raiz/Hijo B",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:j+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:j",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:m+Raiz/Hijo B",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:m+Raiz/Hijo B"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:m+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 7,
+         "quotation_id": "q:m",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 5,
+         "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Hijo B",
+      "code_name": "Hijo B",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:b+Raiz/Hijo B",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:b+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:b+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 5,
+         "quotation_id": "q:b",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 4,
+         "text_snapshot": "\ud83d\ude00"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:j+Raiz/Hijo B",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:j+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:j",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:m+Raiz/Hijo B",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:m+Raiz/Hijo B"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:m+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 7,
+         "quotation_id": "q:m",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 5,
+         "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    }
+   },
+   "I1": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Igual",
+        "code_name": "Igual",
+        "coding_id": "coding:e+Raiz/Igual"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Solo",
+        "code_name": "Solo",
+        "coding_id": "coding:e+Solo"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 14,
+      "quotation_id": "q:e",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 10,
+      "text_snapshot": "cafe"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Igual",
+      "code_name": "Igual",
+      "descendant_codes": 0,
+      "direct_quotations": 1,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 1,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:e+Raiz/Igual",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 1
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Igual",
+      "code_name": "Igual",
+      "descendant_codes": 0,
+      "direct_quotations": 1,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 1,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:e+Raiz/Igual",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 1
+     }
+    }
+   },
+   "I2": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Categoria/Igual",
+        "code_name": "Igual",
+        "coding_id": "coding:f+Categoria/Igual"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 22,
+      "quotation_id": "q:f",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 21,
+      "text_snapshot": "\ud83d\udc69"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:o+Raiz/Hijo A"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Categoria/Igual",
+        "code_name": "Igual",
+        "coding_id": "coding:o+Categoria/Igual"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Cinco",
+      "end": 5,
+      "quotation_id": "q:o",
+      "revision_id": "rev:Cinco",
+      "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+      "start": 0,
+      "text_snapshot": "Cinco"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Categoria/Igual",
+      "code_name": "Igual",
+      "descendant_codes": 0,
+      "direct_quotations": 2,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 2,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:f+Categoria/Igual",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:f+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 22,
+         "quotation_id": "q:f",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 21,
+         "text_snapshot": "\ud83d\udc69"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:o+Categoria/Igual",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:o+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:o+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Cinco",
+         "end": 5,
+         "quotation_id": "q:o",
+         "revision_id": "rev:Cinco",
+         "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+         "start": 0,
+         "text_snapshot": "Cinco"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 2
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Categoria/Igual",
+      "code_name": "Igual",
+      "descendant_codes": 0,
+      "direct_quotations": 2,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 2,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:f+Categoria/Igual",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:f+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 22,
+         "quotation_id": "q:f",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 21,
+         "text_snapshot": "\ud83d\udc69"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:o+Categoria/Igual",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:o+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:o+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Cinco",
+         "end": 5,
+         "quotation_id": "q:o",
+         "revision_id": "rev:Cinco",
+         "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+         "start": 0,
+         "text_snapshot": "Cinco"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 2
+     }
+    }
+   },
+   "K": {
+    "coded_quotations": [],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Categoria",
+      "code_name": "Categoria",
+      "descendant_codes": 0,
+      "direct_quotations": 0,
+      "include_subcodes": false,
+      "is_codable": false,
+      "matching_codings": 0,
+      "quotations": [],
+      "subcode_only_quotations": 0,
+      "total_quotations": 0
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Categoria",
+      "code_name": "Categoria",
+      "descendant_codes": 2,
+      "direct_quotations": 0,
+      "include_subcodes": true,
+      "is_codable": false,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:f+Categoria/Igual",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Categoria",
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:f+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 22,
+         "quotation_id": "q:f",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 21,
+         "text_snapshot": "\ud83d\udc69"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Nieta",
+          "code_name": "Nieta",
+          "coding_id": "coding:g+Categoria/Nieta",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Categoria",
+           "Nieta"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Nieta",
+           "code_name": "Nieta",
+           "coding_id": "coding:g+Categoria/Nieta"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 39,
+         "quotation_id": "q:g",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 29,
+         "text_snapshot": "siete ocho"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:o+Categoria/Igual",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Categoria",
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:o+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:o+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Cinco",
+         "end": 5,
+         "quotation_id": "q:o",
+         "revision_id": "rev:Cinco",
+         "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+         "start": 0,
+         "text_snapshot": "Cinco"
+        }
+       }
+      ],
+      "subcode_only_quotations": 3,
+      "total_quotations": 3
+     }
+    }
+   },
+   "KN": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Categoria/Nieta",
+        "code_name": "Nieta",
+        "coding_id": "coding:g+Categoria/Nieta"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 39,
+      "quotation_id": "q:g",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 29,
+      "text_snapshot": "siete ocho"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Categoria/Nieta",
+      "code_name": "Nieta",
+      "descendant_codes": 0,
+      "direct_quotations": 1,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 1,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Nieta",
+          "code_name": "Nieta",
+          "coding_id": "coding:g+Categoria/Nieta",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieta"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Nieta",
+           "code_name": "Nieta",
+           "coding_id": "coding:g+Categoria/Nieta"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 39,
+         "quotation_id": "q:g",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 29,
+         "text_snapshot": "siete ocho"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 1
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Categoria/Nieta",
+      "code_name": "Nieta",
+      "descendant_codes": 0,
+      "direct_quotations": 1,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 1,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Categoria/Nieta",
+          "code_name": "Nieta",
+          "coding_id": "coding:g+Categoria/Nieta",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieta"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Nieta",
+           "code_name": "Nieta",
+           "coding_id": "coding:g+Categoria/Nieta"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 39,
+         "quotation_id": "q:g",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 29,
+         "text_snapshot": "siete ocho"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 1
+     }
+    }
+   },
+   "N": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A/Nieto",
+        "code_name": "Nieto",
+        "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:a+Raiz"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 3,
+      "quotation_id": "q:a",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 0,
+      "text_snapshot": "Uno"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A/Nieto",
+        "code_name": "Nieto",
+        "coding_id": "coding:c+Raiz/Hijo A/Nieto"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 9,
+      "quotation_id": "q:c",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 6,
+      "text_snapshot": "dos"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A",
+        "code_name": "Hijo A",
+        "coding_id": "coding:l+Raiz/Hijo A"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A/Nieto",
+        "code_name": "Nieto",
+        "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Dos",
+      "end": 12,
+      "quotation_id": "q:l",
+      "revision_id": "rev:Dos",
+      "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+      "start": 8,
+      "text_snapshot": "tres"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Hijo A/Nieto",
+      "code_name": "Nieto",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:a+Raiz/Hijo A/Nieto",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:c+Raiz/Hijo A/Nieto",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:c+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 9,
+         "quotation_id": "q:c",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 6,
+         "text_snapshot": "dos"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:l+Raiz/Hijo A/Nieto",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:l+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 12,
+         "quotation_id": "q:l",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 8,
+         "text_snapshot": "tres"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz/Hijo A/Nieto",
+      "code_name": "Nieto",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:a+Raiz/Hijo A/Nieto",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:c+Raiz/Hijo A/Nieto",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:c+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 9,
+         "quotation_id": "q:c",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 6,
+         "text_snapshot": "dos"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:l+Raiz/Hijo A/Nieto",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:l+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 12,
+         "quotation_id": "q:l",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 8,
+         "text_snapshot": "tres"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    }
+   },
+   "Raiz": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo A/Nieto",
+        "code_name": "Nieto",
+        "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:a+Raiz"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 3,
+      "quotation_id": "q:a",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 0,
+      "text_snapshot": "Uno"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:d+Raiz"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Solo",
+        "code_name": "Solo",
+        "coding_id": "coding:d+Solo"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 15,
+      "quotation_id": "q:d",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 10,
+      "text_snapshot": "cafe\u0301"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:k+Raiz"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Dos",
+      "end": 7,
+      "quotation_id": "q:k",
+      "revision_id": "rev:Dos",
+      "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+      "start": 0,
+      "text_snapshot": "dos uno"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Hijo B",
+        "code_name": "Hijo B",
+        "coding_id": "coding:m+Raiz/Hijo B"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:m+Raiz"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Tres",
+      "end": 7,
+      "quotation_id": "q:m",
+      "revision_id": "rev:Tres",
+      "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+      "start": 5,
+      "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz",
+      "code_name": "Raiz",
+      "descendant_codes": 0,
+      "direct_quotations": 4,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 4,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:a+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:d+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:k+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:k+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:k",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:m+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:m+Raiz/Hijo B"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:m+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 7,
+         "quotation_id": "q:m",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 5,
+         "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 4
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz",
+      "code_name": "Raiz",
+      "descendant_codes": 4,
+      "direct_quotations": 4,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 15,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:a+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         },
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:a+Raiz/Hijo A/Nieto",
+          "depth": 2,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A",
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:b+Raiz/Hijo A",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A"
+          ]
+         },
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:b+Raiz/Hijo B",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:b+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:b+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 5,
+         "quotation_id": "q:b",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 4,
+         "text_snapshot": "\ud83d\ude00"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:c+Raiz/Hijo A/Nieto",
+          "depth": 2,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A",
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:c+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 9,
+         "quotation_id": "q:c",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 6,
+         "text_snapshot": "dos"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Igual",
+          "code_name": "Igual",
+          "coding_id": "coding:e+Raiz/Igual",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Igual"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:d+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:h+Raiz/Hijo A",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:h+Raiz/Hijo A"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 45,
+         "quotation_id": "q:h",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 40,
+         "text_snapshot": "nueve"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:j+Raiz/Hijo B",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:j+Raiz/Hijo B"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:j",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:k+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:k+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:k",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:l+Raiz/Hijo A",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A"
+          ]
+         },
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A/Nieto",
+          "code_name": "Nieto",
+          "coding_id": "coding:l+Raiz/Hijo A/Nieto",
+          "depth": 2,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A",
+           "Nieto"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:l+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:l+Raiz/Hijo A/Nieto"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 12,
+         "quotation_id": "q:l",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 8,
+         "text_snapshot": "tres"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:m+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         },
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo B",
+          "code_name": "Hijo B",
+          "coding_id": "coding:m+Raiz/Hijo B",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo B"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:m+Raiz/Hijo B"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:m+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 7,
+         "quotation_id": "q:m",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 5,
+         "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz/Hijo A",
+          "code_name": "Hijo A",
+          "coding_id": "coding:o+Raiz/Hijo A",
+          "depth": 1,
+          "match": "subcode",
+          "path": [
+           "Raiz",
+           "Hijo A"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A",
+           "code_name": "Hijo A",
+           "coding_id": "coding:o+Raiz/Hijo A"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Categoria/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:o+Categoria/Igual"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Cinco",
+         "end": 5,
+         "quotation_id": "q:o",
+         "revision_id": "rev:Cinco",
+         "revision_text_sha256": "e4532187e4727baa05bd63810880e0cb4ba3dc3e83b0bf922d206f387a976cbc",
+         "start": 0,
+         "text_snapshot": "Cinco"
+        }
+       }
+      ],
+      "subcode_only_quotations": 7,
+      "total_quotations": 11
+     }
+    }
+   },
+   "S": {
+    "coded_quotations": [
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz/Igual",
+        "code_name": "Igual",
+        "coding_id": "coding:e+Raiz/Igual"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Solo",
+        "code_name": "Solo",
+        "coding_id": "coding:e+Solo"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 14,
+      "quotation_id": "q:e",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 10,
+      "text_snapshot": "cafe"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Raiz",
+        "code_name": "Raiz",
+        "coding_id": "coding:d+Raiz"
+       },
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Solo",
+        "code_name": "Solo",
+        "coding_id": "coding:d+Solo"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Uno",
+      "end": 15,
+      "quotation_id": "q:d",
+      "revision_id": "rev:Uno",
+      "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+      "start": 10,
+      "text_snapshot": "cafe\u0301"
+     },
+     {
+      "__type__": "QuotationView",
+      "codings": [
+       {
+        "__type__": "CodingView",
+        "code_id": "code:Solo",
+        "code_name": "Solo",
+        "coding_id": "coding:n+Solo"
+       }
+      ],
+      "comment": "",
+      "created_by": "author:Autoria sintetica",
+      "document_id": "doc:Tres",
+      "end": 13,
+      "quotation_id": "q:n",
+      "revision_id": "rev:Tres",
+      "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+      "start": 8,
+      "text_snapshot": "cafe\u0301"
+     }
+    ],
+    "direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Solo",
+      "code_name": "Solo",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:e+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:d+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:n+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:n+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 13,
+         "quotation_id": "q:n",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 8,
+         "text_snapshot": "cafe\u0301"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    },
+    "subcodes": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Solo",
+      "code_name": "Solo",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": true,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:e+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:d+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:n+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:n+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 13,
+         "quotation_id": "q:n",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 8,
+         "text_snapshot": "cafe\u0301"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    }
+   }
+  },
+  "retrieval_damaged": {
+   "missing_parent": {
+    "B_subcodes": {
+     "error": {
+      "class": "IntegrityError",
+      "code": "INVALID_STORED_RECORD",
+      "detail": {
+       "entity": "code",
+       "reason": "code_hierarchy"
+      },
+      "entity_ids": [
+       "code:Raiz/Hijo B"
+      ]
+     }
+    },
+    "Raiz_direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz",
+      "code_name": "Raiz",
+      "descendant_codes": 0,
+      "direct_quotations": 4,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 4,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:a+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:d+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:k+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:k+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:k",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:m+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:m+Raiz/Hijo B"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:m+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 7,
+         "quotation_id": "q:m",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 5,
+         "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 4
+     }
+    },
+    "Raiz_subcodes": {
+     "error": {
+      "class": "IntegrityError",
+      "code": "INVALID_STORED_RECORD",
+      "detail": {
+       "entity": "code",
+       "reason": "code_hierarchy"
+      },
+      "entity_ids": [
+       "code:Raiz/Hijo B"
+      ]
+     }
+    },
+    "S_direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Solo",
+      "code_name": "Solo",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:e+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:d+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:n+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:n+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 13,
+         "quotation_id": "q:n",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 8,
+         "text_snapshot": "cafe\u0301"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    },
+    "S_subcodes": {
+     "error": {
+      "class": "IntegrityError",
+      "code": "INVALID_STORED_RECORD",
+      "detail": {
+       "entity": "code",
+       "reason": "code_hierarchy"
+      },
+      "entity_ids": [
+       "code:Raiz/Hijo B"
+      ]
+     }
+    }
+   },
+   "two_cycle": {
+    "B_subcodes": {
+     "error": {
+      "class": "IntegrityError",
+      "code": "INVALID_STORED_RECORD",
+      "detail": {
+       "entity": "code",
+       "reason": "code_hierarchy"
+      },
+      "entity_ids": [
+       "code:Raiz/Hijo A",
+       "code:Raiz/Hijo A/Nieto"
+      ]
+     }
+    },
+    "Raiz_direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Raiz",
+      "code_name": "Raiz",
+      "descendant_codes": 0,
+      "direct_quotations": 4,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 4,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:a+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo A/Nieto",
+           "code_name": "Nieto",
+           "coding_id": "coding:a+Raiz/Hijo A/Nieto"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:a+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 3,
+         "quotation_id": "q:a",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 0,
+         "text_snapshot": "Uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:d+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:k+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:k+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Dos",
+         "end": 7,
+         "quotation_id": "q:k",
+         "revision_id": "rev:Dos",
+         "revision_text_sha256": "014ce406428ffbd75c2ca856b977a43920d839ae5acc81f190fd76a82f15ff64",
+         "start": 0,
+         "text_snapshot": "dos uno"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Raiz",
+          "code_name": "Raiz",
+          "coding_id": "coding:m+Raiz",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Raiz"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Hijo B",
+           "code_name": "Hijo B",
+           "coding_id": "coding:m+Raiz/Hijo B"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:m+Raiz"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 7,
+         "quotation_id": "q:m",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 5,
+         "text_snapshot": "\ud83d\ude00\ud83d\ude00"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 4
+     }
+    },
+    "Raiz_subcodes": {
+     "error": {
+      "class": "IntegrityError",
+      "code": "INVALID_STORED_RECORD",
+      "detail": {
+       "entity": "code",
+       "reason": "code_hierarchy"
+      },
+      "entity_ids": [
+       "code:Raiz/Hijo A",
+       "code:Raiz/Hijo A/Nieto"
+      ]
+     }
+    },
+    "S_direct": {
+     "ok": {
+      "__type__": "CodeRetrieval",
+      "code_id": "code:Solo",
+      "code_name": "Solo",
+      "descendant_codes": 0,
+      "direct_quotations": 3,
+      "include_subcodes": false,
+      "is_codable": true,
+      "matching_codings": 3,
+      "quotations": [
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:e+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz/Igual",
+           "code_name": "Igual",
+           "coding_id": "coding:e+Raiz/Igual"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:e+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 14,
+         "quotation_id": "q:e",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:d+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Raiz",
+           "code_name": "Raiz",
+           "coding_id": "coding:d+Raiz"
+          },
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:d+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Uno",
+         "end": 15,
+         "quotation_id": "q:d",
+         "revision_id": "rev:Uno",
+         "revision_text_sha256": "d2aa0e0edf074213801b92d48577e0b3e2eb5bd4e0797aacd65e14ac3670434c",
+         "start": 10,
+         "text_snapshot": "cafe\u0301"
+        }
+       },
+       {
+        "__type__": "RetrievedQuotation",
+        "matched": [
+         {
+          "__type__": "MatchedCoding",
+          "code_id": "code:Solo",
+          "code_name": "Solo",
+          "coding_id": "coding:n+Solo",
+          "depth": 0,
+          "match": "direct",
+          "path": [
+           "Solo"
+          ]
+         }
+        ],
+        "view": {
+         "__type__": "QuotationView",
+         "codings": [
+          {
+           "__type__": "CodingView",
+           "code_id": "code:Solo",
+           "code_name": "Solo",
+           "coding_id": "coding:n+Solo"
+          }
+         ],
+         "comment": "",
+         "created_by": "author:Autoria sintetica",
+         "document_id": "doc:Tres",
+         "end": 13,
+         "quotation_id": "q:n",
+         "revision_id": "rev:Tres",
+         "revision_text_sha256": "0d0949223b8f501aaf0dddccc3f012429ca9541dbe4e83f0daca92bd7c90b3b3",
+         "start": 8,
+         "text_snapshot": "cafe\u0301"
+        }
+       }
+      ],
+      "subcode_only_quotations": 0,
+      "total_quotations": 3
+     }
+    },
+    "S_subcodes": {
+     "error": {
+      "class": "IntegrityError",
+      "code": "INVALID_STORED_RECORD",
+      "detail": {
+       "entity": "code",
+       "reason": "code_hierarchy"
+      },
+      "entity_ids": [
+       "code:Raiz/Hijo A",
+       "code:Raiz/Hijo A/Nieto"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "body_sha256": "6b94f5c55d29a1e7238914418da330218695fed3383469ff9fd3058ffb788709",
+ "captured_from_commit": "ab8bc047520c734f9b0e47245cacc9f1360cd12d",
+ "inputs_sha256": "04448ffd5d5557c46aea693dd1ce430745e1898ee02a709db8be5b070a3093fc",
+ "schema": "a9-1a-golden/1"
+}

@@ -18,6 +18,10 @@ canonical text of its attribute's type is refused (``domain.attribute_values``),
 validation is an ``IntegrityError``: nothing partial is returned. Errors carry ids, field names and reason tokens, never
 a value or a name (PRIVACY_SECURITY P3).
 
+``matching_document_ids(read, criteria)`` is ``filter_documents`` without its own transaction: it reads through a
+transaction the caller already opened (SQLite refuses a nested read), so another read query can apply the same filter
+in the same snapshot. ``filter_documents`` is a read transaction around it.
+
 Choices that disappeared are the caller's business: ``include_selected`` adds a selected canonical value that no
 document stores any more with count 0, so a dialog can still show it and let the researcher uncheck it.
 ``ambiguous_values`` flags stored texts that a person could take for one another; it only labels, it never changes a
@@ -34,6 +38,7 @@ from aspicioqda.domain.document_filter import DocumentFilter, check_condition_va
 from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import AttributeId, DocumentGroupId, DocumentId
 from aspicioqda.storage import repo
+from aspicioqda.storage.repo import Reader
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,40 +128,64 @@ def document_filter_options(session: ProjectSession) -> DocumentFilterOptions:
 
 def filter_documents(session: ProjectSession, criteria: DocumentFilter) -> FilteredDocuments:
     """The documents that pass ``criteria``, once each, in list order. See the module docstring for the failures."""
-    if type(criteria) is not DocumentFilter:
-        raise ValidationError(
-            ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "document_filter", "reason": "criteria_type"}
-        )
+    _require_criteria(criteria)
     store, _author = session_store(session)
     with store.read() as read:
-        known_groups = {group.id for group in repo.list_document_groups(read)}
-        for group_id in sorted(criteria.group_ids):
-            if group_id not in known_groups:
-                raise ValidationError(
-                    ErrorCode.REFERENCE_NOT_FOUND,
-                    entity_ids=(group_id,),
-                    detail={"entity": "document_group", "reason": "unknown"},
-                )
-        types = {attribute.id: attribute_type(attribute.value_type) for attribute in repo.list_attributes(read)}
-        check_condition_values(criteria, types)
-        ids = tuple(document.id for document in repo.list_documents(read))
-        if criteria.is_empty:
-            return FilteredDocuments(criteria, ids, len(ids))
-        wanted_groups = criteria.group_ids
-        memberships: dict[DocumentId, set[str]] = {}
-        if wanted_groups:
-            for group_id, document_id in repo.list_group_memberships(read):
-                if group_id in wanted_groups:
-                    memberships.setdefault(document_id, set()).add(group_id)
-        values: dict[DocumentId, dict[AttributeId, str]] = {}
-        for stored in repo.list_attribute_values(read, criteria.attribute_ids):
-            values.setdefault(stored.document_id, {})[stored.attribute_id] = stored.value
+        return matching_document_ids(read, criteria)
+
+
+def matching_document_ids(read: Reader, criteria: DocumentFilter) -> FilteredDocuments:
+    """The documents that pass ``criteria``, read through a transaction the **caller** already opened.
+
+    This is ``filter_documents`` without its own transaction, so that another read query (the A9 retrieval) can apply
+    the same filter inside **its** read transaction and see one consistent snapshot. SQLite refuses a nested read,
+    so the helper never opens, commits or ends a transaction; it only reads through ``read`` (a ``ReadTransaction``,
+    or the ``WriteTransaction`` of a command that must check the same state) and writes nothing.
+
+    The rules, errors, order and result are exactly those of ``filter_documents``: an unknown group or attribute id is
+    ``REFERENCE_NOT_FOUND``, a value that is not the canonical text of its attribute's type is refused, a stored row
+    that fails its own validation is an ``IntegrityError``, an empty filter returns every document, and each matching
+    document appears once in the document-list order. ``FilteredDocuments.total`` counts every document read in the
+    same transaction. Memberships and values are read in batches, so the number of statements does not depend on the
+    number of documents.
+    """
+    _require_criteria(criteria)
+    known_groups = {group.id for group in repo.list_document_groups(read)}
+    for group_id in sorted(criteria.group_ids):
+        if group_id not in known_groups:
+            raise ValidationError(
+                ErrorCode.REFERENCE_NOT_FOUND,
+                entity_ids=(group_id,),
+                detail={"entity": "document_group", "reason": "unknown"},
+            )
+    types = {attribute.id: attribute_type(attribute.value_type) for attribute in repo.list_attributes(read)}
+    check_condition_values(criteria, types)
+    ids = tuple(document.id for document in repo.list_documents(read))
+    if criteria.is_empty:
+        return FilteredDocuments(criteria, ids, len(ids))
+    wanted_groups = criteria.group_ids
+    memberships: dict[DocumentId, set[str]] = {}
+    if wanted_groups:
+        for group_id, document_id in repo.list_group_memberships(read):
+            if group_id in wanted_groups:
+                memberships.setdefault(document_id, set()).add(group_id)
+    values: dict[DocumentId, dict[AttributeId, str]] = {}
+    for stored in repo.list_attribute_values(read, criteria.attribute_ids):
+        values.setdefault(stored.document_id, {})[stored.attribute_id] = stored.value
     passing = tuple(
         document_id
         for document_id in ids
         if matches(criteria, memberships.get(document_id, set()), values.get(document_id, {}))
     )
     return FilteredDocuments(criteria, passing, len(ids))
+
+
+def _require_criteria(criteria: object) -> None:
+    """Exactly a ``DocumentFilter``: anything else is refused before a store or a transaction is touched."""
+    if type(criteria) is not DocumentFilter:
+        raise ValidationError(
+            ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "document_filter", "reason": "criteria_type"}
+        )
 
 
 # --- pure helpers ---------------------------------------------------------------------------------------------------
