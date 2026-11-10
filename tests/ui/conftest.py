@@ -24,7 +24,9 @@ import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from aspicioqda.app.attributes import AttributeValueRow
+from aspicioqda.app.document_filters import DocumentFilterOptions
 from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.document_filter import DocumentFilter
 from aspicioqda.domain.ids import AttributeId
 from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.ui.main_window import MainWindow
@@ -84,6 +86,10 @@ class FakePrompts:
     value_edit_hook: Callable[[], None] | None = None
     attribute_confirmations: list[bool] = field(default_factory=list)
     attribute_confirmations_shown: list[tuple[str, str, str]] = field(default_factory=list)
+    #: Stage A7.6: answers to the document filter dialog (a filter; None cancels) and what was offered to it: the
+    #: options (selected values nobody holds any more included) and the filter that was checked at first.
+    filter_choices: list[DocumentFilter | None] = field(default_factory=list)
+    filter_offered: list[tuple[DocumentFilterOptions, DocumentFilter]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -155,6 +161,12 @@ class FakePrompts:
     def confirm_attribute_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
         self.attribute_confirmations_shown.append((title, text, accept_label))
         return self.attribute_confirmations.pop(0) if self.attribute_confirmations else False
+
+    def choose_document_filter(
+        self, parent: QWidget, options: DocumentFilterOptions, current: DocumentFilter
+    ) -> DocumentFilter | None:
+        self.filter_offered.append((options, current))
+        return self.filter_choices.pop(0) if self.filter_choices else None
 
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)

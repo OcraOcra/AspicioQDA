@@ -1,0 +1,111 @@
+{
+ "source": "baseline commit 4c5dba4 (git archive of src)",
+ "sizes": {
+  "1024x576": {
+   "window_minimumSizeHint": [
+    920,
+    571
+   ],
+   "central_minimumSizeHint": [
+    920,
+    517
+   ],
+   "outer_splitter": [
+    902,
+    451
+   ],
+   "inner_splitter": [
+    594,
+    337
+   ],
+   "navigator_left_pane": [
+    258,
+    314
+   ],
+   "right_column": [
+    258,
+    337
+   ],
+   "window_size_after_show": [
+    1024,
+    576
+   ],
+   "text_viewport_width": 434,
+   "requested": [
+    1024,
+    576
+   ]
+  },
+  "1100x520": {
+   "window_minimumSizeHint": [
+    920,
+    571
+   ],
+   "central_minimumSizeHint": [
+    920,
+    517
+   ],
+   "outer_splitter": [
+    902,
+    451
+   ],
+   "inner_splitter": [
+    594,
+    337
+   ],
+   "navigator_left_pane": [
+    258,
+    314
+   ],
+   "right_column": [
+    258,
+    337
+   ],
+   "window_size_after_show": [
+    1100,
+    571
+   ],
+   "text_viewport_width": 510,
+   "requested": [
+    1100,
+    520
+   ]
+  },
+  "1280x720": {
+   "window_minimumSizeHint": [
+    920,
+    571
+   ],
+   "central_minimumSizeHint": [
+    920,
+    517
+   ],
+   "outer_splitter": [
+    902,
+    451
+   ],
+   "inner_splitter": [
+    594,
+    337
+   ],
+   "navigator_left_pane": [
+    258,
+    314
+   ],
+   "right_column": [
+    258,
+    337
+   ],
+   "window_size_after_show": [
+    1280,
+    720
+   ],
+   "text_viewport_width": 690,
+   "requested": [
+    1280,
+    720
+   ]
+  }
+ },
+ "platform_label": "offscreen"
+}

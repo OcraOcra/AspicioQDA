@@ -81,6 +81,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QSizePolicy,
@@ -103,10 +104,12 @@ from aspicioqda.app.attributes import (
     DocumentValuesChange,
 )
 from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
+from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, MatchedCoding, MatchKind
 from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
 from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
@@ -115,6 +118,8 @@ from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
+from aspicioqda.ui.document_list import DocumentList
+from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
@@ -143,6 +148,8 @@ from aspicioqda.ui.worker import (
     LoadDocument,
     LoadDocumentAttributes,
     LoadDocuments,
+    LoadFilteredDocuments,
+    LoadFilterOptions,
     LoadGroups,
     LoadQuotations,
     MigrateAndOpenProject,
@@ -162,6 +169,9 @@ from aspicioqda.ui.worker import (
 ID_ROLE = Qt.ItemDataRole.UserRole
 
 type RequestState = Literal["queued", "running", "completed", "failed", "discarded"]
+#: The state of the document filter (Stage A7.6): ``none`` (nothing restricts the list), ``pending`` (criteria are set
+#: and their answer is on its way), ``ready`` (the answer for the current criteria is shown) or ``failed``.
+type FilterState = Literal["none", "pending", "ready", "failed"]
 #: A success handler; returning ``False`` means the reply was stale and not applied (logged as discarded).
 type SuccessHandler = Callable[[object], bool | None]
 
@@ -246,6 +256,13 @@ class Prompts(Protocol):
 
     def confirm_attribute_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
         """The explicit confirmation before deleting an attribute; ``False`` cancels (nothing changes)."""
+        ...
+
+    def choose_document_filter(
+        self, parent: QWidget, options: DocumentFilterOptions, current: DocumentFilter
+    ) -> DocumentFilter | None:
+        """The document filter chosen from ``options`` (Stage A7.6; ``current`` is what is checked at first), or
+        ``None`` to cancel."""
         ...
 
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
@@ -370,6 +387,12 @@ class QtPrompts:
     def confirm_attribute_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
         return self.confirm_group_action(parent, title, text, accept_label)
 
+    def choose_document_filter(
+        self, parent: QWidget, options: DocumentFilterOptions, current: DocumentFilter
+    ) -> DocumentFilter | None:
+        dialog = DocumentFilterDialog(parent, options, current)
+        return dialog.criteria() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         label, ok = QInputDialog.getItem(
             parent, messages.REMOVE_CODING, messages.CHOOSE_CODING, list(labels), current, False
@@ -429,7 +452,7 @@ class Pending:
 
     request: Request
     on_success: SuccessHandler
-    on_error: Callable[[ErrorInfo], None] | None
+    on_error: Callable[[ErrorInfo], bool | None] | None
     generation: int
     state: RequestState = "queued"
 
@@ -499,6 +522,23 @@ class MainWindow(QMainWindow):
         #: The quotation the user last asked to navigate to: (document id, quotation id). Only the latest request
         #: counts; it is applied once that document is shown from its most recent load.
         self._target: tuple[DocumentId, QuotationId] | None = None
+        #: The document filter (Stage A7.6), session state only: the criteria, their state, the document ids that
+        #: passed (the last accepted answer), which ids the list may show (``None``: all) and the options last loaded
+        #: (for labels). The filter options and the filtered results each have their own request sequence, advanced
+        #: by every request and every clearing, so a reply applies only if it answers the newest request of its
+        #: sequence (and, for results, the criteria that are active); ``_filter_dialog_wanted`` keeps a requested
+        #: dialog alive when a refresh overtakes its options request; ``_filter_results_stale`` says that something
+        #: the filter depends on changed and the results must be asked for again.
+        self._filter: DocumentFilter = EMPTY_FILTER
+        self._filter_state: FilterState = "none"
+        self._filter_matches: frozenset[str] = frozenset()
+        self._visible_ids: frozenset[str] | None = None
+        self._filter_options: DocumentFilterOptions | None = None
+        self._filter_options_seq = 0
+        self._filter_results_seq = 0
+        self._filter_dialog_wanted = False
+        self._filter_results_stale = False
+        self._documents_known = False
 
         self.status_label = QLabel("Sin proyecto abierto")
         self.status_label.setObjectName("projectStatus")
@@ -511,7 +551,7 @@ class MainWindow(QMainWindow):
         self.banner.setObjectName("messageBanner")
         self.banner.setWordWrap(True)
         self.banner_kind = "none"
-        self.documents = QListWidget()
+        self.documents = DocumentList()  # hidden rows can never be chosen with the keyboard (Stage A7.6)
         self.documents.setObjectName("documents")
         self.text_view = QPlainTextEdit()
         self.text_view.setObjectName("documentText")
@@ -568,7 +608,7 @@ class MainWindow(QMainWindow):
             right_layout.addWidget(widget)
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        left_layout.addWidget(QLabel("Documentos"))
+        left_layout.addLayout(self._build_documents_heading())
         left_layout.addWidget(self.documents)
         left_layout.addWidget(QLabel(messages.GROUPS_TITLE))
         left_layout.addWidget(self.groups)
@@ -647,6 +687,10 @@ class MainWindow(QMainWindow):
         ):
             self.groups.addAction(action)
 
+        self.documents.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the keyboard menu key
+        self.documents.addAction(self.action_filter_documents)
+        self.documents.addAction(self.action_clear_filter)
+
         self.documents.currentItemChanged.connect(self._document_selected)
         self.attributes.currentCellChanged.connect(lambda *_args: self._update_actions())
         self.groups.currentItemChanged.connect(self._group_selected)
@@ -692,7 +736,7 @@ class MainWindow(QMainWindow):
         self,
         request: Request,
         on_success: SuccessHandler,
-        on_error: Callable[[ErrorInfo], None] | None = None,
+        on_error: Callable[[ErrorInfo], bool | None] | None = None,
     ) -> int | None:
         """Queue ``request`` for the worker; ``None`` once the window is closing (nothing new is accepted)."""
         if self._closing:
@@ -732,8 +776,7 @@ class MainWindow(QMainWindow):
             if reply.error is None:
                 applied = pending.on_success(reply.value)
             elif pending.on_error is not None:
-                pending.on_error(reply.error)
-                applied = True
+                applied = pending.on_error(reply.error) is not False  # a handler may report an obsolete error
             else:
                 self._show_error(reply.error)
                 applied = True
@@ -806,6 +849,10 @@ class MainWindow(QMainWindow):
         self.action_quote_code.setEnabled(free and is_open and faithful and code is not None and code.is_codable)
         self.author_combo.setEnabled(free and is_open and self.author_combo.count() > 0)
         self.include_subcodes.setEnabled(not self._closing and is_open and code is not None)  # a read
+        readable = not self._closing and is_open  # the filter only reads: allowed while a change is pending
+        self.action_filter_documents.setEnabled(readable)
+        self.action_clear_filter.setEnabled(readable and not self._filter.is_empty)
+        self.filter_button.setEnabled(readable)
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -874,6 +921,7 @@ class MainWindow(QMainWindow):
     def _project_opened(self, value: object) -> None:
         assert isinstance(value, ProjectOpened)
         self._project_open = True
+        self._reset_filter()  # a project always starts unfiltered (the filter is session state)
         self.status_label.setText(f"Proyecto abierto: {value.project_name}")
         notes: list[str] = []
         if value.migration is not None:  # shown only now: migration and every verification have completed
@@ -906,6 +954,7 @@ class MainWindow(QMainWindow):
         self.coded_counts.setText("")
         self._document_names = {}
         self._target = None
+        self._reset_filter()  # criteria, options and results go with the project; replies on their way are obsolete
         for widget in (self.documents, self.document_quotations, self.coded_quotations):
             widget.blockSignals(True)
             widget.clear()
@@ -920,6 +969,7 @@ class MainWindow(QMainWindow):
         self.text_view.setExtraSelections([])
         self.text_view.clear()
         self.status_label.setText("Sin proyecto abierto")
+        self._update_filter_summary()
         self._show("info", "Proyecto cerrado.")
 
     # --- documents -------------------------------------------------------------------------------------------------
@@ -944,6 +994,7 @@ class MainWindow(QMainWindow):
 
     def _reload_documents(self, select: DocumentId | None = None) -> None:
         self._submit(LoadDocuments(), lambda value: self._documents_loaded(value, select))
+        self._filter_inputs_changed()  # a new or changed document may enter or leave an active filter
 
     def _documents_loaded(self, value: object, select: DocumentId | None) -> None:
         assert isinstance(value, tuple)
@@ -955,6 +1006,8 @@ class MainWindow(QMainWindow):
             self._document_names[summary.document_id] = summary.name
             self.documents.addItem(_item(summary.name, summary.document_id))
         self.documents.blockSignals(False)
+        self._documents_known = True
+        self._show_filter_rows()  # the list is always complete; an active filter only hides rows
         if select is not None:
             for row in range(self.documents.count()):
                 if self.documents.item(row).data(ID_ROLE) == select:
@@ -968,6 +1021,7 @@ class MainWindow(QMainWindow):
         self._binding = None  # any earlier selection is stale from now on
         self._document_request = None
         self._quotations = {}
+        self._show_filter_rows()  # the chosen row stays visible; the row that was left may hide again
         self._reload_document_attributes(new_document=True)  # its own request; stale replies are discarded by identity
         self.text_view.setExtraSelections([])
         self.text_view.clear()
@@ -1023,6 +1077,246 @@ class MainWindow(QMainWindow):
             return False  # another document is on screen now
         self._fill_document_quotations(value, select)
         return True
+
+    # --- document filter of the navigator (Stage A7.6) ---------------------------------------------------------------
+
+    def _build_documents_heading(self) -> QHBoxLayout:
+        """The heading of the document list in one row: the title, the one-line filter summary and the **Filtros**
+        button with its menu. No second tool bar and no second button row: the row adds a few pixels of height and
+        no minimum width (the summary is elided and ignores its text for sizing)."""
+        self.action_filter_documents = self._plain_action(messages.FILTER_DOCUMENTS, self.open_filter_dialog)
+        self.action_clear_filter = self._plain_action(messages.CLEAR_FILTERS, self.clear_filters)
+        self.filter_summary = ElidedLabel("")
+        self.filter_summary.setObjectName("filterSummary")
+        self.filter_button = QToolButton()
+        self.filter_button.setObjectName("filterButton")
+        self.filter_button.setText(messages.FILTERS_BUTTON)
+        self.filter_button.setToolTip(messages.FILTERS_BUTTON_HINT)
+        self.filter_button.setAccessibleName(messages.FILTERS_BUTTON)
+        self.filter_button.setAccessibleDescription(messages.FILTERS_BUTTON_HINT)
+        self.filter_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.filter_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.filter_button.setAutoRaise(True)
+        menu = QMenu(self.filter_button)
+        menu.addAction(self.action_filter_documents)
+        menu.addAction(self.action_clear_filter)
+        self.filter_button.setMenu(menu)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(ElidedLabel("Documentos", natural=True))  # shrinkable: the row adds no minimum width
+        row.addWidget(self.filter_summary, 1)
+        row.addWidget(self.filter_button)
+        return row
+
+    def _reset_filter(self) -> None:
+        """No criteria, no options, no results; every filter reply still on its way becomes obsolete."""
+        self._filter = EMPTY_FILTER
+        self._filter_state = "none"
+        self._filter_matches = frozenset()
+        self._visible_ids = None
+        self._filter_options = None
+        self._filter_options_seq += 1
+        self._filter_results_seq += 1
+        self._filter_dialog_wanted = False
+        self._filter_results_stale = False
+        self._documents_known = False
+        self._update_filter_summary()
+
+    def clear_filters(self) -> None:
+        """Remove every criterion: the whole list is shown again. Nothing is asked of the worker."""
+        if self._closing or not self._project_open or self._filter.is_empty:
+            return
+        self._apply_filter(EMPTY_FILTER)
+
+    def open_filter_dialog(self) -> None:
+        """Ask for the options as they are stored now, then let the person choose (Stage A7.6). A read: allowed while a
+        change is pending. The dialog survives a refresh that overtakes its options request."""
+        if self._closing or not self._project_open:
+            return
+        self._filter_dialog_wanted = True
+        self._request_filter_options()
+
+    def _request_filter_options(self) -> None:
+        self._filter_options_seq += 1
+        seq = self._filter_options_seq  # this request's identity
+        self._submit(
+            LoadFilterOptions(),
+            lambda value: self._filter_options_loaded(seq, value),
+            lambda error: self._filter_options_failed(seq, error),
+        )
+
+    def _filter_options_loaded(self, seq: int, value: object) -> bool:
+        if seq != self._filter_options_seq or not self._project_open:
+            return False  # a newer request exists (or the project was closed): this reply is obsolete
+        assert isinstance(value, DocumentFilterOptions)
+        previous, self._filter_options = self._filter_options, value
+        pruned = self._filter.restricted_to(value.group_ids, value.attribute_ids)
+        if pruned != self._filter:  # a referenced group or attribute is gone: remove its condition, explicitly
+            self._announce_removed_conditions(previous or value, self._filter, pruned)
+            self._apply_filter(pruned)
+        elif self._filter_results_stale:
+            self._apply_filter(self._filter)  # something the filter depends on changed: ask again, once
+        self._update_filter_summary()  # names may have changed
+        if self._filter_dialog_wanted:
+            self._filter_dialog_wanted = False
+            self._choose_filter(value)
+        return True
+
+    def _filter_options_failed(self, seq: int, error: ErrorInfo) -> bool | None:
+        if seq != self._filter_options_seq:
+            return False
+        self._filter_dialog_wanted = False
+        if not self._filter.is_empty and self._filter_results_stale:
+            self._set_filter_failed()  # the refresh the filter needed did not happen: do not pretend it did
+        self._show("error" if error.category == "internal" else "refusal", messages.filter_error_text(error))
+        return None
+
+    def _choose_filter(self, options: DocumentFilterOptions) -> None:
+        """Show the dialog for fresh options (with a selected value that nobody holds any more listed at count 0)."""
+        generation = self._generation
+        offered = include_selected(options, self._filter)
+        chosen = self.prompts.choose_document_filter(self, offered, self._filter)
+        if chosen is None or self._closing or not self._project_open or generation != self._generation:
+            return  # cancelled, or the project changed while the dialog was open
+        if chosen != self._filter or self._filter_state == "failed":  # the same criteria again retries a failed one
+            self._apply_filter(chosen)
+
+    def _announce_removed_conditions(
+        self, known: DocumentFilterOptions, before: DocumentFilter, after: DocumentFilter
+    ) -> None:
+        groups = {group.group_id: group.name for group in known.groups}
+        attributes = {attribute.attribute_id: attribute.name for attribute in known.attributes}
+        removed: list[str] = []
+        for group_id in sorted(before.group_ids - after.group_ids):
+            name = groups.get(group_id)
+            removed.append(f"el grupo \u00ab{name}\u00bb" if name is not None else "un grupo")
+        for attribute_id in before.attribute_ids:
+            if attribute_id not in after.attribute_ids:
+                name = attributes.get(attribute_id)
+                removed.append(f"el atributo \u00ab{name}\u00bb" if name is not None else "un atributo")
+        current = self.banner.text() if self.banner_kind in ("info", "none") else ""
+        self._show("info", f"{current} {messages.filter_removed_text(removed)}".strip())
+
+    def _apply_filter(self, criteria: DocumentFilter) -> None:
+        """Make ``criteria`` the active filter. An empty one restricts nothing and asks for nothing; any other asks for
+        its results. Every call advances the results sequence, so the answer to an earlier call is obsolete."""
+        self._filter = criteria
+        self._filter_results_seq += 1
+        seq = self._filter_results_seq  # this request's identity
+        self._filter_results_stale = False
+        if criteria.is_empty:
+            self._filter_state = "none"
+            self._filter_matches = frozenset()
+            self._visible_ids = None
+            self._show_filter_rows()
+            self._update_actions()
+            return
+        self._filter_state = "pending"  # the rows stay as they are until the answer arrives
+        self._update_filter_summary()
+        self._update_actions()
+        self._submit(
+            LoadFilteredDocuments(criteria),
+            lambda value: self._filter_results_loaded(seq, criteria, value),
+            lambda error: self._filter_results_failed(seq, criteria, error),
+        )
+
+    def _filter_inputs_changed(self) -> None:
+        """Groups, memberships, attributes, values or documents changed: an active filter must be recomputed. Nothing
+        is asked while no filter is active. The options come first (they remove conditions whose group or attribute is
+        gone), then the results are asked for once."""
+        if self._filter.is_empty or not self._project_open or self._closing:
+            return
+        self._filter_results_stale = True
+        self._filter_state = "pending"
+        self._update_filter_summary()
+        self._request_filter_options()
+
+    def _filter_current(self, seq: int, criteria: DocumentFilter) -> bool:
+        return (
+            seq == self._filter_results_seq
+            and criteria == self._filter
+            and self._project_open
+            and not self._filter.is_empty
+        )
+
+    def _filter_results_loaded(self, seq: int, criteria: DocumentFilter, value: object) -> bool:
+        if not self._filter_current(seq, criteria):
+            return False  # not the newest request, other criteria are active now, or the project is closed
+        assert isinstance(value, FilteredDocuments)
+        self._filter_state = "ready"
+        self._filter_matches = frozenset(value.document_ids)
+        self._visible_ids = self._filter_matches
+        self._show_filter_rows()
+        self._update_actions()
+        return True
+
+    def _filter_results_failed(self, seq: int, criteria: DocumentFilter, error: ErrorInfo) -> bool | None:
+        if not self._filter_current(seq, criteria):
+            return False
+        self._set_filter_failed()
+        self._show("error" if error.category == "internal" else "refusal", messages.filter_error_text(error))
+        if error.code == "REFERENCE_NOT_FOUND":
+            self._request_filter_options()  # the options tell which group or attribute is gone; it is then removed
+        return None
+
+    def _set_filter_failed(self) -> None:
+        """The current criteria could not be applied: nothing is shown as if it were filtered, and nothing as if it
+        were not (every row hides except the open document)."""
+        self._filter_state = "failed"
+        self._filter_matches = frozenset()
+        self._visible_ids = frozenset()
+        self._show_filter_rows()
+        self._update_actions()
+
+    def _show_filter_rows(self) -> None:
+        """Show or hide the rows of the (always complete) document list. A row shows if it passed the filter; the open
+        document always shows, and when the filter is ready and it did not pass it is marked **Fuera del filtro** (it
+        is not counted). Hidden rows are never removed, so every project document stays reachable."""
+        current = self._selected_id(self.documents)
+        self.documents.blockSignals(True)
+        for row in range(self.documents.count()):
+            item = self.documents.item(row)
+            document_id = str(item.data(ID_ROLE))
+            passed = self._visible_ids is None or document_id in self._visible_ids
+            outside = not passed and document_id == current and self._filter_state == "ready"
+            label = messages.document_row_label(self._document_names.get(document_id, item.text()), outside=outside)
+            if item.text() != label:
+                item.setText(label)
+            item.setToolTip(messages.OUTSIDE_FILTER_TIP if outside else "")
+            self.documents.setRowHidden(row, not (passed or document_id == current))
+        self.documents.blockSignals(False)
+        self._update_filter_summary()
+
+    def _filter_description(self) -> str:
+        """The active criteria in words (the summary's tooltip): names come from the options last loaded, so a renamed
+        group or attribute shows its new name."""
+        options = self._filter_options
+        if options is None or self._filter.is_empty:
+            return ""
+        groups = {group.group_id: group.name for group in options.groups}
+        attributes = {attribute.attribute_id: attribute for attribute in options.attributes}
+        parts: list[str] = []
+        names = sorted(groups.get(group_id, "?") for group_id in self._filter.group_ids)
+        if names:
+            parts.append(f"Grupos: {', '.join(names)}")
+        for condition in self._filter.conditions:
+            attribute = attributes.get(condition.attribute_id)
+            kind = str(attribute.value_type) if attribute is not None else "text"
+            shown = sorted(messages.attribute_value_display(kind, value) for value in condition.values)
+            if condition.include_missing:
+                shown.append(messages.NO_VALUE_CHECK)
+            parts.append(f"{attribute.name if attribute is not None else '?'}: {', '.join(shown)}")
+        return "; ".join(parts)
+
+    def _update_filter_summary(self) -> None:
+        """One line above the list: no filter, active with matches, active with none, updating, failed, or a project
+        without documents (nothing while the project or its document list is not there yet)."""
+        if not self._project_open or not self._documents_known:
+            self.filter_summary.set_content("", "")
+            return
+        text = messages.filter_summary_text(self._filter_state, len(self._filter_matches), len(self._document_names))
+        full = messages.filter_summary_tooltip(self._filter_state, len(self._filter_matches), len(self._document_names))
+        self.filter_summary.set_content(text, self._filter_description(), full)
 
     # --- highlights and navigation (stored anchors only) -----------------------------------------------------------
 
@@ -1355,6 +1649,7 @@ class MainWindow(QMainWindow):
             lambda value: self._groups_loaded(seq, keep, value),
             lambda error: self._groups_failed(seq, error),
         )
+        self._filter_inputs_changed()  # memberships, names or the groups themselves changed
 
     def _groups_loaded(self, seq: int, keep: str | None, value: object) -> bool:
         if seq != self._groups_seq:
@@ -1662,6 +1957,7 @@ class MainWindow(QMainWindow):
             lambda value: self._attributes_loaded(seq, keep, value),
             lambda error: self._attributes_failed(seq, error),
         )
+        self._filter_inputs_changed()  # values, names or the attributes themselves changed
 
     def _attributes_loaded(self, seq: int, keep: str | None, value: object) -> bool:
         if seq != self._attributes_seq:

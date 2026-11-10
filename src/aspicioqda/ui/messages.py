@@ -6,6 +6,7 @@ internal errors (unexpected; reported as such). A partial success is reported as
 saved stays saved when applying a code to it fails afterwards, and the text says so (the two are separate changes).
 """
 
+import unicodedata
 from typing import Final, Protocol
 
 from aspicioqda.app.session import BackupWarning
@@ -758,3 +759,140 @@ def attribute_error_text(error: ErrorInfoLike, reason: str | None, *, context: s
     else:
         text = generic
     return f"{text} ({code})"
+
+
+# --- document filters of the Documentos navigator (Stage A7.6) -------------------------------------------------------
+
+FILTERS_BUTTON: Final = "Filtros"
+FILTERS_BUTTON_HINT: Final = (
+    "Filtrar la lista de documentos por grupo o atributo. El filtro solo vale para esta sesi\u00f3n."
+)
+FILTER_DOCUMENTS: Final = "Filtrar documentos\u2026"
+CLEAR_FILTERS: Final = "Quitar filtros"
+OUTSIDE_FILTER: Final = "Fuera del filtro"
+OUTSIDE_FILTER_TIP: Final = (
+    "Este documento est\u00e1 abierto pero no cumple el filtro. Se oculta de la lista al abrir otro documento."
+)
+FILTER_NO_DOCUMENTS: Final = "Sin documentos"
+FILTER_NO_DOCUMENTS_LONG: Final = "El proyecto no tiene documentos."
+FILTER_UPDATING: Final = "Filtro: actualizando\u2026"
+FILTER_FAILED: Final = "No se pudo aplicar el filtro; la lista no est\u00e1 filtrada."
+FILTER_FAILED_SHORT: Final = "Filtro: error"
+FILTER_CHOICES_ACCESSIBLE: Final = "Opciones del filtro de documentos"
+
+FILTER_DIALOG_TITLE: Final = "Filtrar documentos"
+FILTER_DIALOG_EXPLANATION: Final = (
+    "Se muestran los documentos que cumplen todo lo marcado. Grupos: basta con pertenecer a uno de los marcados (O). "
+    "Dentro de un atributo basta con uno de sus valores marcados, o \u00abSin valor\u00bb (O). "
+    "Los grupos y cada atributo con valores marcados se combinan todos a la vez (Y). "
+    "La comparaci\u00f3n es exacta: distingue may\u00fasculas, tildes, espacios y formas Unicode."
+)
+FILTER_GROUPS_SECTION: Final = "Grupos de documentos"
+FILTER_ATTRIBUTES_SECTION: Final = "Atributos"
+FILTER_NO_GROUPS: Final = "No hay grupos."
+FILTER_NO_ATTRIBUTES: Final = "No hay atributos."
+FILTER_APPLY: Final = "Aplicar"
+FILTER_CANCEL: Final = "Cancelar"
+FILTER_CLEAR_ALL: Final = "Quitar todos"
+FILTER_MISSING_TIP: Final = "Documentos que no tienen ning\u00fan valor para este atributo."
+FILTER_ZERO_COUNT_TIP: Final = "Ning\u00fan documento tiene hoy este valor; puede desmarcarlo."
+
+
+def filter_group_label(name: str, members: int) -> str:
+    return f"{name} ({members})"
+
+
+def filter_attribute_section(name: str, kind: str) -> str:
+    return f"{name} \u2014 {attribute_type_label(kind)}"
+
+
+def filter_missing_label(count: int) -> str:
+    return f"{NO_VALUE_CHECK} ({count})"
+
+
+def _is_special(char: str) -> bool:
+    """A character that tells two look-alike texts apart: anything outside ASCII, and every white-space or
+    non-printable character (an ordinary space included, since a trailing one is invisible)."""
+    return ord(char) > 127 or char.isspace() or not char.isprintable()
+
+
+def codepoints_text(value: str, limit: int = 6) -> str:
+    """How a text is told apart from a look-alike: its special code points with their 1-based position (``U+0301@5``:
+    anything outside ASCII and every white-space or control character) and its length in characters (code points),
+    e.g. ``U+0301@5; 5 car.``; a text with nothing special shows only its length. At most ``limit`` special code points
+    are listed, then an ellipsis. Display only: the stored text is never changed or normalized."""
+    special = [f"U+{ord(char):04X}@{position}" for position, char in enumerate(value, 1) if _is_special(char)]
+    listed = " ".join(special[:limit]) + ("\u2026" if len(special) > limit else "")
+    length = f"{len(value)} car."
+    return f"{listed}; {length}" if listed else length
+
+
+def has_invisible_text(value: str) -> bool:
+    """Whether a text has characters a person cannot see or tell apart: leading or trailing white space, control or
+    format characters, white space other than an ordinary space, a line break."""
+    if value != value.strip():
+        return True
+    return any(
+        unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"} or (unicodedata.category(char) == "Zs" and char != " ")
+        for char in value
+    )
+
+
+def filter_value_label(kind: str, value: str, count: int, ambiguous: bool) -> str:
+    """One stored value as a choice: how it reads, the number of documents (``0`` for a selected value nobody holds any
+    more), and for a text that looks like another choice or hides characters, its code points."""
+    shown = attribute_value_display(kind, value)
+    if kind == "text" and (ambiguous or has_invisible_text(value)):
+        shown = f"{shown} [{codepoints_text(value)}]"
+    return f"{shown} ({count})"
+
+
+def document_row_label(name: str, *, outside: bool) -> str:
+    return f"{name} \u2014 {OUTSIDE_FILTER}" if outside else name
+
+
+def filter_summary_text(state: str, matched: int, total: int) -> str:
+    """The short line above the document list (it must fit a narrow navigator): ``Sin filtros (12)``,
+    ``Filtro: 3 de 12``, ``Filtro: 0 de 12``, ``Filtro: actualizando...``, ``Filtro: error`` or ``Sin documentos``.
+    The full sentence is ``filter_summary_tooltip``."""
+    if total == 0:
+        return FILTER_NO_DOCUMENTS
+    if state == "none":
+        return f"Sin filtros ({total})"
+    if state == "pending":
+        return FILTER_UPDATING
+    if state == "failed":
+        return FILTER_FAILED_SHORT
+    return f"Filtro: {matched} de {total}"
+
+
+def filter_summary_tooltip(state: str, matched: int, total: int) -> str:
+    """The same line as a whole sentence (the summary's tooltip and accessible name)."""
+    if total == 0:
+        return FILTER_NO_DOCUMENTS_LONG
+    if state == "none":
+        return f"Sin filtros ({_count(total, 'documento', 'documentos')})"
+    if state == "pending":
+        return FILTER_UPDATING
+    if state == "failed":
+        return FILTER_FAILED
+    if matched == 0:
+        return f"Filtro activo: ning\u00fan documento coincide (0 de {_count(total, 'documento', 'documentos')})"
+    return f"Filtro activo: {matched} de {_count(total, 'documento', 'documentos')}"
+
+
+def filter_removed_text(removed: list[str]) -> str:
+    """The sentence that tells the researcher which conditions were taken out of the filter because the group or
+    attribute they referred to no longer exists."""
+    if len(removed) == 1:
+        return f"Se quit\u00f3 del filtro {removed[0]}, que ya no existe. Se actualiz\u00f3 la lista."
+    return f"Se quitaron del filtro {', '.join(removed)}, que ya no existen. Se actualiz\u00f3 la lista."
+
+
+def filter_error_text(error: ErrorInfoLike) -> str:
+    """A Spanish sentence for a filter that could not be applied, with the stable code for support."""
+    if error.code == "REFERENCE_NOT_FOUND":
+        text = "El filtro usa un grupo o un atributo que ya no existe. Se est\u00e1 actualizando."
+    else:
+        text = CODES.get(error.code, "No se pudo completar la operaci\u00f3n.")
+    return f"No se pudo aplicar el filtro; la lista no est\u00e1 filtrada. {text} ({error.code})"

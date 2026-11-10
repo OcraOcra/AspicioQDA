@@ -1008,6 +1008,67 @@ def list_document_attribute_values(q: Reader, document_id: DocumentId) -> list[D
     return [_load("document_attribute_value", row, _attribute_value) for row in rows]
 
 
+def list_attribute_values(
+    q: Reader, attribute_ids: Sequence[AttributeId], *, chunk: int | None = None
+) -> list[DocumentAttributeValue]:
+    """Every stored value of the listed attributes (each row once), ordered by attribute id then document id (A7.6).
+
+    A read-only batch for the document filter: ids are read in chunks as in ``list_codings_for_codes`` and the merged
+    rows are ordered afterwards, so the result is the same however the ids are split. Each row is validated while it
+    loads (the canonical value of its type); an unknown attribute contributes nothing."""
+    found: list[DocumentAttributeValue] = []
+    for ids in _chunked(attribute_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT {_VALUE_COLUMNS} FROM document_attribute_value WHERE attribute_id IN ({_placeholders(len(ids))})",
+            tuple(ids),
+        )
+        found.extend(_load("document_attribute_value", row, _attribute_value) for row in rows)
+    found.sort(key=lambda value: (value.attribute_id, value.document_id))
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class AttributeValueCount:
+    """One distinct stored value of an attribute and how many documents hold it."""
+
+    attribute_id: AttributeId
+    value_type: str
+    value: str
+    count: int
+
+
+def list_attribute_value_counts(q: Reader) -> list[AttributeValueCount]:
+    """The distinct stored values of every attribute with their document counts, ordered by attribute id then value
+    (exact UTF-8 byte order, which is code-point order; NFC and NFD spellings are different values) (A7.6).
+
+    Read-only. Each distinct value is validated as the canonical text of its type, so a damaged row fails closed
+    (``INVALID_STORED_RECORD``, ids only) instead of being offered as a choice."""
+    rows = _reader(q).query(
+        "SELECT attribute_id, value_type, value, count(*) FROM document_attribute_value"
+        " GROUP BY attribute_id, value_type, value ORDER BY attribute_id, value"
+    )
+    counts: list[AttributeValueCount] = []
+    for row in rows:
+        try:
+            check_canonical(row[1], row[2])
+            if type(row[3]) is not int or row[3] < 1:
+                raise ValueError("count")
+        except ValidationError as exc:
+            raise IntegrityError(
+                ErrorCode.INVALID_STORED_RECORD,
+                entity_ids=_ids(row[0]),
+                detail={"entity": "document_attribute_value", **{k: v for k, v in exc.detail.items() if k == "reason"}},
+            ) from None
+        except TypeError, ValueError:
+            raise IntegrityError(
+                ErrorCode.INVALID_STORED_RECORD,
+                entity_ids=_ids(row[0]),
+                detail={"entity": "document_attribute_value", "reason": "malformed"},
+            ) from None
+        counts.append(AttributeValueCount(AttributeId(row[0]), row[1], row[2], row[3]))
+    return counts
+
+
 def check_attribute_change(q: Reader, attribute: Attribute) -> Attribute:
     """Why ``attribute`` (a changed version of a stored definition) cannot be written, raised as a typed error; else
     the stored definition. Only the name and the description may differ: the id, the value type (immutable, also while

@@ -45,6 +45,7 @@ from aspicioqda.app.commands import (
     move_code,
     remove_coding,
 )
+from aspicioqda.app.document_filters import document_filter_options, filter_documents
 from aspicioqda.app.groups import (
     DocumentGroupView,
     create_document_group,
@@ -77,6 +78,7 @@ from aspicioqda.app.session import (
     SessionRefused,
 )
 from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.document_filter import DocumentFilter
 from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
 from aspicioqda.domain.ids import (
     AttributeId,
@@ -284,6 +286,20 @@ class SetDocumentAttributes:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadFilterOptions:
+    """What the document filter can offer: groups and attribute values with counts (Stage A7.6); a read in one
+    transaction."""
+
+
+@dataclass(frozen=True, slots=True)
+class LoadFilteredDocuments:
+    """The documents that pass ``criteria`` (Stage A7.6); a read in one transaction. The reply carries the criteria it
+    answers, so the window can check it against the filter that is active when the reply arrives."""
+
+    criteria: DocumentFilter
+
+
+@dataclass(frozen=True, slots=True)
 class LoadAuthors:
     pass
 
@@ -343,6 +359,8 @@ type Request = (
     | EditAttribute
     | DeleteAttribute
     | SetDocumentAttributes
+    | LoadFilterOptions
+    | LoadFilteredDocuments
     | LoadAuthors
     | SelectAuthor
     | AddAuthor
@@ -623,6 +641,10 @@ class SessionWorker(QThread):
                     expected_values=request.expected_values,
                     changes=request.changes,
                 )
+            case LoadFilterOptions():
+                return document_filter_options(self._require())
+            case LoadFilteredDocuments():
+                return filter_documents(self._require(), request.criteria)
             case LoadAuthors():
                 return list_authors(self._require())
             case SelectAuthor():

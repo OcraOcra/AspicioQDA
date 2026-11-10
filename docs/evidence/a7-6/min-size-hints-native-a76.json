@@ -1,0 +1,111 @@
+{
+ "source": "working tree of this change",
+ "sizes": {
+  "1024x576": {
+   "window_minimumSizeHint": [
+    473,
+    571
+   ],
+   "central_minimumSizeHint": [
+    473,
+    519
+   ],
+   "outer_splitter": [
+    455,
+    444
+   ],
+   "inner_splitter": [
+    376,
+    329
+   ],
+   "navigator_left_pane": [
+    153,
+    303
+   ],
+   "right_column": [
+    155,
+    329
+   ],
+   "window_size_after_show": [
+    1024,
+    576
+   ],
+   "text_viewport_width": 432,
+   "requested": [
+    1024,
+    576
+   ]
+  },
+  "1100x520": {
+   "window_minimumSizeHint": [
+    473,
+    571
+   ],
+   "central_minimumSizeHint": [
+    473,
+    519
+   ],
+   "outer_splitter": [
+    455,
+    444
+   ],
+   "inner_splitter": [
+    376,
+    329
+   ],
+   "navigator_left_pane": [
+    153,
+    303
+   ],
+   "right_column": [
+    155,
+    329
+   ],
+   "window_size_after_show": [
+    1100,
+    571
+   ],
+   "text_viewport_width": 508,
+   "requested": [
+    1100,
+    520
+   ]
+  },
+  "1280x720": {
+   "window_minimumSizeHint": [
+    473,
+    571
+   ],
+   "central_minimumSizeHint": [
+    473,
+    519
+   ],
+   "outer_splitter": [
+    455,
+    444
+   ],
+   "inner_splitter": [
+    376,
+    329
+   ],
+   "navigator_left_pane": [
+    153,
+    303
+   ],
+   "right_column": [
+    155,
+    329
+   ],
+   "window_size_after_show": [
+    1280,
+    720
+   ],
+   "text_viewport_width": 688,
+   "requested": [
+    1280,
+    720
+   ]
+  }
+ },
+ "platform_label": "windows"
+}

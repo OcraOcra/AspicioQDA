@@ -1,0 +1,217 @@
+{
+ "platform": "windows",
+ "checks": {
+  "native_platform": true,
+  "unfiltered_summary": true,
+  "all_rows_visible": true,
+  "filter_button_and_menu": true,
+  "clear_disabled_without_filter": true,
+  "dialog_lists_groups_with_counts": true,
+  "dialog_lists_long_group": true,
+  "dialog_has_sin_valor_for_every_attribute": true,
+  "nfc_and_nfd_are_separate_choices_with_code_points": true,
+  "trailing_space_and_nbsp_are_marked": true,
+  "numbers_read_with_a_decimal_comma": true,
+  "dates_read_dd_mm_aaaa": true,
+  "booleans_read_si_no": true,
+  "group_filter_matches_oracle": true,
+  "group_filter_count_in_summary": true,
+  "geometry_stable_group_filter": true,
+  "clear_restores_every_row": true,
+  "attribute_filter_matches_oracle": true,
+  "geometry_stable_attribute_filter": true,
+  "excluded_open_document_is_marked_in_text": true,
+  "excluded_open_document_not_counted": true,
+  "excluded_row_hides_again": true,
+  "geometry_stable_after_navigation": true,
+  "cancel_keeps_the_filter": true,
+  "empty_result_state": true,
+  "geometry_stable_empty_result": true,
+  "number_filter_matches_oracle": true,
+  "value_really_cleared": true,
+  "vanished_value_keeps_the_selection": true,
+  "vanished_value_matches_nothing": true,
+  "zero_count_value_listed_selected": true,
+  "no_script_failures": true,
+  "worker_finished_and_lock_free": true
+ },
+ "geometry": {
+  "after open": [
+   1280,
+   720,
+   688
+  ],
+  "group filter": [
+   1280,
+   720,
+   688
+  ],
+  "attribute filter": [
+   1280,
+   720,
+   688
+  ],
+  "after navigation": [
+   1280,
+   720,
+   688
+  ],
+  "empty result": [
+   1280,
+   720,
+   688
+  ],
+  "narrow requested 900x560": [
+   900,
+   571,
+   308
+  ]
+ },
+ "texts": {
+  "summary_unfiltered": "Sin filtros (6)",
+  "summary_shown_unfiltered": "Sin filtros (6)",
+  "summary_group": "Filtro: 3 de 6",
+  "tooltip_group": "Filtro activo: 3 de 6 documentos \u2014 Grupos: Norte",
+  "summary_attribute": "Filtro: 2 de 6",
+  "tooltip_attribute": "Filtro activo: 2 de 6 documentos \u2014 Sector: Educacio\u0301n, Salud, Sin valor",
+  "summary_narrow_text": "Filtro: 2 de 6",
+  "summary_narrow_shown": "Filtro: 2 de 6",
+  "summary_narrow_width": 116
+ },
+ "dialog_labels": [
+  "Municipio de la regi\u00f3n norte \u2014 muestra \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (segunda fase de estudio) (2)",
+  "Norte (3)",
+  "Sur (2)",
+  "Vac\u00edo (0)",
+  "Sin valor (4)",
+  "S\u00ed (1)",
+  "No (1)",
+  "Sin valor (2)",
+  "-2,5 (1)",
+  "10 (1)",
+  "12345678901234567890,12345678 (1)",
+  "12345678901234567890,12345679 (1)",
+  "Sin valor (3)",
+  "01/01/0001 (1)",
+  "07/11/2026 (1)",
+  "08/11/2026 (1)",
+  "Sin valor (4)",
+  "alto (1)",
+  "bajo (1)",
+  "Sin valor (0)",
+  "Educacio\u0301n [U+0301@9; 10 car.] (1)",
+  "Educaci\u00f3n [U+00F3@8; 9 car.] (1)",
+  "Salud [5 car.] (1)",
+  "Salud  [U+0020@6; 6 car.] (1)",
+  "Sector p\u00fablico [U+0020@7 U+00FA@9; 14 car.] (1)",
+  "Sector\u00a0p\u00fablico [U+00A0@7 U+00FA@9; 14 car.] (1)"
+ ],
+ "dialog_size_03-dialog-unfiltered": [
+  540,
+  560
+ ],
+ "dialog_labels_explanation": "Se muestran los documentos que cumplen todo lo marcado. Grupos: basta con pertenecer a uno de los marcados (O). Dentro de un atributo basta con uno de sus valores marcados, o \u00abSin valor\u00bb (O). Los grupos y cada atributo con valores marcados se combinan todos a la vez (Y). La comparaci\u00f3n es exacta: distingue may\u00fasculas, tildes, espacios y formas Unicode.",
+ "dialog_size_04-dialog-group-selected": [
+  540,
+  560
+ ],
+ "dialog_size_07-dialog-attribute-selected": [
+  540,
+  560
+ ],
+ "dialog_labels_selected": [
+  "Municipio de la regi\u00f3n norte \u2014 muestra \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (segunda fase de estudio) (2)",
+  "Norte (3)",
+  "Sur (2)",
+  "Vac\u00edo (0)",
+  "Sin valor (4)",
+  "S\u00ed (1)",
+  "No (1)",
+  "Sin valor (2)",
+  "-2,5 (1)",
+  "10 (1)",
+  "12345678901234567890,12345678 (1)",
+  "12345678901234567890,12345679 (1)",
+  "Sin valor (3)",
+  "01/01/0001 (1)",
+  "07/11/2026 (1)",
+  "08/11/2026 (1)",
+  "Sin valor (4)",
+  "alto (1)",
+  "bajo (1)",
+  "Sin valor (0)",
+  "Educacio\u0301n [U+0301@9; 10 car.] (1)",
+  "Educaci\u00f3n [U+00F3@8; 9 car.] (1)",
+  "Salud [5 car.] (1)",
+  "Salud  [U+0020@6; 6 car.] (1)",
+  "Sector p\u00fablico [U+0020@7 U+00FA@9; 14 car.] (1)",
+  "Sector\u00a0p\u00fablico [U+00A0@7 U+00FA@9; 14 car.] (1)"
+ ],
+ "dialog_size_10-dialog-with-selection": [
+  540,
+  560
+ ],
+ "dialog_labels_selected_explanation": "Se muestran los documentos que cumplen todo lo marcado. Grupos: basta con pertenecer a uno de los marcados (O). Dentro de un atributo basta con uno de sus valores marcados, o \u00abSin valor\u00bb (O). Los grupos y cada atributo con valores marcados se combinan todos a la vez (Y). La comparaci\u00f3n es exacta: distingue may\u00fasculas, tildes, espacios y formas Unicode.",
+ "dialog_size_11-dialog-empty-group": [
+  540,
+  560
+ ],
+ "debug_empty": [
+  "Filtro: 0 de 6",
+  [
+   "Entrevista 01 \u2014 Fuera del filtro"
+  ],
+  "ready"
+ ],
+ "dialog_size_17-dialog-number-selected": [
+  540,
+  560
+ ],
+ "debug_number": [
+  "Filtro: 1 de 6",
+  [
+   "Entrevista 01 \u2014 Fuera del filtro",
+   "Entrevista 04"
+  ],
+  "ready",
+  "DocumentFilter(group_ids=frozenset(), conditions=(AttributeCondition(attribute_id='cf25bc21-6d8d-4118-bb36-2b32a57a2124', values=frozenset({'10'}), include_missing=False),))"
+ ],
+ "dialog_labels_zero_count": [
+  "Municipio de la regi\u00f3n norte \u2014 muestra \ud83d\udc69\u200d\ud83d\udcbb cafe\u0301 (segunda fase de estudio) (2)",
+  "Norte (3)",
+  "Sur (2)",
+  "Vac\u00edo (0)",
+  "Sin valor (4)",
+  "S\u00ed (1)",
+  "No (1)",
+  "Sin valor (3)",
+  "-2,5 (1)",
+  "10 (0)",
+  "12345678901234567890,12345678 (1)",
+  "12345678901234567890,12345679 (1)",
+  "Sin valor (3)",
+  "01/01/0001 (1)",
+  "07/11/2026 (1)",
+  "08/11/2026 (1)",
+  "Sin valor (4)",
+  "alto (1)",
+  "bajo (1)",
+  "Sin valor (0)",
+  "Educacio\u0301n [U+0301@9; 10 car.] (1)",
+  "Educaci\u00f3n [U+00F3@8; 9 car.] (1)",
+  "Salud [5 car.] (1)",
+  "Salud  [U+0020@6; 6 car.] (1)",
+  "Sector p\u00fablico [U+0020@7 U+00FA@9; 14 car.] (1)",
+  "Sector\u00a0p\u00fablico [U+00A0@7 U+00FA@9; 14 car.] (1)"
+ ],
+ "dialog_size_18-dialog-zero-count-value": [
+  540,
+  560
+ ],
+ "dialog_labels_zero_count_explanation": "Se muestran los documentos que cumplen todo lo marcado. Grupos: basta con pertenecer a uno de los marcados (O). Dentro de un atributo basta con uno de sus valores marcados, o \u00abSin valor\u00bb (O). Los grupos y cada atributo con valores marcados se combinan todos a la vez (Y). La comparaci\u00f3n es exacta: distingue may\u00fasculas, tildes, espacios y formas Unicode.",
+ "dialog_size_14-dialog-long-group-narrow": [
+  540,
+  560
+ ],
+ "failures": []
+}
