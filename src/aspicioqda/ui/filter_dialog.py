@@ -8,11 +8,17 @@ this dialog shows is a convenience, never the guarantee. A value no document hol
 space, trailing spaces...) are listed as separate choices and get their code points in the label; nothing is
 normalized.
 
+``RetrievalFilterDialog`` (Stage A9.2b) is the same dialog with a **Documentos** section in front: it takes the
+``RetrievalFilterOptions`` and the ``RetrievalFilter`` the window holds and returns a new ``RetrievalFilter``. The
+groups and attributes are the A7.6 dialog's own (no second implementation of "Sin valor", canonical values or look-alike
+labels). It is session-only and standalone: it reads and writes nothing, knows no window and no navigator filter, and
+leaves the criteria it was given unchanged whether the person applies or cancels.
+
 ``ElidedLabel`` is the compact summary line: one line of constant height whose long text is cut with an ellipsis at the
 right edge and never widens the window (the full text is its tooltip and accessible name).
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from functools import cmp_to_key
 from typing import Final
 
@@ -30,9 +36,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from aspicioqda.app.document_filters import DocumentFilterOptions, ambiguous_values
+from aspicioqda.app.document_filters import DocumentFilterOptions, ambiguous_values, include_selected
+from aspicioqda.app.retrieval import DocumentChoice, RetrievalFilterOptions
 from aspicioqda.domain.document_filter import AttributeCondition, DocumentFilter
-from aspicioqda.domain.ids import AttributeId, DocumentGroupId
+from aspicioqda.domain.ids import AttributeId, DocumentGroupId, DocumentId
+from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.ui import messages
 
 #: Item data of a choice: ``("group", id)``, ``("value", attribute id, value)`` or ``("missing", attribute id)``.
@@ -118,6 +126,7 @@ class DocumentFilterDialog(QDialog):
         explanation = QLabel(messages.FILTER_DIALOG_EXPLANATION)
         explanation.setObjectName("filterExplanation")
         explanation.setWordWrap(True)
+        self.explanation = explanation
         self.tree = QTreeWidget()
         self.tree.setObjectName("filterChoices")
         self.tree.setHeaderHidden(True)
@@ -248,7 +257,7 @@ class DocumentFilterDialog(QDialog):
                 groups.add(DocumentGroupId(data[1]))
             elif data[0] == "value":
                 values.setdefault(AttributeId(data[1]), set()).add(data[2])
-            else:
+            elif data[0] == "missing":  # any other kind belongs to a subclass (the retrieval dialog's documents)
                 missing.add(AttributeId(data[1]))
         conditions = [
             AttributeCondition(attribute_id, frozenset(values.get(attribute_id, ())), attribute_id in missing)
@@ -264,3 +273,149 @@ class DocumentFilterDialog(QDialog):
     def labels(self) -> list[str]:
         """The visible text of every choice, in order (used by tests and screenshots)."""
         return [item.text(0) for item, _data in self._choices()]
+
+
+# --- the retrieval-filter dialog (Stage A9.2b) ------------------------------------------------------------------------
+
+RETRIEVAL_TITLE: Final = "Filtrar citas codificadas"
+RETRIEVAL_EXPLANATION: Final = (
+    "Se muestran las citas codificadas de los documentos que cumplen todo lo marcado. "
+    "Documentos: basta con ser uno de los marcados (O). "
+    "Grupos: basta con pertenecer a uno de los marcados (O). "
+    "Dentro de un atributo basta con uno de sus valores marcados, o \u00abSin valor\u00bb (O). "
+    "Los documentos, los grupos y cada atributo con valores marcados se combinan todos a la vez (Y). "
+    "La comparaci\u00f3n es exacta: distingue may\u00fasculas, tildes, espacios y formas Unicode. "
+    "Este filtro solo vale para esta sesi\u00f3n y no es el de la lista de documentos."
+)
+RETRIEVAL_CHOICES_ACCESSIBLE: Final = "Opciones del filtro de citas codificadas"
+RETRIEVAL_DOCUMENTS_SECTION: Final = "Documentos"
+RETRIEVAL_NO_DOCUMENTS: Final = "No hay documentos."
+RETRIEVAL_STALE_SECTION: Final = "Ya no existen"
+RETRIEVAL_STALE_TIP: Final = "Esta referencia ya no existe en el proyecto; se conserva marcada hasta que la desmarque."
+RETRIEVAL_STALE_DOCUMENT: Final = "Documento que ya no existe"
+RETRIEVAL_STALE_GROUP: Final = "Grupo que ya no existe"
+RETRIEVAL_STALE_ATTRIBUTE: Final = "Atributo que ya no existe"
+
+
+def retrieval_document_label(name: str, document_id: DocumentId, *, look_alike: bool, id_prefix: int = 0) -> str:
+    """One document as a choice: its name; for a name that could look like another document's, or that hides
+    characters, its code points (as the attribute values do); and, when ``id_prefix`` is not 0 (another document has
+    exactly the same name), that many leading characters of its stable id (the id, never the name, is what the choice
+    stands for)."""
+    shown = name
+    if look_alike or messages.has_invisible_text(name):
+        shown = f"{shown} [{messages.codepoints_text(name)}]"
+    if id_prefix:
+        shown = f"{shown} (id {document_id[:id_prefix]})"
+    return shown
+
+
+def shortest_unique_prefixes(ids: Iterable[str], minimum: int = 8) -> int:
+    """The shortest prefix length (at least ``minimum``) at which all the distinct ``ids`` differ."""
+    distinct = set(ids)
+    length = minimum
+    while length < max(map(len, distinct), default=0) and len({i[:length] for i in distinct}) < len(distinct):
+        length += 1
+    return length
+
+
+class RetrievalFilterDialog(DocumentFilterDialog):
+    """The retrieval filter as checkable choices: **Documentos** in front of the A7.6 groups and attributes.
+
+    Input: the ``RetrievalFilterOptions`` and the current ``RetrievalFilter``. Output: ``retrieval_filter()``, a new
+    immutable ``RetrievalFilter`` of ids and exact stored values (``criteria()`` is the inherited group-and-attribute
+    part only). Documents are chosen by stable id; the name is only the label. A selected value that no document holds
+    any more is listed at count 0 (``include_selected``); a selected document, group or attribute that no longer exists
+    is listed under **Ya no existen**, checked, and kept until the person unchecks it (pruning after a deletion is the
+    window's business, never this dialog's). **Aplicar** accepts, **Cancelar** discards, **Quitar todos** unchecks
+    everything; the criteria passed in are never modified."""
+
+    def __init__(self, parent: QWidget | None, options: RetrievalFilterOptions, selected: RetrievalFilter) -> None:
+        super().__init__(parent, include_selected(options.filters, selected.documents), selected.documents)
+        self.retrieval_options = options
+        self.setWindowTitle(RETRIEVAL_TITLE)
+        self.setObjectName("retrievalFilter")
+        self.explanation.setText(RETRIEVAL_EXPLANATION)
+        self.tree.setAccessibleName(RETRIEVAL_CHOICES_ACCESSIBLE)
+        known_groups, known_attributes = self.options.group_ids, self.options.attribute_ids
+        self._stale_conditions = {
+            c.attribute_id: c for c in selected.documents.conditions if c.attribute_id not in known_attributes
+        }
+        self._add_documents(options.documents, selected.document_ids)
+        self._add_stale(
+            sorted(d for d in selected.document_ids if d not in options.document_ids),
+            sorted(g for g in selected.documents.group_ids if g not in known_groups),
+        )
+        self.tree.expandAll()
+        first = self._first_choice()
+        if first is not None:
+            self.tree.setCurrentItem(first)
+
+    @classmethod
+    def ask(
+        cls, parent: QWidget | None, options: RetrievalFilterOptions, current: RetrievalFilter
+    ) -> RetrievalFilter | None:
+        """Run the dialog modally: the new filter if the person applies, ``None`` if they cancel."""
+        dialog = cls(parent, options, current)
+        return dialog.retrieval_filter() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    # --- building -----------------------------------------------------------------------------------------------------
+
+    def _to_front(self, section: QTreeWidgetItem) -> None:
+        self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(section))
+        self.tree.insertTopLevelItem(0, section)
+
+    def _add_documents(self, documents: Sequence[DocumentChoice], selected: frozenset[DocumentId]) -> None:
+        section = self._section(RETRIEVAL_DOCUMENTS_SECTION)
+        if not documents:
+            self._choice_hint(section, RETRIEVAL_NO_DOCUMENTS)
+        names = [document.name for document in documents]
+        look_alike = ambiguous_values(names)
+        by_name: dict[str, list[DocumentId]] = {}
+        for document in documents:
+            by_name.setdefault(document.name, []).append(document.document_id)
+        for document in sorted_by_name(documents, lambda d: d.name, lambda d: d.document_id):
+            twins = by_name[document.name]
+            label = retrieval_document_label(
+                document.name,
+                document.document_id,
+                look_alike=document.name in look_alike,
+                id_prefix=shortest_unique_prefixes(twins) if len(twins) > 1 else 0,
+            )
+            tip = f"{document.name} \u2014 id {document.document_id}" if len(twins) > 1 else document.name
+            self._choice(section, label, ("document", document.document_id), document.document_id in selected, tip)
+        self._to_front(section)
+
+    def _add_stale(self, documents: list[DocumentId], groups: list[DocumentGroupId]) -> None:
+        if not (documents or groups or self._stale_conditions):
+            return
+        section = self._section(RETRIEVAL_STALE_SECTION)
+        for document_id in documents:
+            text = f"{RETRIEVAL_STALE_DOCUMENT} ({document_id})"
+            self._choice(section, text, ("stale_document", document_id), True, f"{text}. {RETRIEVAL_STALE_TIP}")
+        for group_id in groups:
+            text = f"{RETRIEVAL_STALE_GROUP} ({group_id})"
+            self._choice(section, text, ("stale_group", group_id), True, f"{text}. {RETRIEVAL_STALE_TIP}")
+        for attribute_id in sorted(self._stale_conditions):
+            text = f"{RETRIEVAL_STALE_ATTRIBUTE} ({attribute_id})"
+            self._choice(section, text, ("stale_attribute", attribute_id), True, f"{text}. {RETRIEVAL_STALE_TIP}")
+        self._to_front(section)
+
+    # --- reading ------------------------------------------------------------------------------------------------------
+
+    def retrieval_filter(self) -> RetrievalFilter:
+        """The filter the checked choices describe: a new ``RetrievalFilter`` (ids and exact stored values; never a name
+        or a label). Checked references that no longer exist are part of it, as they were given."""
+        documents: set[DocumentId] = set()
+        groups = set(self.criteria().group_ids)
+        conditions = list(self.criteria().conditions)
+        for item, data in self._choices():
+            if item.checkState(0) != Qt.CheckState.Checked:
+                continue
+            if data[0] in ("document", "stale_document"):
+                documents.add(DocumentId(data[1]))
+            elif data[0] == "stale_group":
+                groups.add(DocumentGroupId(data[1]))
+            elif data[0] == "stale_attribute":
+                conditions.append(self._stale_conditions[AttributeId(data[1])])
+        return RetrievalFilter.of(documents, DocumentFilter.of(groups, conditions))
