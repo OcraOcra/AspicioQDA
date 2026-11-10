@@ -22,6 +22,9 @@ a value or a name (PRIVACY_SECURITY P3).
 transaction the caller already opened (SQLite refuses a nested read), so another read query can apply the same filter
 in the same snapshot. ``filter_documents`` is a read transaction around it.
 
+``read_document_filter_options(read)`` is likewise ``document_filter_options`` without its own transaction
+(Stage A9.2a).
+
 Choices that disappeared are the caller's business: ``include_selected`` adds a selected canonical value that no
 document stores any more with count 0, so a dialog can still show it and let the researcher uncheck it.
 ``ambiguous_values`` flags stored texts that a person could take for one another; it only labels, it never changes a
@@ -104,15 +107,23 @@ def document_filter_options(session: ProjectSession) -> DocumentFilterOptions:
     """The groups and attributes the filter can use, with counts, in one read transaction."""
     store, _author = session_store(session)
     with store.read() as read:
-        document_count = len(repo.list_documents(read))
-        groups = repo.list_document_groups(read)
-        member_counts: dict[str, int] = {}
-        for group_id, _document_id in repo.list_group_memberships(read):
-            member_counts[group_id] = member_counts.get(group_id, 0) + 1
-        attributes = repo.list_attributes(read)
-        stored: dict[str, list[ValueChoice]] = {}
-        for entry in repo.list_attribute_value_counts(read):
-            stored.setdefault(entry.attribute_id, []).append(ValueChoice(entry.value, entry.count))
+        return read_document_filter_options(read)
+
+
+def read_document_filter_options(read: Reader) -> DocumentFilterOptions:
+    """``document_filter_options`` without its own transaction: the same result, read through a transaction the
+    **caller** already opened (SQLite refuses a nested read), so another read query (the A9.2 retrieval-filter options)
+    sees the options and its own data in one snapshot. It never opens, commits or ends a transaction and writes nothing;
+    the rules, counts, order and errors are exactly those of ``document_filter_options``."""
+    document_count = len(repo.list_documents(read))
+    groups = repo.list_document_groups(read)
+    member_counts: dict[str, int] = {}
+    for group_id, _document_id in repo.list_group_memberships(read):
+        member_counts[group_id] = member_counts.get(group_id, 0) + 1
+    attributes = repo.list_attributes(read)
+    stored: dict[str, list[ValueChoice]] = {}
+    for entry in repo.list_attribute_value_counts(read):
+        stored.setdefault(entry.attribute_id, []).append(ValueChoice(entry.value, entry.count))
     choices: list[AttributeChoices] = []
     for attribute in attributes:
         kind = attribute_type(attribute.value_type)

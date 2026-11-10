@@ -60,12 +60,17 @@ filter that matches no document, or documents without matching quotations, is a 
 unknown is ignored or pruned; (3) with ``include_subcodes`` a damaged hierarchy is
 ``IntegrityError(code_hierarchy)``. Criteria that are not a ``RetrievalFilter`` are refused first, before anything
 is read.
+
+**Filter options (Stage A9.2a).** ``retrieval_filter_options(session)`` returns what the retrieval-filter dialog needs:
+every document (id and name, in list order) plus the A7.6 ``DocumentFilterOptions`` (groups, attributes, canonical
+values, counts, "Sin valor" counts), both read inside **one** ``store.read()`` (``read_document_filter_options`` takes
+the open transaction; nothing nests, nothing is written).
 """
 
 from dataclasses import dataclass
 from enum import StrEnum
 
-from aspicioqda.app.document_filters import matching_document_ids
+from aspicioqda.app.document_filters import DocumentFilterOptions, matching_document_ids, read_document_filter_options
 from aspicioqda.app.hierarchy import preorder, validated_children
 from aspicioqda.app.queries import QuotationView, _coding_views, _view
 from aspicioqda.app.session import ProjectSession, session_store
@@ -141,6 +146,32 @@ class FilteredRetrieval:
     documents_total: int
     documents_with_results: int
     unfiltered_total_quotations: int
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentChoice:
+    """A document the retrieval filter can select: its stable id and its stored name (no revision or text)."""
+
+    document_id: DocumentId
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalFilterOptions:
+    """Everything the retrieval-filter dialog can offer, read in **one** transaction (Stage A9.2a).
+
+    ``documents`` are every document in the established list order (creation time, then id; the window sorts with
+    locale collation). ``filters`` is exactly the ``DocumentFilterOptions`` of the document navigator (A7.6): the same
+    groups, attributes, canonical values, counts, order and "Sin valor" counts, never a second representation. Both
+    come from one snapshot, so ``filters.document_count == len(documents)``.
+    """
+
+    documents: tuple[DocumentChoice, ...]
+    filters: DocumentFilterOptions
+
+    @property
+    def document_ids(self) -> frozenset[DocumentId]:
+        return frozenset(document.document_id for document in self.documents)
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +278,20 @@ def _retrieve(
         len(matching) - 1,
     )
     return _Core(retrieval, scope, unfiltered_total)
+
+
+def retrieval_filter_options(session: ProjectSession) -> RetrievalFilterOptions:
+    """The documents and the document-filter options a retrieval-filter dialog needs, in one read transaction.
+
+    Read-only: one ``store.read()``, no write transaction, no nested read (the options come from
+    ``read_document_filter_options`` through the same transaction), nothing repaired or normalized. Errors are those of
+    ``document_filter_options`` and the repository readers (a stored row that fails its own validation is an
+    ``IntegrityError``; nothing partial is returned)."""
+    store, _author = session_store(session)
+    with store.read() as read:
+        documents = tuple(DocumentChoice(document.id, document.name) for document in repo.list_documents(read))
+        filters = read_document_filter_options(read)
+    return RetrievalFilterOptions(documents, filters)
 
 
 def retrieve_by_code(session: ProjectSession, code_id: CodeId, include_subcodes: bool) -> CodeRetrieval:

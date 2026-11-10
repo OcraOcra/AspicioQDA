@@ -66,7 +66,14 @@ from aspicioqda.app.queries import (
     list_documents,
     quotations_by_document,
 )
-from aspicioqda.app.retrieval import CodeRetrieval, retrieve_by_code
+from aspicioqda.app.retrieval import (
+    CodeRetrieval,
+    FilteredRetrieval,
+    RetrievalFilterOptions,
+    retrieval_filter_options,
+    retrieve_by_code,
+    retrieve_filtered,
+)
 from aspicioqda.app.session import (
     BackupOutcome,
     BackupWarning,
@@ -90,6 +97,7 @@ from aspicioqda.domain.ids import (
     QuotationId,
 )
 from aspicioqda.domain.offsets import CpRange
+from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
 
@@ -202,6 +210,23 @@ class LoadCodeRetrieval:
 
     code_id: CodeId
     include_subcodes: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LoadFilteredCodeRetrieval:
+    """Stage A9.2a: the quotations of ``code_id`` (optionally with its subcodes) whose document passes ``criteria`` (a
+    read in one transaction; replies ``FilteredRetrieval``, which carries the criteria it answers). The worker does
+    not decide which reply is the newest: the window matches replies to its own request sequence."""
+
+    code_id: CodeId
+    include_subcodes: bool
+    criteria: RetrievalFilter
+
+
+@dataclass(frozen=True, slots=True)
+class LoadRetrievalFilterOptions:
+    """Stage A9.2a: the documents and the document-filter options the retrieval-filter dialog offers (a read in one
+    transaction; replies ``RetrievalFilterOptions``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +373,8 @@ type Request = (
     | RemoveCoding
     | LoadCodedQuotations
     | LoadCodeRetrieval
+    | LoadFilteredCodeRetrieval
+    | LoadRetrievalFilterOptions
     | LoadGroups
     | CreateGroup
     | EditGroup
@@ -595,6 +622,14 @@ class SessionWorker(QThread):
             case LoadCodeRetrieval():
                 retrieval: CodeRetrieval = retrieve_by_code(self._require(), request.code_id, request.include_subcodes)
                 return retrieval
+            case LoadFilteredCodeRetrieval():
+                filtered: FilteredRetrieval = retrieve_filtered(
+                    self._require(), request.code_id, request.include_subcodes, request.criteria
+                )
+                return filtered
+            case LoadRetrievalFilterOptions():
+                filter_options: RetrievalFilterOptions = retrieval_filter_options(self._require())
+                return filter_options
             case LoadGroups():
                 return document_groups(self._require())
             case CreateGroup():
