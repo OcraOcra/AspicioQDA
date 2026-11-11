@@ -538,6 +538,38 @@ def filtered_retrieval_counts_text(
     return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
 
 
+# Stage A9.2e: what is *painted* in the narrow right column while a filter is active. The full sentences above stay the
+# label texts, tooltips and accessible names; these are their one-line abridgements (never a different meaning).
+RETRIEVAL_FILTER_ACTIVE_SHORT: Final = "Filtro activo"
+RETRIEVAL_FILTER_UPDATING_SHORT: Final = "Actualizando\u2026"
+RETRIEVAL_FILTER_FAILED_BRIEF: Final = "Filtro con error"
+
+
+def retrieval_filter_summary_abridged(state: str, documents: int, groups: int, attributes: int) -> str:
+    """The criteria line of the heading when the whole of ``retrieval_filter_summary_text`` does not fit: the state
+    alone (the counts of criteria are in the tooltip and the accessible name, the dialog lists the criteria)."""
+    if not (documents or groups or attributes):
+        return ""
+    if state == "pending":
+        return RETRIEVAL_FILTER_UPDATING_SHORT
+    if state == "failed":
+        return RETRIEVAL_FILTER_FAILED_BRIEF
+    return RETRIEVAL_FILTER_ACTIVE_SHORT
+
+
+def filtered_retrieval_counts_abridged(
+    total: int, unfiltered_total: int, documents_in_scope: int, documents_total: int, *, codable: bool
+) -> str:
+    """The one-line counts under an active filter, for when ``filtered_retrieval_counts_text`` (the whole detail, the
+    tooltip and the accessible name) does not fit on one line: the quotations that pass against all of them, and the
+    documents in scope against all the documents. Without results it says so first (a valid empty state)."""
+    if total == 0:
+        text = f"{RETRIEVAL_FILTER_NO_MATCH.rstrip('.')} ({total} de {unfiltered_total})"
+    else:
+        text = f"Citas: {total} de {unfiltered_total} \u00b7 Documentos: {documents_in_scope} de {documents_total}"
+    return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
+
+
 def filtered_retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
     """A refused or failed filtered retrieval: the reason, and that nothing (unfiltered) is shown instead."""
     return f"{retrieval_error_text(error, reason)} {RETRIEVAL_FILTER_FAILED}"

@@ -79,19 +79,38 @@ options request never prunes anything: the criteria stay, the list stays cleared
 A change that arrives while the dialog is open is dealt with once the dialog closes (what the person accepted is
 reconciled before it is applied). The navigator filter is not read or written by any of this.
 
+**Retrieval panel in a narrow column (Stage A9.2e).** Presentation only; every text, count and request is unchanged.
+The title is never cut (its width is rounded up). While a filter is active the heading's summary and the counts are
+each **one line**: when the whole sentence does not fit, the painted text is a short abridgement (``Filtro activo``;
+the quotations and the documents as ``Citas: 2 de 14``, ``Documentos: 1 de 6``), while ``text()``, the tooltip and the
+accessible name stay the whole sentence, so every figure remains available to assistive technology and tests.
+Without a filter the counts are the Stage 6b wrapped text, exactly as before.
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
 """
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cmp_to_key
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
-from PySide6.QtCore import QCollator, QEventLoop, QLocale, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QColor, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QCollator, QEventLoop, QLocale, QSize, Qt
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QFontMetrics,
+    QFontMetricsF,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -237,6 +256,98 @@ LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProj
 
 HIGHLIGHT: Final = QColor(255, 214, 102, 120)
 HIGHLIGHT_SELECTED: Final = QColor(255, 140, 0, 170)
+
+
+def _fitted_text(metrics: QFontMetrics, whole: str, abridged: str, width: int) -> str:
+    """What one line of ``width`` pixels shows (Stage A9.2e): ``whole`` when it fits, else ``abridged`` (``whole`` when
+    there is none), elided on the right when even that is too long."""
+    width = max(width, 0)
+    fits = not abridged or metrics.horizontalAdvance(whole) <= width
+    return metrics.elidedText(whole if fits else abridged, Qt.TextElideMode.ElideRight, width)
+
+
+class _AbridgedLabel(ElidedLabel):
+    """An ``ElidedLabel`` for the heading row of the retrieval panel (Stage A9.2e).
+
+    * ``text()`` (also the tooltip and the accessible name, set by ``set_content``) stays the whole sentence; when it
+      does not fit, what is *painted* is the abridged text that ``set_abridged`` gave, so a short state word is never
+      cut in the middle (``Filtro activo: 1 ...`` before).
+    * A natural-width label asks for its text's width **rounded up** (the base class truncates a fractional advance,
+      which made ``elidedText`` cut the last letter of a title that had exactly the width it asked for)."""
+
+    def __init__(self, text: str = "", *, natural: bool = False) -> None:
+        super().__init__(text, natural=natural)
+        self._abridged = ""
+
+    def set_abridged(self, text: str, abridged: str, full: str) -> None:
+        """Hold ``text``, show ``abridged`` where ``text`` does not fit, and describe it as ``full``."""
+        self.set_content(text, "", full)
+        self._abridged = abridged
+        self.update()
+
+    def sizeHint(self) -> QSize:  # Qt override
+        if not self._natural:
+            return super().sizeHint()
+        return QSize(math.ceil(QFontMetricsF(self.font()).horizontalAdvance(self.text())) + 1, self.height())
+
+    def shown_text(self) -> str:
+        return _fitted_text(self.fontMetrics(), self.text(), self._abridged, self.contentsRect().width())
+
+
+class _CountsLabel(QLabel):
+    """The result counts under "Citas codificadas".
+
+    Without a filter it is the label it always was: the whole text, wrapped (Stage 6b, unchanged). With a filter
+    (Stage A9.2e) the whole text is far too long for the narrow column: the label is then **one line** of constant
+    height that shows the abridged counts, and the whole text stays ``text()``, the tooltip and the accessible name, so
+    no figure is lost for assistive technology. It never asks for width."""
+
+    def __init__(self) -> None:
+        super().__init__("")
+        self.setObjectName("codedCounts")
+        self.setWordWrap(True)
+        self._abridged = ""
+
+    def show_counts(self, text: str, abridged: str = "") -> None:
+        """Show ``text`` wrapped (no ``abridged``), or one line of ``abridged`` described in full by ``text``."""
+        self._abridged = abridged
+        self.setWordWrap(not abridged)  # also tells the layouts whether the height depends on the width
+        self.setText(text)
+        self.setToolTip(text if abridged else "")
+        self.setAccessibleName(text if abridged else "")
+        self.updateGeometry()
+        self.update()
+
+    def _one_line(self) -> int:
+        return QLabel.sizeHint(self).height()  # the height of one line of the label's own text
+
+    def sizeHint(self) -> QSize:  # Qt override
+        return QSize(0, self._one_line()) if self._abridged else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:  # Qt override
+        return QSize(0, self._one_line()) if self._abridged else super().minimumSizeHint()
+
+    def shown_text(self) -> str:
+        """The text as painted now: the whole text, wrapped, without a filter; with one, its single line (the whole
+        text only when it fits)."""
+        if not self._abridged:
+            return self.text()
+        return _fitted_text(self.fontMetrics(), self.text(), self._abridged, self.contentsRect().width())
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # Qt override
+        if not self._abridged:
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        self.style().drawItemText(
+            painter,
+            self.contentsRect(),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            self.palette(),
+            self.isEnabled(),
+            self.shown_text(),
+            QPalette.ColorRole.WindowText,
+        )
 
 
 class Prompts(Protocol):
@@ -630,9 +741,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.setWordWrap(True)  # Stage 6b: the match description must not be cut off
         self.include_subcodes = QCheckBox(messages.INCLUDE_SUBCODES)  # Stage 6b: unchecked by default, session only
         self.include_subcodes.setObjectName("includeSubcodes")
-        self.coded_counts = QLabel("")
-        self.coded_counts.setObjectName("codedCounts")
-        self.coded_counts.setWordWrap(True)
+        self.coded_counts = _CountsLabel()  # whole text wrapped without a filter; one abridged line with one (A9.2e)
         self.groups = QListWidget()  # Stage A7.3: the document groups, with their member counts
         self.groups.setObjectName("groups")
         self.groups.setWordWrap(True)  # a long name wraps, so the member count at its end is never cut off
@@ -1018,7 +1127,7 @@ class MainWindow(QMainWindow):
         self.include_subcodes.blockSignals(True)
         self.include_subcodes.setChecked(False)  # the toggle is session state: a new project starts unchecked
         self.include_subcodes.blockSignals(False)
-        self.coded_counts.setText("")
+        self.coded_counts.show_counts("")
         self._document_names = {}
         self._target = None
         self._reset_filter()  # criteria, options and results go with the project; replies on their way are obsolete
@@ -1662,7 +1771,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.blockSignals(False)
         self._coded = {}
         self._coded_matches = {}
-        self.coded_counts.setText("")
+        self.coded_counts.show_counts("")
         # nothing is pending any more and nothing has failed (yet), unless the criteria still await their options
         self._set_retrieval_filter_state("pending" if self._retrieval_syncing else "ready")
 
@@ -1671,7 +1780,7 @@ class MainWindow(QMainWindow):
             return False  # a newer request exists, or the selection or the toggle changed: this reply is obsolete
         assert isinstance(value, CodeRetrieval)
         self._fill_coded(value, include)
-        self.coded_counts.setText(
+        self.coded_counts.show_counts(
             messages.retrieval_counts_text(
                 value.total_quotations,
                 value.direct_quotations,
@@ -1729,7 +1838,7 @@ class MainWindow(QMainWindow):
         self.action_clear_retrieval_filter = self._plain_action(
             messages.CLEAR_QUOTATION_FILTERS, self.clear_retrieval_filter
         )
-        self.retrieval_filter_summary = ElidedLabel("")
+        self.retrieval_filter_summary = _AbridgedLabel("")
         self.retrieval_filter_summary.setObjectName("retrievalFilterSummary")
         self.retrieval_filter_button = QToolButton()
         self.retrieval_filter_button.setObjectName("retrievalFilterButton")
@@ -1744,7 +1853,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self.action_filter_retrieval)
         menu.addAction(self.action_clear_retrieval_filter)
         self.retrieval_filter_button.setMenu(menu)
-        heading = ElidedLabel(title, natural=True)  # wants its text's width but can shrink: no minimum width
+        heading = _AbridgedLabel(title, natural=True)  # wants its text's width (rounded up) but can shrink
         height = QLabel(title).sizeHint().height()  # the height of the plain title label the panel always had
         for widget in (heading, self.retrieval_filter_summary, self.retrieval_filter_button):
             widget.setFixedHeight(height)  # so the row is no taller than that label alone
@@ -1777,13 +1886,13 @@ class MainWindow(QMainWindow):
     def _update_retrieval_summary(self) -> None:
         criteria = self._retrieval_filter
         if not self._project_open or criteria.is_empty:
-            self.retrieval_filter_summary.set_content("", "")
+            self.retrieval_filter_summary.set_abridged("", "", "")
             return
         counts = (len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions))
         state = self._retrieval_filter_state
-        self.retrieval_filter_summary.set_content(
+        self.retrieval_filter_summary.set_abridged(
             messages.retrieval_filter_summary_text(state, *counts),
-            "",
+            messages.retrieval_filter_summary_abridged(state, *counts),
             messages.retrieval_filter_summary_tooltip(state, *counts),
         )
 
@@ -1955,7 +2064,7 @@ class MainWindow(QMainWindow):
             self._show("error", messages.RETRIEVAL_FILTER_MISMATCH)
             return True
         self._fill_coded(retrieval, include)
-        self.coded_counts.setText(
+        self.coded_counts.show_counts(  # the whole detail is the text, tooltip and accessible name; one line is painted
             messages.filtered_retrieval_counts_text(
                 retrieval.total_quotations,
                 value.unfiltered_total_quotations,
@@ -1966,7 +2075,14 @@ class MainWindow(QMainWindow):
                 value.documents_total,
                 include_subcodes=include,
                 codable=retrieval.is_codable,
-            )
+            ),
+            messages.filtered_retrieval_counts_abridged(
+                retrieval.total_quotations,
+                value.unfiltered_total_quotations,
+                value.documents_in_scope,
+                value.documents_total,
+                codable=retrieval.is_codable,
+            ),
         )
         self._set_retrieval_filter_state("ready")
         self._update_actions()

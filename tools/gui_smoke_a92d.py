@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QAbstractButton, QApplication, QDialog, QWidget
 
 from aspicioqda.app.attributes import create_attribute, document_attributes, set_document_attributes
@@ -433,6 +434,9 @@ class Run:
         self.prompts = Prompts(app, shots)
         self.prompts.path = self.project
         self.window = MainWindow(prompts=self.prompts)
+        self.window.move(
+            QGuiApplication.primaryScreen().availableGeometry().topLeft()
+        )  # not on a smaller second monitor
         self.window.resize(1280, 720)
         self.window.show()
         app.processEvents()
@@ -1292,6 +1296,112 @@ def run_scenarios(run: Run, defect: str | None) -> None:
     run.shot("29-reopened")
 
 
+def run_compact(run: Run) -> None:
+    """Stage A9.2e on the native platform (the real font and the real 274 px column): the counts and the heading are
+    one line each while a filter is active, nothing is lost for assistive technology, the unfiltered panel is as it
+    was, and the list never has less height than before the filter. The state found is the state left."""
+    w = run.window
+    run.scenario = "16 compact presentation of the retrieval panel (A9.2e)"
+    run.select_code("E")
+    run.include(True)
+    label = w.coded_counts
+    row = w.retrieval_filter_summary.parentWidget()
+    assert row is not None and row.layout() is not None
+    title = row.layout().itemAt(0).widget()  # type: ignore[union-attr]
+    summary = w.retrieval_filter_summary
+    unfiltered_text = label.text()
+    unfiltered_list = w.coded_quotations.height()
+    run.check(
+        "unfiltered: the counts are the Stage 6b wrapped text, nothing abridged, no separate description",
+        label.wordWrap() and label.shown_text() == unfiltered_text and label.toolTip() == "" and unfiltered_text != "",
+    )
+    run.check(
+        "the title is never elided at the real column width",
+        title.shown_text() == title.text() == "Citas codificadas",  # type: ignore[union-attr]
+        title.shown_text(),  # type: ignore[union-attr]
+    )
+    criteria = run.criteria(groups=("Norte",))  # the group Sur and the attribute Sector were deleted by scenario 9
+    run.apply(criteria)
+    wanted = run.matches_oracle("compact filtered", "E", True, criteria)
+    abridged = messages.filtered_retrieval_counts_abridged(
+        len(wanted.quotations), wanted.unfiltered_total, len(wanted.in_scope), wanted.documents_total, codable=True
+    )
+    run.check(
+        "filtered: the counts are one line of constant height",
+        not label.wordWrap() and label.height() == label.sizeHint().height() == label.minimumSizeHint().height(),
+        str(label.height()),
+    )
+    run.check(
+        "filtered: what is painted is the oracle's abridged figures, complete at the real width",
+        label.shown_text() == abridged and "\u2026" not in label.shown_text(),
+        label.shown_text(),
+    )
+    run.check(
+        "filtered: the whole detail is the text, the tooltip and the accessible name",
+        label.text() == label.toolTip() == label.accessibleName() and "Documentos en el filtro" in label.text(),
+    )
+    run.check(
+        "filtered: the heading's state word is painted whole; the criteria are the accessible name",
+        summary.shown_text() == messages.RETRIEVAL_FILTER_ACTIVE_SHORT
+        and summary.text().startswith("Filtro activo: ")
+        and summary.accessibleName() == summary.toolTip().strip() != "",
+        summary.shown_text(),
+    )
+    run.check(
+        "filtered: the list has at least the height it had without the filter",
+        w.coded_quotations.height() >= unfiltered_list,
+        f"{w.coded_quotations.height()} < {unfiltered_list}",
+    )
+    run.facts["geometry"]["a92e filtered"] = {
+        "counts_height": label.height(),
+        "list_height": w.coded_quotations.height(),
+        "unfiltered_list_height": unfiltered_list,
+        "painted_counts": label.shown_text(),
+        "painted_summary": summary.shown_text(),
+    }
+    run.shot("34-compact-filtered")
+    run.apply(run.criteria(groups=("Vac\u00edo",)))
+    run.check(
+        "no results: the painted counts say so first and the state is ready, not failed",
+        label.shown_text().startswith("Ninguna cita cumple el filtro") and w._retrieval_filter_state == "ready",
+        label.shown_text(),
+    )
+    import aspicioqda.ui.worker as worker_module  # the worker looks this name up at call time (a run-time seam)
+
+    real_retrieve = vars(worker_module)["retrieve_filtered"]
+
+    def broken_retrieve(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("synthetic failure")
+
+    vars(worker_module)["retrieve_filtered"] = broken_retrieve
+    try:
+        run.include(False)
+        run.settle()
+    finally:
+        vars(worker_module)["retrieve_filtered"] = real_retrieve
+    run.check(
+        "failed: the heading says so whole, the counts are empty, the list is empty, never the unfiltered results",
+        w._retrieval_filter_state == "failed"
+        and summary.shown_text() == messages.RETRIEVAL_FILTER_FAILED_BRIEF
+        and label.text() == ""
+        and label.shown_text() == ""
+        and w.coded_quotations.count() == 0,
+        summary.shown_text(),
+    )
+    run.shot("35-compact-failed")
+    run.include(True)
+    w.action_clear_retrieval_filter.trigger()
+    run.settle()
+    run.check(
+        "cleared: the wrapped unfiltered counts are back, exactly as before the filter",
+        w._retrieval_filter == EMPTY_RETRIEVAL_FILTER
+        and label.wordWrap()
+        and label.text() == unfiltered_text
+        and label.toolTip() == ""
+        and summary.shown_text() == "",
+    )
+
+
 def run_ghost(run: Run) -> None:
     """A reference removed behind the window's back: the filtered retrieval fails closed; the dialog lists the ghost."""
     w, p, world = run.window, run.prompts, run.world
@@ -1454,6 +1564,20 @@ def seeded(defect: str | None) -> Iterator[None]:
         return
     original_current = MainWindow._retrieval_is_current
     original_options = MainWindow._retrieval_options_current
+    restore_counts: Callable[[], None] = lambda: None  # noqa: E731
+    if defect == "wrapped-counts":  # Stage A9.2e: the filtered counts wrap again, as in A9.2d
+        from aspicioqda.ui.main_window import _CountsLabel  # imported here: the earlier stages' code has no such label
+
+        original_show = _CountsLabel.show_counts
+
+        def wrapped_again(self: _CountsLabel, text: str, abridged: str = "") -> None:
+            original_show(self, text)
+
+        _CountsLabel.show_counts = wrapped_again  # type: ignore[method-assign]
+
+        def restore_counts() -> None:
+            _CountsLabel.show_counts = original_show  # type: ignore[method-assign]
+
     if defect == "stale-guard":
 
         def ignoring_sequence(
@@ -1473,13 +1597,14 @@ def seeded(defect: str | None) -> Iterator[None]:
     finally:
         MainWindow._retrieval_is_current = original_current  # type: ignore[method-assign]
         MainWindow._retrieval_options_current = original_options  # type: ignore[method-assign]
+        restore_counts()
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--shots")
-    parser.add_argument("--seeded-defect", choices=["stale-guard", "options-guard"])
+    parser.add_argument("--seeded-defect", choices=["stale-guard", "options-guard", "wrapped-counts"])
     args = parser.parse_args(argv)
     scratch = Path(args.scratch).resolve()
     if REPO in scratch.parents or scratch == REPO:
@@ -1498,6 +1623,7 @@ def main(argv: list[str]) -> int:
     with seeded(args.seeded_defect):
         try:
             run_scenarios(run, args.seeded_defect)
+            run_compact(run)
             run_ghost(run)
         except Exception as exc:  # report, never crash: the JSON below is the evidence
             run.checks[f"{run.scenario}: the scenario ran to its end"] = False
