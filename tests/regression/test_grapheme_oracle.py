@@ -1,7 +1,8 @@
 """Split-cluster flags compared with the research oracle's recorded results (historical regression evidence).
 
 The oracle (`tools/offsets.py`, not copied) implements a documented subset of UAX #29 on Unicode 16.0.0 data and
-fails closed on text it does not support; our segmenter is regex 2026.9.29 (Unicode 18.0.0). A difference is
+fails closed on text it does not support; our segmenter is regex 2026.9.29 (Unicode 18.0.0 property data, GB9c in its
+UAX #29 revision 47 form; UNICODE_CONTRACT section 5). A difference is
 therefore not automatically a defect. Every difference must be listed in KNOWN_DIFFERENCES with a classification:
 
 - "rule": a UAX #29 rule the oracle's subset does not implement (for example GB9c);

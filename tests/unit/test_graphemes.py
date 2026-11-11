@@ -228,3 +228,34 @@ def test_property_boundaries_convert_to_utf16(text: str) -> None:
     m = PositionMap(text, REV)
     for cp in boundaries(text):
         assert m.to_cp(m.to_u16(CodePoint(cp))) == cp
+
+
+# --- pinned-runtime deviation: GB9c (A9.3a, UNICODE_CONTRACT section 5) ---------------------------------------------
+#
+# regex 2026.9.29 uses Unicode 18.0.0 property data but the UAX #29 revision 47 (Unicode 17) form of GB9c, which needs a
+# preceding Indic consonant. Revision 49 (Unicode 18) drops that requirement. Of the 853 cases in
+# GraphemeBreakTest-18.0.0.txt, 10 differ from this build, all of them GB9c (lines 179, 180, 659, 660, 859, 860, 871,
+# 875, 876 and 879); all 766 cases of GraphemeBreakTest-17.0.0.txt agree. These expectations pin what the build does
+# today, NOT what Unicode 18 specifies: if a library upgrade changes one of them, review the documented deviation, the
+# About text and the context-window evidence before updating the expectation.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("\u094d\u0915", (0, 1, 2), id="virama + consonant: GBT-18 joins, this build breaks"),
+        pytest.param("\u094d\u0308\u0915", (0, 2, 3), id="virama + mark + consonant"),
+        pytest.param("\u1cf5\u0915", (0, 1, 2), id="U+1CF5 linker + consonant"),
+        pytest.param("\u1cf5\u0308\u0915", (0, 2, 3), id="U+1CF5 + mark + consonant"),
+        pytest.param("a\u094d\u0924", (0, 2, 3), id="letter + virama + consonant"),
+        pytest.param("?\u094d\u0924", (0, 2, 3), id="punctuation + virama + consonant"),
+        pytest.param("\u1b05\u1b44\u1b33\u1b03", (0, 2, 4), id="Balinese virama chain"),
+        pytest.param("\u1cf5\u0995", (0, 1, 2), id="U+1CF5 + Bengali consonant"),
+        pytest.param("\u1cf6\u09aa", (0, 1, 2), id="U+1CF6 + Bengali consonant"),
+        pytest.param("\U00011a3a\U00011a0b", (0, 1, 2), id="U+11A3A + Zanabazar consonant"),
+        pytest.param("\u0915\u094d\u0915", (0, 3), id="rev 47 GB9c: consonant virama consonant joins"),
+        pytest.param("\u0915\u1cf5\u0915", (0, 1, 3), id="Unicode 18 linker U+1CF5 in a consonant sequence"),
+    ],
+)
+def test_gb9c_pinned_runtime_behaviour(text: str, expected: tuple[int, ...]) -> None:
+    assert boundaries(text) == expected

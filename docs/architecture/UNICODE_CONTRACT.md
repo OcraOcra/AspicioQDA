@@ -52,6 +52,7 @@ Used only for:
 
 Never persisted in anchors.
 - The library and its Unicode version are recorded in the About dialog and in diagnostics.
+- Segmentation is defined by the behaviour of the pinned library (ADR-001), not by a UAX #29 revision. Measured for regex 2026.9.29 (A9.3a, `docs/evidence/a9-3a/A93A_EVIDENCE.md`): it uses Unicode 18.0.0 property data with rule GB9c in its UAX #29 revision 47 (Unicode 17) form, which still requires a preceding Indic consonant. 843 of the 853 cases of GraphemeBreakTest-18.0.0 agree and the 10 that differ are all GB9c; all 766 cases of GraphemeBreakTest-17.0.0 agree. Conformance to Unicode 18 UAX #29 is therefore not claimed. A regression test pins the observed GB9c behaviour. Context-window edges (`text/context.py`) are exact under either form of GB9c.
 - Conversions follow TR-OFF-006…008: exact or an explicit `NOT_REPRESENTABLE` result that names the offending boundary and cluster and preserves the original range and text.
 - Tests require agreement with the research oracle `tools/offsets.py` (copied into `docs/research-baseline/`; a documented UAX #29 subset that fails closed) wherever the oracle returns a result.
 
