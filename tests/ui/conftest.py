@@ -25,9 +25,11 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from aspicioqda.app.attributes import AttributeValueRow
 from aspicioqda.app.document_filters import DocumentFilterOptions
+from aspicioqda.app.retrieval import RetrievalFilterOptions
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import DocumentFilter
 from aspicioqda.domain.ids import AttributeId
+from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.ui.main_window import MainWindow
 
@@ -90,6 +92,9 @@ class FakePrompts:
     #: options (selected values nobody holds any more included) and the filter that was checked at first.
     filter_choices: list[DocumentFilter | None] = field(default_factory=list)
     filter_offered: list[tuple[DocumentFilterOptions, DocumentFilter]] = field(default_factory=list)
+    #: Stage A9.2c1: answers to the retrieval-filter dialog (a filter; None cancels) and what was offered to it.
+    retrieval_filter_choices: list[RetrievalFilter | None] = field(default_factory=list)
+    retrieval_filter_offered: list[tuple[RetrievalFilterOptions, RetrievalFilter]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -167,6 +172,12 @@ class FakePrompts:
     ) -> DocumentFilter | None:
         self.filter_offered.append((options, current))
         return self.filter_choices.pop(0) if self.filter_choices else None
+
+    def choose_retrieval_filter(
+        self, parent: QWidget, options: RetrievalFilterOptions, current: RetrievalFilter
+    ) -> RetrievalFilter | None:
+        self.retrieval_filter_offered.append((options, current))
+        return self.retrieval_filter_choices.pop(0) if self.retrieval_filter_choices else None
 
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)

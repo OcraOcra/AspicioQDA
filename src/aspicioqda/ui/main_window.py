@@ -52,7 +52,20 @@ selection, the toggle, a failed tree load, a project closure) advances it too; a
 only if it is the reply to the newest request of that sequence **and** the selected code and the toggle still equal
 the request's. Once a newer request exists an older reply cannot change the list, the counts, the banner or the
 selection, even when its code and toggle happen to be the current ones. Navigation, removal of a coding and the
-highlights work as before. Retrieval by document, group or attribute is not part of this panel (the rest of A9).
+highlights work as before.
+
+**Retrieval filter (Stage A9.2c1).** "Filtrar citas..." narrows the panel to the quotations whose document passes a
+``RetrievalFilter`` (documents, groups, attributes; ``ui.filter_dialog.RetrievalFilterDialog``); "Quitar filtros de
+citas" removes it. The criteria are session state of this window only (never stored): they start empty, survive a
+change of the selected code, and are reset when the project closes or another one opens. They are independent of the
+filter of the **Documentos** navigator and never copied from it. The dialog is offered the options of one
+``LoadRetrievalFilterOptions`` reply (its own request sequence: only the newest reply opens it) and the criteria current
+when that reply arrives. With empty criteria the panel uses ``LoadCodeRetrieval`` exactly as before; with criteria it
+submits ``LoadFilteredCodeRetrieval`` under the same ``_retrieval_seq``. A reply is applied only if it answers the
+newest request **and** the selected code, the toggle and the criteria still equal the request's, success or error.
+A failed filtered retrieval clears the list and says so; it never falls back to unfiltered results while the filter is
+shown as active. The counts shown are the result's own (never recounted from the rows). Keeping the criteria in step
+with changes to documents, groups and attributes (refresh and pruning) is not part of this stage (A9.2c2).
 
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
@@ -107,11 +120,12 @@ from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, Quo
 from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
-from aspicioqda.app.retrieval import CodeRetrieval, MatchedCoding, MatchKind
+from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCoding, MatchKind, RetrievalFilterOptions
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
 from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
+from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.text.errors import PositionError
@@ -119,7 +133,7 @@ from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.document_list import DocumentList
-from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel
+from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel, RetrievalFilterDialog
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
@@ -148,10 +162,12 @@ from aspicioqda.ui.worker import (
     LoadDocument,
     LoadDocumentAttributes,
     LoadDocuments,
+    LoadFilteredCodeRetrieval,
     LoadFilteredDocuments,
     LoadFilterOptions,
     LoadGroups,
     LoadQuotations,
+    LoadRetrievalFilterOptions,
     MigrateAndOpenProject,
     MigrationNeeded,
     MoveCode,
@@ -172,6 +188,9 @@ type RequestState = Literal["queued", "running", "completed", "failed", "discard
 #: The state of the document filter (Stage A7.6): ``none`` (nothing restricts the list), ``pending`` (criteria are set
 #: and their answer is on its way), ``ready`` (the answer for the current criteria is shown) or ``failed``.
 type FilterState = Literal["none", "pending", "ready", "failed"]
+#: The state of the retrieval filter of "Citas codificadas" (Stage A9.2c1); it only matters while criteria are set:
+#: ``ready`` (nothing is pending and nothing failed), ``pending`` (the filtered retrieval is on its way) or ``failed``.
+type RetrievalFilterState = Literal["ready", "pending", "failed"]
 #: A success handler; returning ``False`` means the reply was stale and not applied (logged as discarded).
 type SuccessHandler = Callable[[object], bool | None]
 
@@ -262,6 +281,13 @@ class Prompts(Protocol):
         self, parent: QWidget, options: DocumentFilterOptions, current: DocumentFilter
     ) -> DocumentFilter | None:
         """The document filter chosen from ``options`` (Stage A7.6; ``current`` is what is checked at first), or
+        ``None`` to cancel."""
+        ...
+
+    def choose_retrieval_filter(
+        self, parent: QWidget, options: RetrievalFilterOptions, current: RetrievalFilter
+    ) -> RetrievalFilter | None:
+        """The retrieval filter chosen from ``options`` (Stage A9.2c1; ``current`` is what is checked at first), or
         ``None`` to cancel."""
         ...
 
@@ -393,6 +419,11 @@ class QtPrompts:
         dialog = DocumentFilterDialog(parent, options, current)
         return dialog.criteria() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
+    def choose_retrieval_filter(
+        self, parent: QWidget, options: RetrievalFilterOptions, current: RetrievalFilter
+    ) -> RetrievalFilter | None:
+        return RetrievalFilterDialog.ask(parent, options, current)
+
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         label, ok = QInputDialog.getItem(
             parent, messages.REMOVE_CODING, messages.CHOOSE_CODING, list(labels), current, False
@@ -506,6 +537,11 @@ class MainWindow(QMainWindow):
         self._coded_matches: dict[str, tuple[MatchedCoding, ...]] = {}
         #: The panel's retrieval sequence (Stage 6b.2): advanced by every request and every clearing of the panel.
         self._retrieval_seq = 0
+        #: The retrieval filter of the panel (Stage A9.2c1): session state only, independent of the navigator's filter.
+        #: ``_retrieval_options_seq`` numbers the requests for the dialog's options (strict latest wins).
+        self._retrieval_filter: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
+        self._retrieval_filter_state: RetrievalFilterState = "ready"
+        self._retrieval_options_seq = 0
         self._document_names: dict[str, str] = {}
         #: The document groups as last loaded (Stage A7.3) and the sequence of the groups panel: advanced by every
         #: load and every clearing, so a reply applies only if it answers the newest request (strict latest wins).
@@ -601,8 +637,10 @@ class MainWindow(QMainWindow):
             ("C\u00f3digos", self.codes),
             ("Citas codificadas", self.coded_quotations),
         ):
-            right_layout.addWidget(QLabel(title))
-            if widget is self.coded_quotations:
+            if widget is not self.coded_quotations:
+                right_layout.addWidget(QLabel(title))
+            else:
+                right_layout.addWidget(self._build_retrieval_heading(title))
                 right_layout.addWidget(self.include_subcodes)
                 right_layout.addWidget(self.coded_counts)
             right_layout.addWidget(widget)
@@ -690,6 +728,9 @@ class MainWindow(QMainWindow):
         self.documents.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the keyboard menu key
         self.documents.addAction(self.action_filter_documents)
         self.documents.addAction(self.action_clear_filter)
+        self.coded_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the menu key
+        self.coded_quotations.addAction(self.action_filter_retrieval)
+        self.coded_quotations.addAction(self.action_clear_retrieval_filter)
 
         self.documents.currentItemChanged.connect(self._document_selected)
         self.attributes.currentCellChanged.connect(lambda *_args: self._update_actions())
@@ -853,6 +894,9 @@ class MainWindow(QMainWindow):
         self.action_filter_documents.setEnabled(readable)
         self.action_clear_filter.setEnabled(readable and not self._filter.is_empty)
         self.filter_button.setEnabled(readable)
+        self.action_filter_retrieval.setEnabled(readable)  # the retrieval filter only reads as well
+        self.action_clear_retrieval_filter.setEnabled(readable and not self._retrieval_filter.is_empty)
+        self.retrieval_filter_button.setEnabled(readable)
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -922,6 +966,7 @@ class MainWindow(QMainWindow):
         assert isinstance(value, ProjectOpened)
         self._project_open = True
         self._reset_filter()  # a project always starts unfiltered (the filter is session state)
+        self._reset_retrieval_filter()  # and so does the retrieval of coded quotations
         self.status_label.setText(f"Proyecto abierto: {value.project_name}")
         notes: list[str] = []
         if value.migration is not None:  # shown only now: migration and every verification have completed
@@ -955,6 +1000,7 @@ class MainWindow(QMainWindow):
         self._document_names = {}
         self._target = None
         self._reset_filter()  # criteria, options and results go with the project; replies on their way are obsolete
+        self._reset_retrieval_filter()  # the same for the retrieval filter and its options
         for widget in (self.documents, self.document_quotations, self.coded_quotations):
             widget.blockSignals(True)
             widget.clear()
@@ -1552,21 +1598,34 @@ class MainWindow(QMainWindow):
 
     def _reload_coded(self, code_id: CodeId) -> None:
         include = self.include_subcodes.isChecked()
+        criteria = self._retrieval_filter  # immutable: the request keeps the criteria it was made for
         self._retrieval_seq += 1
         seq = self._retrieval_seq  # this request's identity
+        if criteria.is_empty:  # no filter: the unfiltered retrieval, exactly as before the filter existed
+            self._submit(
+                LoadCodeRetrieval(code_id, include),
+                lambda value: self._coded_loaded(code_id, include, seq, value),
+                lambda error: self._retrieval_failed(code_id, include, seq, error),
+            )
+            return
+        self._set_retrieval_filter_state("pending")
         self._submit(
-            LoadCodeRetrieval(code_id, include),
-            lambda value: self._coded_loaded(code_id, include, seq, value),
-            lambda error: self._retrieval_failed(code_id, include, seq, error),
+            LoadFilteredCodeRetrieval(code_id, include, criteria),
+            lambda value: self._filtered_loaded(code_id, include, criteria, seq, value),
+            lambda error: self._filtered_failed(code_id, include, criteria, seq, error),
         )
 
-    def _retrieval_is_current(self, code_id: CodeId, include: bool, seq: int) -> bool:
-        """A retrieval reply counts only if it answers the newest request of the panel (``seq``); the selected code
-        and the toggle must also still equal the request's (additional safeguards, not substitutes)."""
+    def _retrieval_is_current(
+        self, code_id: CodeId, include: bool, seq: int, criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
+    ) -> bool:
+        """A retrieval reply counts only if it answers the newest request of the panel (``seq``); the selected code,
+        the toggle and the retrieval criteria must also still equal the request's (additional safeguards, not
+        substitutes)."""
         return (
             seq == self._retrieval_seq
             and self.codes.current_code_id() == code_id
             and self.include_subcodes.isChecked() == include
+            and self._retrieval_filter == criteria
         )
 
     def _clear_coded(self) -> None:
@@ -1577,11 +1636,28 @@ class MainWindow(QMainWindow):
         self._coded = {}
         self._coded_matches = {}
         self.coded_counts.setText("")
+        self._set_retrieval_filter_state("ready")  # nothing is pending any more and nothing has failed (yet)
 
     def _coded_loaded(self, code_id: CodeId, include: bool, seq: int, value: object) -> bool:
         if not self._retrieval_is_current(code_id, include, seq):
             return False  # a newer request exists, or the selection or the toggle changed: this reply is obsolete
         assert isinstance(value, CodeRetrieval)
+        self._fill_coded(value, include)
+        self.coded_counts.setText(
+            messages.retrieval_counts_text(
+                value.total_quotations,
+                value.direct_quotations,
+                value.subcode_only_quotations,
+                value.matching_codings,
+                include_subcodes=include,
+                codable=value.is_codable,
+            )
+        )
+        self._update_actions()
+        return True
+
+    def _fill_coded(self, value: CodeRetrieval, include: bool) -> None:
+        """Replace the list of coded quotations with ``value``'s quotations (the counts are the caller's business)."""
         keep = self._selected_id(self.coded_quotations)
         self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
@@ -1602,18 +1678,6 @@ class MainWindow(QMainWindow):
             if view.quotation_id == keep:
                 self.coded_quotations.setCurrentRow(self.coded_quotations.count() - 1)
         self.coded_quotations.blockSignals(False)
-        self.coded_counts.setText(
-            messages.retrieval_counts_text(
-                value.total_quotations,
-                value.direct_quotations,
-                value.subcode_only_quotations,
-                value.matching_codings,
-                include_subcodes=include,
-                codable=value.is_codable,
-            )
-        )
-        self._update_actions()
-        return True
 
     def _retrieval_failed(self, code_id: CodeId, include: bool, seq: int, error: ErrorInfo) -> None:
         """A refused retrieval (for example a damaged hierarchy): no outdated or partial result stays on screen.
@@ -1625,6 +1689,165 @@ class MainWindow(QMainWindow):
         self._show(
             "error" if error.category == "internal" else "refusal", messages.retrieval_error_text(error, error.reason)
         )
+
+    # --- the retrieval filter of "Citas codificadas" (Stage A9.2c1) -------------------------------------------------
+
+    def _build_retrieval_heading(self, title: str) -> QWidget:
+        """The heading of the coded quotations in one row: the title, the one-line filter summary and a small
+        **Filtros** button with its menu. The row is exactly as tall as the title label alone was, and it asks for no
+        width at all (its policy ignores the size hint, so neither the preferred nor the minimum width of the panel
+        changes): the title and the summary share what is left and are elided when it is too little."""
+        self.action_filter_retrieval = self._plain_action(messages.FILTER_QUOTATIONS, self.open_retrieval_filter_dialog)
+        self.action_clear_retrieval_filter = self._plain_action(
+            messages.CLEAR_QUOTATION_FILTERS, self.clear_retrieval_filter
+        )
+        self.retrieval_filter_summary = ElidedLabel("")
+        self.retrieval_filter_summary.setObjectName("retrievalFilterSummary")
+        self.retrieval_filter_button = QToolButton()
+        self.retrieval_filter_button.setObjectName("retrievalFilterButton")
+        self.retrieval_filter_button.setText(messages.RETRIEVAL_FILTERS_BUTTON)
+        self.retrieval_filter_button.setToolTip(messages.RETRIEVAL_FILTERS_BUTTON_HINT)
+        self.retrieval_filter_button.setAccessibleName(messages.RETRIEVAL_FILTERS_ACCESSIBLE)
+        self.retrieval_filter_button.setAccessibleDescription(messages.RETRIEVAL_FILTERS_BUTTON_HINT)
+        self.retrieval_filter_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.retrieval_filter_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.retrieval_filter_button.setAutoRaise(True)
+        menu = QMenu(self.retrieval_filter_button)
+        menu.addAction(self.action_filter_retrieval)
+        menu.addAction(self.action_clear_retrieval_filter)
+        self.retrieval_filter_button.setMenu(menu)
+        heading = ElidedLabel(title, natural=True)  # wants its text's width but can shrink: no minimum width
+        height = QLabel(title).sizeHint().height()  # the height of the plain title label the panel always had
+        for widget in (heading, self.retrieval_filter_summary, self.retrieval_filter_button):
+            widget.setFixedHeight(height)  # so the row is no taller than that label alone
+        container = QWidget()
+        container.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(heading)
+        row.addWidget(self.retrieval_filter_summary, 1)
+        row.addWidget(self.retrieval_filter_button)
+        return container
+
+    def _reset_retrieval_filter(self) -> None:
+        """No criteria and no options; every options reply still on its way becomes obsolete (the retrieval requests are
+        invalidated by the caller's own clearing of the panel)."""
+        self._retrieval_filter = EMPTY_RETRIEVAL_FILTER
+        self._retrieval_filter_state = "ready"
+        self._retrieval_options_seq += 1
+        self._update_retrieval_summary()
+
+    def _set_retrieval_filter_state(self, state: RetrievalFilterState) -> None:
+        self._retrieval_filter_state = state
+        self._update_retrieval_summary()
+
+    def _update_retrieval_summary(self) -> None:
+        criteria = self._retrieval_filter
+        if not self._project_open or criteria.is_empty:
+            self.retrieval_filter_summary.set_content("", "")
+            return
+        counts = (len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions))
+        state = self._retrieval_filter_state
+        self.retrieval_filter_summary.set_content(
+            messages.retrieval_filter_summary_text(state, *counts),
+            "",
+            messages.retrieval_filter_summary_tooltip(state, *counts),
+        )
+
+    def open_retrieval_filter_dialog(self) -> None:
+        """Ask for the options as they are stored now, then let the person choose. A read: allowed while a change is
+        pending. Only the newest options reply opens the dialog."""
+        if self._closing or not self._project_open:
+            return
+        self._retrieval_options_seq += 1
+        seq = self._retrieval_options_seq  # this request's identity
+        self._submit(
+            LoadRetrievalFilterOptions(),
+            lambda value: self._retrieval_options_loaded(seq, value),
+            lambda error: self._retrieval_options_failed(seq, error),
+        )
+
+    def _retrieval_options_loaded(self, seq: int, value: object) -> bool:
+        if seq != self._retrieval_options_seq or self._closing or not self._project_open:
+            return False  # a newer request exists, or the project is gone: no dialog for this reply
+        assert isinstance(value, RetrievalFilterOptions)
+        generation = self._generation
+        chosen = self.prompts.choose_retrieval_filter(self, value, self._retrieval_filter)  # the criteria of now
+        if chosen is None or self._closing or not self._project_open or generation != self._generation:
+            return True  # cancelled (nothing changes), or the project changed while the dialog was open
+        if chosen != self._retrieval_filter or self._retrieval_filter_state == "failed":  # the same again retries
+            self._apply_retrieval_filter(chosen)
+        return True
+
+    def _retrieval_options_failed(self, seq: int, error: ErrorInfo) -> bool:
+        if seq != self._retrieval_options_seq:
+            return False
+        self._show_error(error)  # the criteria stay as they were
+        return True
+
+    def clear_retrieval_filter(self) -> None:
+        """Remove every criterion: the unfiltered retrieval of the selected code is shown again."""
+        if self._closing or not self._project_open or self._retrieval_filter.is_empty:
+            return
+        self._apply_retrieval_filter(EMPTY_RETRIEVAL_FILTER)
+
+    def _apply_retrieval_filter(self, criteria: RetrievalFilter) -> None:
+        """Set the criteria (session state), drop what the panel shows and ask again for the selected code. Anything
+        still on its way for the old criteria is obsolete (``_clear_coded`` advances the sequence)."""
+        self._retrieval_filter = criteria
+        self._clear_coded()
+        self._update_actions()
+        code = self.codes.current_code_id()
+        if code is not None and self._project_open and not self._closing:
+            self._reload_coded(CodeId(code))
+
+    def _filtered_loaded(
+        self, code_id: CodeId, include: bool, criteria: RetrievalFilter, seq: int, value: object
+    ) -> bool:
+        if not self._retrieval_is_current(code_id, include, seq, criteria):
+            return False  # a newer request exists, or the code, the toggle or the criteria changed: obsolete
+        assert isinstance(value, FilteredRetrieval)
+        retrieval = value.retrieval
+        if value.criteria != criteria or retrieval.code_id != code_id or retrieval.include_subcodes != include:
+            self._clear_coded()  # a reply that does not say what was asked: never shown, never turned into another one
+            self._set_retrieval_filter_state("failed")
+            self._update_actions()
+            self._show("error", messages.RETRIEVAL_FILTER_MISMATCH)
+            return True
+        self._fill_coded(retrieval, include)
+        self.coded_counts.setText(
+            messages.filtered_retrieval_counts_text(
+                retrieval.total_quotations,
+                value.unfiltered_total_quotations,
+                retrieval.direct_quotations,
+                retrieval.subcode_only_quotations,
+                retrieval.matching_codings,
+                value.documents_in_scope,
+                value.documents_total,
+                include_subcodes=include,
+                codable=retrieval.is_codable,
+            )
+        )
+        self._set_retrieval_filter_state("ready")
+        self._update_actions()
+        return True
+
+    def _filtered_failed(
+        self, code_id: CodeId, include: bool, criteria: RetrievalFilter, seq: int, error: ErrorInfo
+    ) -> bool:
+        """A refused or failed filtered retrieval (a document, group or attribute that is gone, a damaged hierarchy...):
+        the list is cleared and the filter stays shown as active with an error; unfiltered results are never shown in
+        its place. An error of an obsolete request is discarded exactly like an obsolete success."""
+        if not self._retrieval_is_current(code_id, include, seq, criteria):
+            return False
+        self._clear_coded()
+        self._set_retrieval_filter_state("failed")
+        self._update_actions()
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.filtered_retrieval_error_text(error, error.reason),
+        )
+        return True
 
     def _include_subcodes_toggled(self, _checked: bool) -> None:
         self._clear_coded()  # results of the other setting must not stay on screen while the new ones are loading

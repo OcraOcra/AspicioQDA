@@ -452,6 +452,97 @@ def retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
     return refusal_text(error.code, reason, None)
 
 
+# --- the retrieval filter of "Citas codificadas" (Stage A9.2c1) ----------------------------------------------------
+
+FILTER_QUOTATIONS: Final = "Filtrar citas\u2026"
+CLEAR_QUOTATION_FILTERS: Final = "Quitar filtros de citas"
+RETRIEVAL_FILTERS_BUTTON: Final = "Filtros"
+RETRIEVAL_FILTERS_ACCESSIBLE: Final = "Filtros de citas"
+RETRIEVAL_FILTERS_BUTTON_HINT: Final = (
+    "Filtrar las citas codificadas por documento, grupo o atributo. "
+    "Es independiente del filtro de la lista de documentos."
+)
+RETRIEVAL_FILTER_UPDATING: Final = "Filtro activo: actualizando\u2026"
+RETRIEVAL_FILTER_FAILED_SHORT: Final = "Filtro activo: error"
+RETRIEVAL_FILTER_FAILED: Final = (
+    "No se pudo aplicar el filtro de citas; no se muestran citas sin filtrar. Quite o corrija el filtro."
+)
+RETRIEVAL_FILTER_MISMATCH: Final = (
+    "La respuesta del filtro de citas no corresponde a la solicitud; no se muestran resultados."
+)
+RETRIEVAL_FILTER_NO_MATCH: Final = "Ninguna cita cumple el filtro."
+
+
+def retrieval_filter_description(documents: int, groups: int, attributes: int) -> str:
+    """The active criteria as counts (``2 documentos, 1 grupo``): never names, so it cannot go out of date."""
+    parts = [
+        _count(number, singular, plural)
+        for number, singular, plural in (
+            (documents, "documento", "documentos"),
+            (groups, "grupo", "grupos"),
+            (attributes, "atributo", "atributos"),
+        )
+        if number
+    ]
+    return ", ".join(parts)
+
+
+def retrieval_filter_summary_text(state: str, documents: int, groups: int, attributes: int) -> str:
+    """The short line above the coded quotations (it must fit a narrow panel): empty without a filter, otherwise
+    ``Filtro activo: 2 documentos, 1 grupo``, ``Filtro activo: actualizando...`` or ``Filtro activo: error``."""
+    if not (documents or groups or attributes):
+        return ""
+    if state == "pending":
+        return RETRIEVAL_FILTER_UPDATING
+    if state == "failed":
+        return RETRIEVAL_FILTER_FAILED_SHORT
+    return f"Filtro activo: {retrieval_filter_description(documents, groups, attributes)}"
+
+
+def retrieval_filter_summary_tooltip(state: str, documents: int, groups: int, attributes: int) -> str:
+    """The same line as a whole sentence (tooltip and accessible name)."""
+    if not (documents or groups or attributes):
+        return ""
+    if state == "failed":
+        return RETRIEVAL_FILTER_FAILED
+    shown = retrieval_filter_description(documents, groups, attributes)
+    if state == "pending":
+        return f"{RETRIEVAL_FILTER_UPDATING} ({shown})"
+    return f"Filtro de citas activo: {shown}"
+
+
+def filtered_retrieval_counts_text(
+    total: int,
+    unfiltered_total: int,
+    direct: int,
+    subcode_only: int,
+    matching_codings: int,
+    documents_in_scope: int,
+    documents_total: int,
+    *,
+    include_subcodes: bool,
+    codable: bool,
+) -> str:
+    """The counts under "Citas codificadas" while a filter is active: every figure comes from the result's own counts
+    (never from the visible rows). The quotations that pass the filter are shown against those of the same code and
+    subcode setting without a filter; the documents in scope against all the project's documents."""
+    head = f"Citas con filtro: {total} de {unfiltered_total} sin filtro"
+    if include_subcodes:
+        head += f" (directas: {direct}; solo por subc\u00f3digos: {subcode_only})"
+        coding = f"Codificaciones coincidentes: {matching_codings}"
+    else:
+        coding = f"Codificaciones: {matching_codings}"
+    text = f"{head} \u00b7 {coding} \u00b7 Documentos en el filtro: {documents_in_scope} de {documents_total}"
+    if total == 0:
+        text = f"{RETRIEVAL_FILTER_NO_MATCH} {text}"
+    return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
+
+
+def filtered_retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """A refused or failed filtered retrieval: the reason, and that nothing (unfiltered) is shown instead."""
+    return f"{retrieval_error_text(error, reason)} {RETRIEVAL_FILTER_FAILED}"
+
+
 # --- the code tree refuses a damaged hierarchy (Stage 6b.1) ---------------------------------------------------------
 
 CODE_TREE_HIERARCHY_DAMAGED: Final = (
