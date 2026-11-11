@@ -543,6 +543,29 @@ def filtered_retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> s
     return f"{retrieval_error_text(error, reason)} {RETRIEVAL_FILTER_FAILED}"
 
 
+# --- the retrieval filter follows changes to documents, groups and attributes (Stage A9.2c2) ------------------------
+
+
+def retrieval_filter_removed_text(removed: list[str], *, emptied: bool) -> str:
+    """Which references were taken out of the retrieval filter because they no longer exist, and (when nothing is left)
+    that the panel now shows the unfiltered quotations. Names only come from the project's own documents, groups and
+    attributes; this is a banner, never a log line."""
+    if len(removed) == 1:
+        text = f"Se quit\u00f3 del filtro de citas {removed[0]}, que ya no existe."
+    else:
+        text = f"Se quitaron del filtro de citas {', '.join(removed)}, que ya no existen."
+    if emptied:
+        return f"{text} El filtro de citas qued\u00f3 vac\u00edo: se muestran las citas sin filtrar."
+    return f"{text} Se actualiz\u00f3 la lista de citas."
+
+
+def retrieval_filter_refresh_error_text(error: ErrorInfoLike) -> str:
+    """The criteria could not be checked against the project after a change: they were left as they were and nothing
+    unfiltered is shown instead."""
+    text = CODES.get(error.code, "No se pudo completar la operaci\u00f3n.")
+    return f"No se pudo actualizar el filtro de citas tras el cambio. {text} ({error.code}) {RETRIEVAL_FILTER_FAILED}"
+
+
 # --- the code tree refuses a damaged hierarchy (Stage 6b.1) ---------------------------------------------------------
 
 CODE_TREE_HIERARCHY_DAMAGED: Final = (

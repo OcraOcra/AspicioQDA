@@ -64,8 +64,20 @@ when that reply arrives. With empty criteria the panel uses ``LoadCodeRetrieval`
 submits ``LoadFilteredCodeRetrieval`` under the same ``_retrieval_seq``. A reply is applied only if it answers the
 newest request **and** the selected code, the toggle and the criteria still equal the request's, success or error.
 A failed filtered retrieval clears the list and says so; it never falls back to unfiltered results while the filter is
-shown as active. The counts shown are the result's own (never recounted from the rows). Keeping the criteria in step
-with changes to documents, groups and attributes (refresh and pruning) is not part of this stage (A9.2c2).
+shown as active. The counts shown are the result's own (never recounted from the rows).
+
+**Retrieval filter and metadata changes (Stage A9.2c2).** A *successful* change that can alter what the filter lets
+through (a document imported, a group created, edited, given other members or deleted, an attribute created, edited
+or deleted, a document's attribute values saved) invalidates the panel at once (the list and counts are cleared and the
+summary says it is updating) and asks again for the options (``_retrieval_options_seq``). Cancelled, unchanged and
+failed changes ask for nothing. The options reply, if it still answers the newest options request of the same project
+generation, is used to reconcile the criteria with ``RetrievalFilter.restricted_to``: a document, group or attribute
+that is gone is removed **explicitly** (the banner names it; a renamed one keeps its id; a selected value nobody holds
+any more stays selected). The retrieval is then asked for **once** for the accepted criteria, and nothing is
+asked for while the options are awaited. An emptied filter says so and then shows the unfiltered retrieval. A failed
+options request never prunes anything: the criteria stay, the list stays cleared and the filter is shown as failed.
+A change that arrives while the dialog is open is dealt with once the dialog closes (what the person accepted is
+reconciled before it is applied). The navigator filter is not read or written by any of this.
 
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
@@ -542,6 +554,16 @@ class MainWindow(QMainWindow):
         self._retrieval_filter: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
         self._retrieval_filter_state: RetrievalFilterState = "ready"
         self._retrieval_options_seq = 0
+        #: Stage A9.2c2. ``_retrieval_stale``: a metadata change happened and the criteria were not yet reconciled
+        #: with options read after it. ``_retrieval_syncing``: the panel is held back (nothing is asked) until those
+        #: options arrive. ``_retrieval_dialog_wanted`` keeps a requested dialog alive when a refresh overtakes its
+        #: options request; ``_retrieval_dialog_open`` is true while the (modal) dialog is shown. ``_retrieval_names``
+        #: remembers the names last seen for ids, only to word the notice of a removed reference.
+        self._retrieval_stale = False
+        self._retrieval_syncing = False
+        self._retrieval_dialog_wanted = False
+        self._retrieval_dialog_open = False
+        self._retrieval_names: dict[str, str] = {}
         self._document_names: dict[str, str] = {}
         #: The document groups as last loaded (Stage A7.3) and the sequence of the groups panel: advanced by every
         #: load and every clearing, so a reply applies only if it answers the newest request (strict latest wins).
@@ -1037,6 +1059,7 @@ class MainWindow(QMainWindow):
         detail = f" ({'; '.join(notes)})" if notes else ""
         self._show("info", f"Documento importado{detail}.")
         self._reload_documents(select=value.document_id)
+        self._retrieval_inputs_changed()  # a new document may enter the retrieval filter's scope
 
     def _reload_documents(self, select: DocumentId | None = None) -> None:
         self._submit(LoadDocuments(), lambda value: self._documents_loaded(value, select))
@@ -1601,6 +1624,10 @@ class MainWindow(QMainWindow):
         criteria = self._retrieval_filter  # immutable: the request keeps the criteria it was made for
         self._retrieval_seq += 1
         seq = self._retrieval_seq  # this request's identity
+        if self._retrieval_syncing and not criteria.is_empty:
+            # the criteria are being reconciled with fresh options; the reconciliation asks once for the accepted ones
+            self._set_retrieval_filter_state("pending")
+            return
         if criteria.is_empty:  # no filter: the unfiltered retrieval, exactly as before the filter existed
             self._submit(
                 LoadCodeRetrieval(code_id, include),
@@ -1636,7 +1663,8 @@ class MainWindow(QMainWindow):
         self._coded = {}
         self._coded_matches = {}
         self.coded_counts.setText("")
-        self._set_retrieval_filter_state("ready")  # nothing is pending any more and nothing has failed (yet)
+        # nothing is pending any more and nothing has failed (yet), unless the criteria still await their options
+        self._set_retrieval_filter_state("pending" if self._retrieval_syncing else "ready")
 
     def _coded_loaded(self, code_id: CodeId, include: bool, seq: int, value: object) -> bool:
         if not self._retrieval_is_current(code_id, include, seq):
@@ -1735,6 +1763,11 @@ class MainWindow(QMainWindow):
         self._retrieval_filter = EMPTY_RETRIEVAL_FILTER
         self._retrieval_filter_state = "ready"
         self._retrieval_options_seq += 1
+        self._retrieval_stale = False
+        self._retrieval_syncing = False
+        self._retrieval_dialog_wanted = False
+        self._retrieval_dialog_open = False
+        self._retrieval_names = {}
         self._update_retrieval_summary()
 
     def _set_retrieval_filter_state(self, state: RetrievalFilterState) -> None:
@@ -1757,33 +1790,138 @@ class MainWindow(QMainWindow):
     def open_retrieval_filter_dialog(self) -> None:
         """Ask for the options as they are stored now, then let the person choose. A read: allowed while a change is
         pending. Only the newest options reply opens the dialog."""
-        if self._closing or not self._project_open:
+        if self._closing or not self._project_open or self._retrieval_dialog_open:
             return
+        self._retrieval_dialog_wanted = True  # survives a refresh that overtakes this options request
+        self._request_retrieval_options()
+
+    def _request_retrieval_options(self) -> None:
         self._retrieval_options_seq += 1
         seq = self._retrieval_options_seq  # this request's identity
+        generation = self._generation  # the project it was asked for
         self._submit(
             LoadRetrievalFilterOptions(),
-            lambda value: self._retrieval_options_loaded(seq, value),
-            lambda error: self._retrieval_options_failed(seq, error),
+            lambda value: self._retrieval_options_loaded(seq, generation, value),
+            lambda error: self._retrieval_options_failed(seq, generation, error),
         )
 
-    def _retrieval_options_loaded(self, seq: int, value: object) -> bool:
-        if seq != self._retrieval_options_seq or self._closing or not self._project_open:
-            return False  # a newer request exists, or the project is gone: no dialog for this reply
+    def _retrieval_options_current(self, seq: int, generation: int) -> bool:
+        return (
+            seq == self._retrieval_options_seq
+            and generation == self._generation
+            and not self._closing
+            and self._project_open
+        )
+
+    def _retrieval_options_loaded(self, seq: int, generation: int, value: object) -> bool:
+        if not self._retrieval_options_current(seq, generation):
+            return False  # a newer request exists, or the project is gone or another one: nothing for this reply
         assert isinstance(value, RetrievalFilterOptions)
-        generation = self._generation
-        chosen = self.prompts.choose_retrieval_filter(self, value, self._retrieval_filter)  # the criteria of now
-        if chosen is None or self._closing or not self._project_open or generation != self._generation:
-            return True  # cancelled (nothing changes), or the project changed while the dialog was open
-        if chosen != self._retrieval_filter or self._retrieval_filter_state == "failed":  # the same again retries
-            self._apply_retrieval_filter(chosen)
+        if self._retrieval_stale:  # something changed after the criteria were last checked: reconcile, ask once
+            self._reconcile_retrieval_filter(value)
+        self._remember_retrieval_names(value)
+        if self._retrieval_dialog_wanted:
+            self._retrieval_dialog_wanted = False
+            self._choose_retrieval_filter(value)
         return True
 
-    def _retrieval_options_failed(self, seq: int, error: ErrorInfo) -> bool:
-        if seq != self._retrieval_options_seq:
+    def _choose_retrieval_filter(self, options: RetrievalFilterOptions) -> None:
+        """Show the dialog (modal) for these options and the criteria of now. A change that succeeds while it is open
+        is dealt with when it closes: cancelled, the current criteria are reconciled; accepted, the accepted criteria
+        are. Nothing is applied behind the dialog."""
+        generation = self._generation
+        self._retrieval_dialog_open = True
+        try:
+            chosen = self.prompts.choose_retrieval_filter(self, options, self._retrieval_filter)
+        finally:
+            self._retrieval_dialog_open = False
+        if self._closing or not self._project_open or generation != self._generation:
+            return  # the project changed while the dialog was open
+        if chosen is None:  # cancelled (nothing changes by itself)
+            if self._retrieval_stale:
+                self._begin_retrieval_sync()
+            return
+        if self._retrieval_stale and not chosen.is_empty:
+            self._retrieval_filter = chosen  # what was accepted is reconciled with fresh options before it is asked
+            self._begin_retrieval_sync()
+        elif chosen != self._retrieval_filter or self._retrieval_filter_state == "failed":  # the same again retries
+            self._apply_retrieval_filter(chosen)
+
+    def _retrieval_options_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if not self._retrieval_options_current(seq, generation):
             return False
-        self._show_error(error)  # the criteria stay as they were
+        self._retrieval_dialog_wanted = False
+        if not self._retrieval_syncing:
+            self._show_error(error)  # the criteria stay as they were
+            return True
+        # the refresh a metadata change needed did not happen: this is no proof that anything was deleted, so nothing
+        # is pruned and nothing is asked; the criteria stay for correction and the filter shows as failed
+        self._retrieval_syncing = False
+        self._set_retrieval_filter_state("failed")
+        self._update_actions()
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.retrieval_filter_refresh_error_text(error),
+        )
         return True
+
+    # --- keeping the retrieval filter in step with metadata changes (Stage A9.2c2) ----------------------------------
+
+    def _retrieval_inputs_changed(self) -> None:
+        """A successful change to documents, groups, memberships, attributes or values: with an active retrieval filter
+        the shown results are no longer authoritative. Nothing is asked while no filter is active (the unfiltered
+        retrieval depends on none of this). Called only by the success handlers, never for a failed or cancelled
+        change."""
+        if self._retrieval_filter.is_empty or not self._project_open or self._closing:
+            return
+        self._begin_retrieval_sync()
+
+    def _begin_retrieval_sync(self) -> None:
+        """Invalidate what the panel shows or awaits (the sequence advances), hold the panel back and ask for the
+        options again (unless the dialog is open: it is dealt with once it closes)."""
+        if self._retrieval_filter.is_empty:
+            self._retrieval_stale = self._retrieval_syncing = False
+            return
+        self._retrieval_stale = True
+        self._retrieval_syncing = True
+        self._clear_coded()  # a retrieval reply still on its way is obsolete from here on
+        self._set_retrieval_filter_state("pending")
+        self._update_actions()
+        if not self._retrieval_dialog_open:
+            self._request_retrieval_options()
+
+    def _reconcile_retrieval_filter(self, options: RetrievalFilterOptions) -> None:
+        """Remove, explicitly, the documents, groups and attribute conditions that these (fresh, complete) options do
+        not know, then ask for the retrieval once for the criteria that result."""
+        before = self._retrieval_filter
+        after = before.restricted_to(options.document_ids, options.filters.group_ids, options.filters.attribute_ids)
+        if after != before:
+            self._announce_removed_retrieval_references(before, after)
+        self._apply_retrieval_filter(after)
+
+    def _remember_retrieval_names(self, options: RetrievalFilterOptions) -> None:
+        for document in options.documents:
+            self._retrieval_names[document.document_id] = document.name
+        for group in options.filters.groups:
+            self._retrieval_names[group.group_id] = group.name
+        for attribute in options.filters.attributes:
+            self._retrieval_names[attribute.attribute_id] = attribute.name
+
+    def _announce_removed_retrieval_references(self, before: RetrievalFilter, after: RetrievalFilter) -> None:
+        names = self._retrieval_names
+        removed: list[str] = []
+        for document_id in sorted(before.document_ids - after.document_ids):
+            name = names.get(document_id)
+            removed.append(f"el documento \u00ab{name}\u00bb" if name is not None else "un documento")
+        for group_id in sorted(before.documents.group_ids - after.documents.group_ids):
+            name = names.get(group_id)
+            removed.append(f"el grupo \u00ab{name}\u00bb" if name is not None else "un grupo")
+        for attribute_id in sorted(set(before.documents.attribute_ids) - set(after.documents.attribute_ids)):
+            name = names.get(attribute_id)
+            removed.append(f"el atributo \u00ab{name}\u00bb" if name is not None else "un atributo")
+        current = self.banner.text() if self.banner_kind in ("info", "none") else ""
+        text = messages.retrieval_filter_removed_text(removed, emptied=after.is_empty)
+        self._show("info", f"{current} {text}".strip())
 
     def clear_retrieval_filter(self) -> None:
         """Remove every criterion: the unfiltered retrieval of the selected code is shown again."""
@@ -1795,6 +1933,8 @@ class MainWindow(QMainWindow):
         """Set the criteria (session state), drop what the panel shows and ask again for the selected code. Anything
         still on its way for the old criteria is obsolete (``_clear_coded`` advances the sequence)."""
         self._retrieval_filter = criteria
+        self._retrieval_stale = False  # these criteria are decided; nothing is held back any more
+        self._retrieval_syncing = False
         self._clear_coded()
         self._update_actions()
         code = self.codes.current_code_id()
@@ -1956,6 +2096,7 @@ class MainWindow(QMainWindow):
         assert isinstance(value, str)
         self._show("info", messages.GROUP_CREATED)
         self._reload_groups(select=DocumentGroupId(value))
+        self._retrieval_inputs_changed()
 
     def edit_group(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -1975,6 +2116,8 @@ class MainWindow(QMainWindow):
         assert isinstance(value, GroupChange)
         self._show("info", messages.GROUP_EDITED if value.changed else messages.GROUP_UNCHANGED)
         self._reload_groups(select=value.group_id)
+        if value.changed:
+            self._retrieval_inputs_changed()
 
     def edit_group_members(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -2013,6 +2156,8 @@ class MainWindow(QMainWindow):
         text = messages.group_members_changed_text(value.added, value.removed)
         self._show("info", text if value.added or value.removed else messages.GROUP_UNCHANGED)
         self._reload_groups(select=value.group_id)
+        if value.added or value.removed:
+            self._retrieval_inputs_changed()
 
     def delete_group(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -2033,6 +2178,7 @@ class MainWindow(QMainWindow):
         assert isinstance(value, GroupDeletion)
         self._show("info", messages.group_deleted_text(value.removed_memberships))
         self._reload_groups()
+        self._retrieval_inputs_changed()
 
     def _group_failed(self, error: ErrorInfo) -> None:
         """A refused or failed group command: say why. A stale view or a vanished group also refreshes the list, so
@@ -2339,6 +2485,7 @@ class MainWindow(QMainWindow):
         self._show("info", messages.ATTRIBUTE_CREATED)
         self._reload_attributes(select=AttributeId(value))
         self._reload_document_attributes()
+        self._retrieval_inputs_changed()
 
     def edit_attribute(self) -> None:
         """Rename an attribute or change its description; its type is shown and cannot be changed."""
@@ -2364,6 +2511,8 @@ class MainWindow(QMainWindow):
         self._show("info", messages.ATTRIBUTE_EDITED if value.changed else messages.ATTRIBUTE_UNCHANGED)
         self._reload_attributes(select=value.attribute_id)
         self._reload_document_attributes()
+        if value.changed:
+            self._retrieval_inputs_changed()
 
     def delete_attribute(self) -> None:
         """Delete an attribute and its values after a confirmation that states how many values go."""
@@ -2387,6 +2536,7 @@ class MainWindow(QMainWindow):
         self._show("info", messages.attribute_deleted_text(value.removed_values))
         self._reload_attributes()
         self._reload_document_attributes()
+        self._retrieval_inputs_changed()
 
     def _attribute_failed(self, error: ErrorInfo) -> None:
         """A refused or failed definition command: say why. A stale view or a vanished attribute also refreshes both
@@ -2433,6 +2583,8 @@ class MainWindow(QMainWindow):
         self._show("info", messages.attribute_values_saved_text(value.added, value.replaced, value.cleared))
         self._reload_attributes()  # the value counts changed
         self._reload_document_attributes()
+        if value.changed:
+            self._retrieval_inputs_changed()
 
     def _values_failed(self, error: ErrorInfo) -> None:
         self._show(
