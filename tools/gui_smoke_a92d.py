@@ -30,6 +30,10 @@ filtering function. Scenarios, in order:
     the real dialog lists it under "Ya no existen"
 15. the window closes cleanly; the project files are sound and the research data (quotations, codings, revisions)
     was never changed
+16. the compact presentation of the retrieval panel (A9.2e) at the real font and column width
+17. keyboard-only retrieval details (A9.2f): the Menu key and the Filtros button reach
+    "Detalles de la recuperaci\u00f3n": the whole information is readable in a window the keyboard can
+    scroll, Escape closes it and the focus returns; nothing is requested of the worker and the layout is unchanged
 
 Prints one JSON object with what was observed; exit status 0 only if every check holds. A scripted smoke test is not a
 manual accessibility review and certifies nothing about assistive technology.
@@ -50,9 +54,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QAbstractButton, QApplication, QDialog, QWidget
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent, QGuiApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QAbstractButton, QApplication, QDialog, QMenu, QPushButton, QWidget
 
 from aspicioqda.app.attributes import create_attribute, document_attributes, set_document_attributes
 from aspicioqda.app.commands import apply_code, create_code, create_quotation, import_text_document
@@ -67,7 +72,7 @@ from aspicioqda.storage.integrity import check_full
 from aspicioqda.storage.locking import acquire_project_lock
 from aspicioqda.ui import messages
 from aspicioqda.ui.filter_dialog import DocumentFilterDialog, RetrievalFilterDialog
-from aspicioqda.ui.main_window import ID_ROLE, MainWindow, QtPrompts
+from aspicioqda.ui.main_window import ID_ROLE, MainWindow, QtPrompts, _RetrievalDetailsDialog
 from aspicioqda.ui.worker import ErrorInfo, Reply
 
 REPO = Path(__file__).resolve().parents[1]
@@ -336,6 +341,8 @@ class Prompts(QtPrompts):
         self.attribute_forms: list[tuple[str, str, AttributeType] | None] = []
         self.value_edits: list[dict[AttributeId, str | None] | None] = []
         self.dialogs_opened = 0
+        self.details_steps: list[Callable[[Any], None]] = []
+        self.details_opened = 0
 
     def shot(self, widget: QWidget, name: str) -> None:
         if self.shots is not None:
@@ -361,6 +368,11 @@ class Prompts(QtPrompts):
         self.dialogs_opened += 1
         self._drive(self.retrieval_steps.pop(0))
         return super().choose_retrieval_filter(parent, options, current)
+
+    def show_retrieval_details(self, parent: QWidget, title: str, text: str) -> None:
+        self.details_opened += 1
+        self._drive(self.details_steps.pop(0))
+        super().show_retrieval_details(parent, title, text)
 
     def choose_document_filter(self, parent: Any, options: Any, current: Any) -> Any:
         self._drive(self.navigator_steps.pop(0))
@@ -701,7 +713,7 @@ def run_scenarios(run: Run, defect: str | None) -> None:
     run.check(
         "the filter button and its menu exist",
         [a.text() for a in (w.retrieval_filter_button.menu().actions())]
-        == [messages.FILTER_QUOTATIONS, messages.CLEAR_QUOTATION_FILTERS],
+        == [messages.FILTER_QUOTATIONS, messages.CLEAR_QUOTATION_FILTERS, messages.RETRIEVAL_DETAILS],
     )
     run.shot("01-opened-unfiltered")
     before_everything = project_dump(run.project)
@@ -1402,6 +1414,241 @@ def run_compact(run: Run) -> None:
     )
 
 
+def run_details(run: Run) -> None:
+    """Stage A9.2f on the native platform: a keyboard-only person reads the whole retrieval information. The details
+    open from the keyboard Menu key on the list and from the Filtros button; they say what the oracle says, in a window
+    the keyboard can read and close; asking for them requests nothing and moves nothing. The state found is the state
+    left (unfiltered)."""
+    w, app, prompts = run.window, run.app, run.prompts
+    run.scenario = "17 keyboard-only retrieval details (A9.2f)"
+    run.select_code("E")
+    run.include(True)
+    criteria = run.criteria(groups=("Norte",))
+    run.apply(criteria)
+    wanted = run.matches_oracle("details: the filtered panel", "E", True, criteria)
+    counts_full = messages.filtered_retrieval_counts_text(
+        len(wanted.quotations),
+        wanted.unfiltered_total,
+        wanted.direct,
+        len(wanted.quotations) - wanted.direct,
+        wanted.matching_codings,
+        len(wanted.in_scope),
+        wanted.documents_total,
+        include_subcodes=True,
+        codable=True,
+    )
+    summary_full = messages.retrieval_filter_summary_tooltip("ready", 0, 1, 0)
+    expected_text = messages.retrieval_details_text(
+        summary=summary_full,
+        criteria=messages.retrieval_criteria_lines([], ["Norte"], []),
+        outcome="counts",
+        counts=counts_full,
+    )
+    label, summary = w.coded_counts, w.retrieval_filter_summary
+    run.check(
+        "what is painted is abridged, so only the details give the whole text without a tooltip",
+        label.shown_text() != counts_full and summary.shown_text() != summary_full,
+        f"{label.shown_text()!r} / {summary.shown_text()!r}",
+    )
+
+    def measure() -> dict[str, Any]:
+        heading = summary.parentWidget()
+        assert heading is not None
+        hint = w.minimumSizeHint()
+        return {
+            "window": (w.width(), w.height()),
+            "viewport": w.text_view.viewport().width(),
+            "list": w.coded_quotations.height(),
+            "counts": (label.height(), label.shown_text()),
+            "summary": summary.shown_text(),
+            "heading": (heading.width(), heading.height()),
+            "button": (w.retrieval_filter_button.width(), w.retrieval_filter_button.height()),
+            "min_hint": (hint.width(), hint.height()),
+        }
+
+    def reader(seen: dict[str, Any], shot: str | None = None, press_tab: bool = True) -> Callable[[Any], None]:
+        def step(modal: Any) -> None:
+            seen["is_details_window"] = isinstance(modal, _RetrievalDetailsDialog)
+            seen["text"] = modal.text.toPlainText()
+            focus = QApplication.focusWidget()
+            seen["focus_on_text"] = focus is modal.text
+            seen["read_only"] = modal.text.isReadOnly()
+            seen["title"] = modal.windowTitle()
+            if shot:
+                prompts.shot(modal, shot)
+            if press_tab and focus is not None:
+                QTest.keyClick(focus, Qt.Key.Key_Tab)
+                second = QApplication.focusWidget()
+                seen["tab_to"] = second.text() if isinstance(second, QPushButton) else None
+                focus = second
+            assert focus is not None
+            QTest.keyClick(focus, Qt.Key.Key_Escape)  # a button ignores Escape: the details window takes it
+
+        return step
+
+    def drive_menu(*keys: Qt.Key) -> dict[str, Any]:
+        report: dict[str, Any] = {}
+
+        def press() -> None:
+            popup = QApplication.activePopupWidget()
+            if not isinstance(popup, QMenu):
+                report["opened"] = False
+                return
+            report["opened"] = True
+            report["enabled"] = [a.text() for a in popup.actions() if a.isEnabled()]
+            for key in keys:
+                QTest.keyClick(popup, key)
+
+        QTimer.singleShot(300, press)
+        return report
+
+    def back_to(widget: QWidget) -> bool:
+        wait_until(app, lambda: QApplication.activeWindow() is w)
+        return QApplication.focusWidget() is widget and QApplication.activeModalWidget() is None
+
+    quiet = (list(w.request_log), w._retrieval_seq, w._retrieval_options_seq)
+    before = measure()
+    keys = (Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Return)  # Filtrar, Quitar, Detalles
+
+    # A. the list: the keyboard Menu key (the real key event first; the context-menu event it stands for as fallback)
+    seen_a: dict[str, Any] = {}
+    prompts.details_steps = [reader(seen_a, "36-details-from-list")]
+    w.coded_quotations.setFocus()
+    wait_until(app, lambda: QApplication.focusWidget() is w.coded_quotations)
+    report_a = drive_menu(*keys)
+    QTest.keyClick(w.coded_quotations, Qt.Key.Key_Menu)
+    menu_key_works = prompts.details_opened == 1
+    if not menu_key_works:  # this Qt platform does not turn the synthetic Menu key into the context-menu event
+        wait_until(app, lambda: report_a.get("opened") is not None)
+        prompts.details_steps = [reader(seen_a, "36-details-from-list")]
+        report_a = drive_menu(*keys)
+        origin = w.coded_quotations.mapToGlobal(QPoint(5, 5))
+        QApplication.sendEvent(
+            w.coded_quotations, QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, QPoint(5, 5), origin)
+        )
+    run.facts["a92f_menu_key_event"] = "real key" if menu_key_works else "context-menu event (keyboard reason)"
+    run.check("the list's keyboard menu opened and offers the details", report_a.get("opened") is True, str(report_a))
+    run.check(
+        "the menu offered all three entries to the keyboard",
+        report_a.get("enabled")
+        == [messages.FILTER_QUOTATIONS, messages.CLEAR_QUOTATION_FILTERS, messages.RETRIEVAL_DETAILS],
+        str(report_a),
+    )
+    run.check(
+        "the details opened from the list's menu with the keyboard only",
+        prompts.details_opened >= 1 and seen_a.get("is_details_window") is True,
+        str(seen_a.get("is_details_window")),
+    )
+    run.check(
+        "the details window has the focus on its read-only text, and Tab reaches Cerrar",
+        seen_a.get("focus_on_text") is True and seen_a.get("read_only") is True and seen_a.get("tab_to") == "Cerrar",
+        str({k: seen_a.get(k) for k in ("focus_on_text", "read_only", "tab_to")}),
+    )
+    run.check(
+        "the whole information equals the oracle's: summary sentence, criteria by name, whole counts",
+        seen_a.get("text") == expected_text,
+        f"{seen_a.get('text')!r} != {expected_text!r}",
+    )
+    run.check(
+        "the whole text equals the existing complete labels exactly",
+        seen_a.get("text") is not None
+        and summary.toolTip() in seen_a["text"]
+        and summary.accessibleName() in seen_a["text"]
+        and label.text() in seen_a["text"],
+    )
+    run.check("Escape closed the details and the focus is back on the list", back_to(w.coded_quotations))
+
+    # B. the Filtros button: the keyboard opens its menu
+    seen_b: dict[str, Any] = {}
+    prompts.details_steps = [reader(seen_b, "37-details-from-button")]
+    w.retrieval_filter_button.setFocus()
+    wait_until(app, lambda: QApplication.focusWidget() is w.retrieval_filter_button)
+    report_b = drive_menu(*keys)
+    QTest.keyClick(w.retrieval_filter_button, Qt.Key.Key_Space)  # the menu of a tool button opens without blocking
+    wait_until(
+        app,
+        lambda: (
+            report_b.get("opened") is not None
+            and prompts.details_opened >= (2 if report_b.get("opened") else 0)
+            and QApplication.activeModalWidget() is None
+            and QApplication.activePopupWidget() is None
+        ),
+    )
+    run.check("the Filtros button's menu opened with the keyboard", report_b.get("opened") is True, str(report_b))
+    run.check(
+        "the same whole text opened from the Filtros button",
+        seen_b.get("text") == expected_text and seen_b.get("is_details_window") is True,
+        str(seen_b.get("text")),
+    )
+    run.check(
+        "Escape closed the details and the focus is back on the Filtros button", back_to(w.retrieval_filter_button)
+    )
+    run.check(
+        "asking for the details twice requested nothing, advanced no sequence and changed no layout",
+        (list(w.request_log), w._retrieval_seq, w._retrieval_options_seq) == quiet and measure() == before,
+        f"{measure()} != {before}",
+    )
+    run.facts["geometry"]["a92f details closed"] = before
+
+    # C. the other states, read through the same window
+    def read_state() -> str:
+        seen: dict[str, Any] = {}
+        prompts.details_steps = [reader(seen, press_tab=False)]
+        w.action_retrieval_details.trigger()
+        return str(seen.get("text"))
+
+    run.apply(run.criteria(groups=("Vac\u00edo",)))
+    empty_text = read_state()
+    run.check(
+        "no matching quotations: the empty result is described, not a failure",
+        messages.RETRIEVAL_FILTER_NO_MATCH in empty_text
+        and "Documentos en el filtro: 0 de" in empty_text
+        and messages.RETRIEVAL_DETAILS_FAILED not in empty_text,
+        empty_text,
+    )
+    import aspicioqda.ui.worker as worker_module  # the worker looks this name up at call time (a run-time seam)
+
+    real_retrieve = vars(worker_module)["retrieve_filtered"]
+
+    def broken_retrieve(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("synthetic failure")
+
+    vars(worker_module)["retrieve_filtered"] = broken_retrieve
+    try:
+        run.include(False)
+        run.settle()
+    finally:
+        vars(worker_module)["retrieve_filtered"] = real_retrieve
+    failed_text = read_state()
+    run.check(
+        "failed: the details say the retrieval failed and show no counts, never the older ones",
+        w._retrieval_filter_state == "failed"
+        and messages.RETRIEVAL_DETAILS_FAILED in failed_text
+        and messages.RETRIEVAL_FILTER_FAILED in failed_text
+        and "Citas con filtro" not in failed_text,
+        failed_text,
+    )
+    run.include(True)
+    w.action_clear_retrieval_filter.trigger()
+    run.settle()
+    unfiltered_text = read_state()
+    run.check(
+        "unfiltered: the details say so and give the whole unfiltered counts",
+        unfiltered_text
+        == messages.retrieval_details_text(summary="", criteria=[], outcome="counts", counts=label.text())
+        and w._retrieval_filter == EMPTY_RETRIEVAL_FILTER,
+        unfiltered_text,
+    )
+    run.check("no script failure inside a details window", not prompts.failures, str(prompts.failures))
+    run.facts["a92f"] = {
+        "details_text": expected_text,
+        "empty_text": empty_text,
+        "failed_text": failed_text,
+        "unfiltered_text": unfiltered_text,
+        "menu_enabled_entries": report_a.get("enabled"),
+    }
+
+
 def run_ghost(run: Run) -> None:
     """A reference removed behind the window's back: the filtered retrieval fails closed; the dialog lists the ghost."""
     w, p, world = run.window, run.prompts, run.world
@@ -1624,6 +1871,7 @@ def main(argv: list[str]) -> int:
         try:
             run_scenarios(run, args.seeded_defect)
             run_compact(run)
+            run_details(run)
             run_ghost(run)
         except Exception as exc:  # report, never crash: the JSON below is the evidence
             run.checks[f"{run.scenario}: the scenario ran to its end"] = False

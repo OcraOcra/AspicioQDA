@@ -95,6 +95,8 @@ class FakePrompts:
     #: Stage A9.2c1: answers to the retrieval-filter dialog (a filter; None cancels) and what was offered to it.
     retrieval_filter_choices: list[RetrievalFilter | None] = field(default_factory=list)
     retrieval_filter_offered: list[tuple[RetrievalFilterOptions, RetrievalFilter]] = field(default_factory=list)
+    #: Stage A9.2f: the (title, text) of every retrieval-details window the main window asked to show.
+    retrieval_details_shown: list[tuple[str, str]] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -178,6 +180,9 @@ class FakePrompts:
     ) -> RetrievalFilter | None:
         self.retrieval_filter_offered.append((options, current))
         return self.retrieval_filter_choices.pop(0) if self.retrieval_filter_choices else None
+
+    def show_retrieval_details(self, parent: QWidget, title: str, text: str) -> None:
+        self.retrieval_details_shown.append((title, text))
 
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)

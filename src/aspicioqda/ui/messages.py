@@ -7,6 +7,7 @@ saved stays saved when applying a code to it fails afterwards, and the text says
 """
 
 import unicodedata
+from collections.abc import Sequence
 from typing import Final, Protocol
 
 from aspicioqda.app.session import BackupWarning
@@ -573,6 +574,69 @@ def filtered_retrieval_counts_abridged(
 def filtered_retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
     """A refused or failed filtered retrieval: the reason, and that nothing (unfiltered) is shown instead."""
     return f"{retrieval_error_text(error, reason)} {RETRIEVAL_FILTER_FAILED}"
+
+
+# --- keyboard-accessible details of the retrieval (Stage A9.2f) ------------------------------------------------------
+# The painted summary and counts may be abridged; their whole sentences are the tooltips and accessible names. This is
+# the same information as a read-only window that a keyboard-only person can open and read. It states nothing new: the
+# sentences are the ones above, the names are those of the project's own documents, groups and attributes.
+
+RETRIEVAL_DETAILS: Final = "Detalles de la recuperaci\u00f3n\u2026"
+RETRIEVAL_DETAILS_TITLE: Final = "Detalles de la recuperaci\u00f3n"
+RETRIEVAL_DETAILS_CLOSE: Final = "Cerrar"
+RETRIEVAL_DETAILS_UNFILTERED: Final = "Las citas se muestran sin filtro de citas."
+RETRIEVAL_DETAILS_CRITERIA: Final = "Criterios del filtro:"
+RETRIEVAL_NAME_UNAVAILABLE: Final = "(nombre no disponible)"
+RETRIEVAL_DETAILS_NO_CODE: Final = (
+    "No hay ning\u00fan c\u00f3digo seleccionado: seleccione uno para ver sus citas y su recuento."
+)
+RETRIEVAL_DETAILS_UPDATING: Final = (
+    "Las citas se est\u00e1n actualizando: todav\u00eda no hay recuento vigente. "
+    "Los criterios se mostrar\u00e1n al terminar."
+)
+RETRIEVAL_DETAILS_LOADING: Final = "Las citas del c\u00f3digo se est\u00e1n cargando: todav\u00eda no hay recuento."
+RETRIEVAL_DETAILS_FAILED: Final = "La recuperaci\u00f3n no se complet\u00f3: no se muestran citas ni recuento."
+
+
+def _quoted_name(name: str | None) -> str:
+    return RETRIEVAL_NAME_UNAVAILABLE if name is None else f"\u00ab{name}\u00bb"
+
+
+def retrieval_criteria_lines(
+    documents: Sequence[str | None],
+    groups: Sequence[str | None],
+    attributes: Sequence[tuple[str | None, Sequence[str], bool]],
+) -> list[str]:
+    """The selected criteria, one line per kind (``None`` is a name nobody knows: it is said, never invented).
+    ``attributes`` are ``(name, shown values, with "Sin valor")``."""
+    lines: list[str] = []
+    if documents:
+        lines.append("Documentos: " + "; ".join(_quoted_name(name) for name in documents))
+    if groups:
+        lines.append("Grupos: " + "; ".join(_quoted_name(name) for name in groups))
+    for name, values, missing in attributes:
+        shown = [*values, NO_VALUE_CHECK] if missing else list(values)
+        lines.append(f"Atributo {_quoted_name(name)}: " + "; ".join(shown))
+    return lines
+
+
+def retrieval_details_text(*, summary: str, criteria: Sequence[str], outcome: str, counts: str) -> str:
+    """The details of the retrieval: the filter (``summary`` is the whole summary sentence, empty without a filter), its
+    criteria and the counts. ``outcome`` says what there is to count: ``counts`` (the whole counts sentence is
+    ``counts``), ``updating``, ``loading``, ``failed`` or ``no_code``."""
+    parts = [summary or RETRIEVAL_DETAILS_UNFILTERED]
+    if criteria:
+        parts.append("\n".join([RETRIEVAL_DETAILS_CRITERIA, *(f"- {line}" for line in criteria)]))
+    parts.append(
+        {
+            "counts": counts,
+            "updating": RETRIEVAL_DETAILS_UPDATING,
+            "loading": RETRIEVAL_DETAILS_LOADING,
+            "failed": RETRIEVAL_DETAILS_FAILED,
+            "no_code": RETRIEVAL_DETAILS_NO_CODE,
+        }[outcome]
+    )
+    return "\n\n".join(parts)
 
 
 # --- the retrieval filter follows changes to documents, groups and attributes (Stage A9.2c2) ------------------------

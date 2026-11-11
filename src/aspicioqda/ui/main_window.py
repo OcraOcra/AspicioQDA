@@ -86,11 +86,20 @@ the quotations and the documents as ``Citas: 2 de 14``, ``Documentos: 1 de 6``),
 accessible name stay the whole sentence, so every figure remains available to assistive technology and tests.
 Without a filter the counts are the Stage 6b wrapped text, exactly as before.
 
+**Retrieval details (Stage A9.2f).** "Detalles de la recuperaci\u00f3n\u2026" (in the **Filtros** menu and in the menu
+of the coded quotations, so also from the keyboard Menu key) opens a read-only window with the whole summary sentence,
+the selected criteria by name and the whole counts sentence, so a keyboard-only person never depends on a tooltip. It
+reads the window's own state (the labels' whole sentences and the lists already loaded): it asks for nothing, counts
+nothing and changes nothing. A name nobody knows is said as such, never invented. It shows updating, failed, empty and
+unfiltered retrievals as what they are; and it closes itself when the retrieval changes under it (it never shows an
+obsolete result). Escape closes it and the focus returns to where it was.
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
 """
 
+import contextlib
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -128,6 +137,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QPushButton,
     QSizePolicy,
     QSplitter,
     QTableWidget,
@@ -350,6 +360,41 @@ class _CountsLabel(QLabel):
         )
 
 
+class _RetrievalDetailsDialog(QDialog):
+    """The retrieval details (Stage A9.2f): read-only text a keyboard can reach and scroll, and **Cerrar**.
+
+    The text has the focus when the window opens (arrows and Page Up/Down scroll it, Ctrl+A and Ctrl+C copy it), Tab
+    goes to **Cerrar**, Escape closes. It shows what it was given and nothing else; the main window closes it when the
+    retrieval changes."""
+
+    def __init__(self, parent: QWidget, title: str, text: str) -> None:
+        super().__init__(parent)
+        self.setObjectName("retrievalDetailsDialog")
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.text = QPlainTextEdit(text)
+        self.text.setObjectName("retrievalDetailsText")
+        self.text.setReadOnly(True)
+        self.text.setTabChangesFocus(True)
+        self.text.setAccessibleName(title)
+        self.text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.close_button = QPushButton(messages.RETRIEVAL_DETAILS_CLOSE)
+        self.close_button.setObjectName("retrievalDetailsClose")
+        self.close_button.setDefault(True)
+        self.close_button.clicked.connect(self.reject)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.close_button)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.text, 1)
+        layout.addLayout(row)
+        self.setTabOrder(self.text, self.close_button)
+        self.resize(560, 320)
+        self.text.setFocus()
+
+
 class Prompts(Protocol):
     """Where the window asks the user for input (replaced in tests)."""
 
@@ -412,6 +457,10 @@ class Prompts(Protocol):
     ) -> RetrievalFilter | None:
         """The retrieval filter chosen from ``options`` (Stage A9.2c1; ``current`` is what is checked at first), or
         ``None`` to cancel."""
+        ...
+
+    def show_retrieval_details(self, parent: QWidget, title: str, text: str) -> None:
+        """Show the retrieval details as read-only text until the person closes it (Stage A9.2f)."""
         ...
 
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
@@ -547,6 +596,9 @@ class QtPrompts:
     ) -> RetrievalFilter | None:
         return RetrievalFilterDialog.ask(parent, options, current)
 
+    def show_retrieval_details(self, parent: QWidget, title: str, text: str) -> None:
+        _RetrievalDetailsDialog(parent, title, text).exec()
+
     def choose_coding(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         label, ok = QInputDialog.getItem(
             parent, messages.REMOVE_CODING, messages.CHOOSE_CODING, list(labels), current, False
@@ -675,6 +727,11 @@ class MainWindow(QMainWindow):
         self._retrieval_dialog_wanted = False
         self._retrieval_dialog_open = False
         self._retrieval_names: dict[str, str] = {}
+        #: Stage A9.2f. ``_retrieval_unfiltered_failed``: the unfiltered retrieval was refused (set after the panel is
+        #: cleared, so the details can tell a failure from a load in progress; the filtered failure is its own state).
+        #: ``_retrieval_details_showing`` is true while the details are open (they close when the retrieval changes).
+        self._retrieval_unfiltered_failed = False
+        self._retrieval_details_showing = False
         self._document_names: dict[str, str] = {}
         #: The document groups as last loaded (Stage A7.3) and the sequence of the groups panel: advanced by every
         #: load and every clearing, so a reply applies only if it answers the newest request (strict latest wins).
@@ -862,6 +919,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the menu key
         self.coded_quotations.addAction(self.action_filter_retrieval)
         self.coded_quotations.addAction(self.action_clear_retrieval_filter)
+        self.coded_quotations.addAction(self.action_retrieval_details)
 
         self.documents.currentItemChanged.connect(self._document_selected)
         self.attributes.currentCellChanged.connect(lambda *_args: self._update_actions())
@@ -1027,6 +1085,7 @@ class MainWindow(QMainWindow):
         self.filter_button.setEnabled(readable)
         self.action_filter_retrieval.setEnabled(readable)  # the retrieval filter only reads as well
         self.action_clear_retrieval_filter.setEnabled(readable and not self._retrieval_filter.is_empty)
+        self.action_retrieval_details.setEnabled(readable)  # reads the window's own state only
         self.retrieval_filter_button.setEnabled(readable)
 
     def _show(self, kind: str, text: str) -> None:
@@ -1772,6 +1831,7 @@ class MainWindow(QMainWindow):
         self._coded = {}
         self._coded_matches = {}
         self.coded_counts.show_counts("")
+        self._retrieval_unfiltered_failed = False
         # nothing is pending any more and nothing has failed (yet), unless the criteria still await their options
         self._set_retrieval_filter_state("pending" if self._retrieval_syncing else "ready")
 
@@ -1790,6 +1850,7 @@ class MainWindow(QMainWindow):
                 codable=value.is_codable,
             )
         )
+        self._close_retrieval_details()  # what it showed is no longer what the panel shows
         self._update_actions()
         return True
 
@@ -1822,6 +1883,8 @@ class MainWindow(QMainWindow):
         if not self._retrieval_is_current(code_id, include, seq):
             return
         self._clear_coded()
+        self._retrieval_unfiltered_failed = True
+        self._close_retrieval_details()
         self._update_actions()
         self._show(
             "error" if error.category == "internal" else "refusal", messages.retrieval_error_text(error, error.reason)
@@ -1838,6 +1901,7 @@ class MainWindow(QMainWindow):
         self.action_clear_retrieval_filter = self._plain_action(
             messages.CLEAR_QUOTATION_FILTERS, self.clear_retrieval_filter
         )
+        self.action_retrieval_details = self._plain_action(messages.RETRIEVAL_DETAILS, self.show_retrieval_details)
         self.retrieval_filter_summary = _AbridgedLabel("")
         self.retrieval_filter_summary.setObjectName("retrievalFilterSummary")
         self.retrieval_filter_button = QToolButton()
@@ -1852,6 +1916,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self.retrieval_filter_button)
         menu.addAction(self.action_filter_retrieval)
         menu.addAction(self.action_clear_retrieval_filter)
+        menu.addAction(self.action_retrieval_details)
         self.retrieval_filter_button.setMenu(menu)
         heading = _AbridgedLabel(title, natural=True)  # wants its text's width (rounded up) but can shrink
         height = QLabel(title).sizeHint().height()  # the height of the plain title label the panel always had
@@ -1877,6 +1942,7 @@ class MainWindow(QMainWindow):
         self._retrieval_dialog_wanted = False
         self._retrieval_dialog_open = False
         self._retrieval_names = {}
+        self._retrieval_unfiltered_failed = False
         self._update_retrieval_summary()
 
     def _set_retrieval_filter_state(self, state: RetrievalFilterState) -> None:
@@ -1884,6 +1950,7 @@ class MainWindow(QMainWindow):
         self._update_retrieval_summary()
 
     def _update_retrieval_summary(self) -> None:
+        self._close_retrieval_details()  # the state or the criteria changed: open details would describe the old ones
         criteria = self._retrieval_filter
         if not self._project_open or criteria.is_empty:
             self.retrieval_filter_summary.set_abridged("", "", "")
@@ -1895,6 +1962,79 @@ class MainWindow(QMainWindow):
             messages.retrieval_filter_summary_abridged(state, *counts),
             messages.retrieval_filter_summary_tooltip(state, *counts),
         )
+
+    # --- keyboard-accessible details of the retrieval (Stage A9.2f) -------------------------------------------------
+
+    def show_retrieval_details(self) -> None:
+        """Show the whole summary, the criteria and the counts as read-only text. Nothing is asked of the worker: this
+        is what the window already holds. Focus goes back to the control that had it (the filter button or the list)."""
+        if self._closing or not self._project_open or self._retrieval_details_showing:
+            return
+        invoker = QApplication.focusWidget()
+        self._retrieval_details_showing = True
+        try:
+            self.prompts.show_retrieval_details(self, messages.RETRIEVAL_DETAILS_TITLE, self._retrieval_details_text())
+        finally:
+            self._retrieval_details_showing = False
+        if invoker is not None and not self._closing:
+            with contextlib.suppress(RuntimeError):  # the control was deleted meanwhile: nothing to give focus to
+                invoker.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _close_retrieval_details(self) -> None:
+        """The retrieval changed: details that are open describe what is no longer there, so they close."""
+        if not self._retrieval_details_showing:
+            return
+        for dialog in self.findChildren(_RetrievalDetailsDialog):
+            dialog.reject()
+
+    def _retrieval_details_text(self) -> str:
+        criteria = self._retrieval_filter
+        state = self._retrieval_filter_state
+        counts = self.coded_counts.text()
+        summary = ""
+        lines: list[str] = []
+        if not criteria.is_empty:
+            summary = messages.retrieval_filter_summary_tooltip(
+                state, len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions)
+            )
+            if state != "pending":  # while it updates, the names are being read again: none is said as current
+                lines = self._retrieval_criteria_lines()
+        if not criteria.is_empty and state == "pending":
+            outcome = "updating"
+        elif not criteria.is_empty and state == "failed":
+            outcome = "failed"
+        elif self.codes.current_code_id() is None:
+            outcome = "no_code"
+        elif counts:
+            outcome = "counts"
+        elif self._retrieval_unfiltered_failed:
+            outcome = "failed"
+        else:
+            outcome = "loading"
+        return messages.retrieval_details_text(summary=summary, criteria=lines, outcome=outcome, counts=counts)
+
+    def _retrieval_criteria_lines(self) -> list[str]:
+        """The criteria with the names the window holds now (the document, group and attribute lists); an id nobody in
+        those lists has is shown as unknown, never guessed. Text values are shown whole, between quotation marks."""
+        criteria = self._retrieval_filter
+        groups = {group.group_id: group.name for group in self._groups}
+        attributes = {attribute.attribute_id: attribute for attribute in self._attributes}
+
+        def ordered(names: list[str | None]) -> list[str | None]:
+            return sorted(names, key=lambda name: (name is None, name or ""))
+
+        documents = ordered([self._document_names.get(document_id) for document_id in criteria.document_ids])
+        group_names = ordered([groups.get(group_id) for group_id in criteria.documents.group_ids])
+        conditions: list[tuple[str | None, list[str], bool]] = []
+        for condition in criteria.documents.conditions:
+            attribute = attributes.get(condition.attribute_id)
+            kind = str(attribute.value_type) if attribute is not None else "text"
+            values = [
+                f"\u00ab{value}\u00bb" if kind == "text" else messages.attribute_value_display(kind, value)
+                for value in sorted(condition.values)
+            ]
+            conditions.append((attribute.name if attribute is not None else None, values, condition.include_missing))
+        return messages.retrieval_criteria_lines(documents, group_names, conditions)
 
     def open_retrieval_filter_dialog(self) -> None:
         """Ask for the options as they are stored now, then let the person choose. A read: allowed while a change is
