@@ -45,6 +45,7 @@ from aspicioqda.app.commands import (
     move_code,
     remove_coding,
 )
+from aspicioqda.app.context import QuotationContext, quotation_context
 from aspicioqda.app.document_filters import document_filter_options, filter_documents
 from aspicioqda.app.groups import (
     DocumentGroupView,
@@ -86,7 +87,7 @@ from aspicioqda.app.session import (
 )
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import DocumentFilter
-from aspicioqda.domain.errors import AppError, ErrorCode, InternalError
+from aspicioqda.domain.errors import AppError, ErrorCode, IntegrityError, InternalError
 from aspicioqda.domain.ids import (
     AttributeId,
     AuthorId,
@@ -227,6 +228,18 @@ class LoadFilteredCodeRetrieval:
 class LoadRetrievalFilterOptions:
     """Stage A9.2a: the documents and the document-filter options the retrieval-filter dialog offers (a read in one
     transaction; replies ``RetrievalFilterOptions``)."""
+
+
+@dataclass(frozen=True, slots=True)
+class LoadQuotationContext:
+    """Stage A9.3c1: the verified bounded context of one quotation (a read in one transaction; replies
+    ``QuotationContext``). ``anchor`` is the typed ``CpRange`` (revision id, text hash, start, end) the window believes
+    the quotation has; the query refuses it if it differs from the stored one. The worker does not decide which reply
+    is the newest and does not look at the text: the window matches the reply to its own request (``Reply.request`` is
+    this very object) and sequence (A9.3c2)."""
+
+    quotation_id: QuotationId
+    anchor: CpRange
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,6 +388,7 @@ type Request = (
     | LoadCodeRetrieval
     | LoadFilteredCodeRetrieval
     | LoadRetrievalFilterOptions
+    | LoadQuotationContext
     | LoadGroups
     | CreateGroup
     | EditGroup
@@ -425,12 +439,18 @@ class DocumentLoaded:
 
 @dataclass(frozen=True, slots=True)
 class ErrorInfo:
-    """A content-free failure: ``refusal`` for expected application and storage refusals, ``internal`` otherwise."""
+    """A content-free failure: ``refusal`` for expected application and storage refusals, ``internal`` otherwise.
+
+    ``integrity`` (Stage A9.3c1) is ``True`` exactly when the failure was an ``IntegrityError``: the stored project is
+    damaged or inconsistent, as opposed to a stale or wrong request (``ValidationError``). The codes and reasons of the
+    two overlap (for example ``REVISION_MISMATCH`` with reason ``text_sha256``), so the flag is the only way for the
+    window to tell them apart. It is never set for any other error."""
 
     category: Literal["refusal", "internal"]
     code: str
     reason: str | None
     refusal_kind: str | None = None
+    integrity: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +538,8 @@ class SessionWorker(QThread):
             value = self._handle(request)
         except InternalError as exc:
             return Reply(request_id, request, None, ErrorInfo("internal", exc.code.value, _reason(exc)))
+        except IntegrityError as exc:  # a damaged project, never to be mistaken for a stale request
+            return Reply(request_id, request, None, ErrorInfo("refusal", exc.code.value, _reason(exc), None, True))
         except AppError as exc:
             return Reply(request_id, request, None, ErrorInfo("refusal", exc.code.value, _reason(exc)))
         except Exception as exc:  # reported content-free; the worker keeps serving
@@ -630,6 +652,9 @@ class SessionWorker(QThread):
             case LoadRetrievalFilterOptions():
                 filter_options: RetrievalFilterOptions = retrieval_filter_options(self._require())
                 return filter_options
+            case LoadQuotationContext():
+                context: QuotationContext = quotation_context(self._require(), request.quotation_id, request.anchor)
+                return context
             case LoadGroups():
                 return document_groups(self._require())
             case CreateGroup():
