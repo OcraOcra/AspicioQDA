@@ -438,6 +438,32 @@ def get_current_revision(q: Reader, document_id: DocumentId) -> SourceRevision |
     return _one(rows, "source_revision", _revision)
 
 
+def get_current_revision_seq(q: Reader, document_id: DocumentId) -> int | None:
+    """The sequence number of the document's current revision, or ``None`` for a document with no revision.
+
+    Metadata only. The ``current_revision`` view that ``get_current_revision`` reads is, by definition, the document's
+    row with the highest ``seq`` (ADR-005); this is that same ``MAX(seq)`` (``insert_quotation`` uses the same
+    expression), taken over the unique ``(document_id, seq)`` index, so it is answered from the index alone: no
+    revision text, original bytes or digest is read, decoded or verified, and no revision record is built or validated.
+    A stored value that is not a positive integer is a damaged project (``INVALID_STORED_RECORD``).
+    """
+    rows = _reader(q).query("SELECT MAX(seq) FROM source_revision WHERE document_id = ?", (document_id,))
+    seq = rows[0][0]  # an aggregate without GROUP BY always yields exactly one row; NULL when the document has none
+    if seq is None:
+        return None
+    if type(seq) is not int or seq < 1:  # the reasons are those of SourceRevision.validate
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(document_id),
+            detail={
+                "entity": "source_revision",
+                "field": "seq",
+                "reason": "not_integer" if type(seq) is not int else "out_of_range",
+            },
+        )
+    return seq
+
+
 # --- quotations -----------------------------------------------------------------------------------------------------
 
 

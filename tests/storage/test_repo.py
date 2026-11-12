@@ -26,7 +26,7 @@ from aspicioqda.storage.connection import ProjectStore
 from aspicioqda.storage.integrity import check_full
 from aspicioqda.storage.locking import ProjectLock
 from aspicioqda.storage.project_file import open_project
-from aspicioqda.storage.transaction import WriteTransaction
+from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 from aspicioqda.text.canonical import canonicalize
 from aspicioqda.text.limits import TextLimits
 
@@ -450,6 +450,154 @@ def test_new_quotations_need_the_current_revision_but_old_ones_survive(store: Pr
         assert repo.get_revision(read, rev1.id) == rev1
         assert repo.get_quotation(read, historical.id) == historical
         assert historical in repo.list_quotations(read, rev1.document_id)
+
+
+def add_revision_with_seq(store: ProjectStore, rev: SourceRevision, text: str, seq: int) -> SourceRevision:
+    """Simulate a revision with an explicit sequence number (revisions may be inserted out of sequence order)."""
+    newer = revision(document(rev.document_id), text, seq=seq)
+    with store.transaction() as tx:
+        tx.execute(
+            "INSERT INTO source_revision SELECT ?, document_id, ?, ?, ?, original_filename, source_format,"
+            " extractor_version, encoding, had_bom, eol_style, ?, ?, ?, nfc_stable, created_at"
+            " FROM source_revision WHERE id = ?",
+            (
+                newer.id,
+                seq,
+                newer.original_bytes,
+                newer.original_sha256,
+                newer.text,
+                newer.text_sha256,
+                newer.cp_length,
+                rev.id,
+            ),
+        )
+    return newer
+
+
+def raw_update(store: ProjectStore, sql: str, parameters: tuple[Any, ...] = ()) -> None:
+    """Damage the stored project from outside the application (foreign keys off, as an external tool could)."""
+    path = store.path
+    assert path is not None
+    conn = sqlite3.connect(path, autocommit=True)
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(sql, parameters)
+    finally:
+        conn.close()
+
+
+def test_current_revision_seq_is_the_highest_sequence_and_agrees_with_the_current_revision(store: ProjectStore) -> None:
+    rev1 = add_document(store, "primera version del texto")
+    single = add_document(store, "otro documento")
+    # inserted out of sequence order: the row order is 1, 5, 3, 4 and the highest sequence is 5
+    rev5 = add_revision_with_seq(store, rev1, "quinta version del texto", 5)
+    add_revision_with_seq(store, rev1, "tercera version del texto", 3)
+    add_revision_with_seq(store, rev1, "cuarta version del texto", 4)
+    with store.read() as read:
+        assert repo.get_current_revision_seq(read, rev1.document_id) == 5
+        assert repo.get_current_revision(read, rev1.document_id) == rev5
+        assert repo.get_current_revision_seq(read, single.document_id) == 1
+        for doc in repo.list_documents(read):
+            current = repo.get_current_revision(read, doc.id)
+            assert current is not None and repo.get_current_revision_seq(read, doc.id) == current.seq
+        assert repo.get_current_revision_seq(read, DocumentId(new_id())) is None  # no such document: no revision
+
+
+def test_current_revision_seq_reads_the_sequence_only_and_writes_nothing(
+    store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rev1 = add_document(store, "primera version del texto")
+    add_revision_with_seq(store, rev1, "segunda version del texto", 2)
+    path = store.path
+    assert path is not None
+    digest_before = sha256_bytes(path.read_bytes())
+
+    statements: list[str] = []
+    real_query = ReadTransaction.query
+
+    def recording(self: ReadTransaction, sql: str, parameters: Any = ()) -> Any:
+        statements.append(sql)
+        return real_query(self, sql, parameters)
+
+    def no_revision_is_built(row: Any) -> Any:
+        raise AssertionError("a revision record was built to learn the sequence")
+
+    monkeypatch.setattr(ReadTransaction, "query", recording)
+    monkeypatch.setattr(repo, "_revision", no_revision_is_built)
+    with store.read() as read:
+        assert repo.get_current_revision_seq(read, rev1.document_id) == 2
+    monkeypatch.undo()
+
+    assert len(statements) == 1  # one statement: no second read, no nested transaction
+    sql = statements[0]
+    assert sql.startswith("SELECT MAX(seq) FROM source_revision WHERE document_id = ?")
+    assert not re.search(r"\b(text|text_sha256|original_bytes|original_sha256|cp_length)\b", sql)
+    # the statement itself, run on its own connection with an authorizer, reads no revision content column
+    reads: set[tuple[str, str]] = set()
+
+    def authorizer(action: int, arg1: str | None, arg2: str | None, db: str | None, source: str | None) -> int:
+        if action == sqlite3.SQLITE_READ and arg1 is not None and arg2 is not None:
+            reads.add((arg1, arg2))
+        return sqlite3.SQLITE_OK
+
+    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        conn.set_authorizer(authorizer)
+        assert conn.execute(sql, (rev1.document_id,)).fetchall() == [(2,)]
+    finally:
+        conn.close()
+    assert reads and {column for _table, column in reads} <= {"seq", "document_id"}, reads
+    plan = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        details = [row[3] for row in plan.execute("EXPLAIN QUERY PLAN " + sql, (rev1.document_id,))]
+    finally:
+        plan.close()
+    assert any("COVERING INDEX" in detail for detail in details), details  # answered from the index alone
+    assert sha256_bytes(path.read_bytes()) == digest_before  # no write
+
+
+def test_current_revision_seq_does_not_verify_any_revision_content(store: ProjectStore) -> None:
+    rev1 = add_document(store, "primera version del texto")
+    rev2 = add_revision_with_seq(store, rev1, "segunda version del texto", 2)
+    raw_update(store, "UPDATE source_revision SET text = replace(text, 'segunda', 'SEGUNDA') WHERE id = ?", (rev2.id,))
+    raw_update(store, "UPDATE source_revision SET original_sha256 = ? WHERE id = ?", (sha256_bytes(b"x"), rev2.id))
+    with store.read() as read:
+        assert repo.get_current_revision_seq(read, rev1.document_id) == 2  # content is not this function's business
+        with pytest.raises(IntegrityError) as caught:
+            repo.get_current_revision(read, rev1.document_id)  # while reading the revision itself fails closed
+        assert caught.value.code is ErrorCode.INVALID_STORED_RECORD
+        with pytest.raises(IntegrityError):
+            repo.get_revision(read, rev2.id)
+        assert repo.get_revision(read, rev1.id) == rev1  # the intact revision is unaffected
+
+
+@pytest.mark.parametrize(
+    ("stored", "reason"),
+    [("tres", "not_integer"), (2.5, "not_integer"), (True, "not_integer"), (0, "out_of_range"), (-1, "out_of_range")],
+)
+def test_current_revision_seq_fails_closed_on_a_malformed_sequence_value(
+    store: ProjectStore, monkeypatch: pytest.MonkeyPatch, stored: object, reason: str
+) -> None:
+    """The STRICT table and ``CHECK (seq >= 1)`` make these unreachable in an intact project; the check guards a file
+    that was damaged or built outside the application, so the value is injected at the query boundary."""
+    rev1 = add_document(store, "primera version del texto")
+    monkeypatch.setattr(ReadTransaction, "query", lambda self, sql, parameters=(): [(stored,)])
+    with store.read() as read, pytest.raises(IntegrityError) as caught:
+        repo.get_current_revision_seq(read, rev1.document_id)
+    assert caught.value.code is ErrorCode.INVALID_STORED_RECORD
+    assert caught.value.entity_ids == (rev1.document_id,)
+    assert dict(caught.value.detail) == {"entity": "source_revision", "field": "seq", "reason": reason}
+    assert "tres" not in str(caught.value)
+
+
+def test_current_revision_seq_takes_the_callers_handle_and_nothing_else(store: ProjectStore) -> None:
+    rev1 = add_document(store, "primera version del texto")
+    with store.transaction() as tx:  # the write handle is a valid reader, as for the other readers
+        assert repo.get_current_revision_seq(tx, rev1.document_id) == 1
+    with pytest.raises(InternalError) as caught:
+        repo.get_current_revision_seq(store, rev1.document_id)  # type: ignore[arg-type]  # not a transaction handle
+    assert caught.value.code is ErrorCode.STATEMENT_NOT_ALLOWED
+    assert list(inspect.signature(repo.get_current_revision_seq).parameters) == ["q", "document_id"]
 
 
 # --- codes and codings ----------------------------------------------------------------------------------------------

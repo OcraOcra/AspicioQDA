@@ -410,15 +410,155 @@ def test_a_missing_revision_is_refused(world: World) -> None:
     assert error.detail == {"entity": "source_revision"} and other_rev != rev
 
 
-def test_a_damaged_newer_revision_fails_the_query_closed(world: World) -> None:
-    """Pinned behaviour: the current revision is read in full (and verified) to learn the sequence, so damage there
-    is not hidden. Nothing is returned and the older revision is not offered as if it were fine."""
-    doc, _rev1, text1 = world.document(ASCII_TEXT)
-    qid, anchor = world.quotation(doc, *span(text1, PHRASE))
+DAMAGES = ["text", "text_digest", "cp_length_column", "original_digest"]
+
+
+def damage_revision(world: World, revision_id: RevisionId, damage: str) -> None:
+    """One kind of stored damage to a revision row (the same four kinds as the quotation-owning revision tests)."""
+    text: str = world.revision_row(revision_id)[2]
+    statements: dict[str, tuple[str, tuple[Any, ...]]] = {
+        "text": ("UPDATE source_revision SET text = ? WHERE id = ?", (text.replace("firme", "FIRME"), revision_id)),
+        "text_digest": (
+            "UPDATE source_revision SET text_sha256 = ? WHERE id = ?",
+            (hashlib.sha256(b"otro").hexdigest(), revision_id),
+        ),
+        "cp_length_column": (
+            "UPDATE source_revision SET cp_length = cp_length + 1, text = text || 'x' WHERE id = ?",
+            (revision_id,),
+        ),
+        "original_digest": (
+            "UPDATE source_revision SET original_sha256 = ? WHERE id = ?",
+            (hashlib.sha256(b"otro").hexdigest(), revision_id),
+        ),
+    }
+    world.raw(statements[damage])
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_a_damaged_newer_revision_does_not_block_a_valid_historical_quotation(world: World, damage: str) -> None:
+    """A9.3b.1 (explicitly approved behaviour change; A9.3b pinned the opposite): the current sequence is metadata used
+    for ``is_current_revision``, not an instruction to load or verify the newer revision. The quotation's own revision
+    is still fully verified; damage in the newer revision's content neither blocks nor is hidden or repaired."""
+    doc, rev1, text1 = world.document(ASCII_TEXT)
+    start, end = span(text1, PHRASE)
+    qid, anchor = world.quotation(doc, start, end)
     rev2 = world.newer_revision(doc, ASCII_TEXT.replace("claro", "firme"))
-    world.raw(("UPDATE source_revision SET text = replace(text, 'firme', 'FIRME') WHERE id = ?", (rev2,)))
+    damage_revision(world, rev2, damage)
+    damaged_row = world.revision_row(rev2)
+    before = (world.project_bytes_digest(), world.row_counts())
+
+    # 1. the historical quotation succeeds with its own exact verified text
+    result = quotation_context(world.session, qid, anchor)
+    assert (result.revision_id, result.revision_seq, result.document_id) == (rev1, 1, doc)
+    assert result.text == PHRASE == text1[start:end] and result.anchor == anchor
+    assert result.before.text == text1[start - 160 : start] and result.after.text == text1[end : end + 160]
+    assert_matches_oracle(result, text1, start, end)
+    # 2. it is correctly marked non-current (sequence 2 exists, even though that revision's content is damaged)
+    assert result.is_current_revision is False
+    # 3. the newer revision is unchanged: not repaired, not rewritten, nothing else written
+    assert world.revision_row(rev2) == damaged_row
+    assert (world.project_bytes_digest(), world.row_counts()) == before
+    # 4. a separate query that needs the damaged revision still fails closed
+    with pytest.raises(IntegrityError) as caught:
+        current_revision_text(world.session, doc)
+    assert caught.value.code is ErrorCode.INVALID_STORED_RECORD and caught.value.detail["entity"] == "source_revision"
+    store, _author = session_store(world.session)
+    with store.read() as read, pytest.raises(IntegrityError) as direct:
+        repo.get_current_revision(read, doc)
+    assert direct.value.code is ErrorCode.INVALID_STORED_RECORD
+    assert world.revision_row(rev2) == damaged_row
+
+
+def test_the_context_query_never_loads_a_revision_other_than_the_quotations_own(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Instrumentation that detects reintroducing ``get_current_revision`` (or any second revision load) into the
+    sequence-only path: it fails loudly, and ``get_revision`` may only be asked for the quotation's own revision."""
+    doc, rev1, text1 = world.document(ASCII_TEXT)
+    old_qid, old_anchor = world.quotation(doc, *span(text1, PHRASE))
+    rev2 = world.newer_revision(doc, ASCII_TEXT.replace("claro", "firme"))
+    current = current_revision_text(world.session, doc)
+    new_qid, new_anchor = world.quotation(doc, *span(current.text, "Lo dicho"))
+    loaded: list[RevisionId] = []
+    real = repo.get_revision
+
+    def recording(read: Any, revision_id: RevisionId) -> Any:
+        loaded.append(revision_id)
+        return real(read, revision_id)
+
+    def forbidden(*_args: Any) -> Any:
+        raise AssertionError("the current revision was loaded in full to learn its sequence")
+
+    monkeypatch.setattr(repo, "get_revision", recording)
+    monkeypatch.setattr(repo, "get_current_revision", forbidden)
+    built: list[str] = []
+    real_build = repo._revision  # the row builder every full revision load goes through
+
+    def building(row: Any) -> Any:
+        built.append(row[0])
+        return real_build(row)
+
+    monkeypatch.setattr(repo, "_revision", building)
+    old = quotation_context(world.session, old_qid, old_anchor)
+    assert loaded == [rev1] and built == [rev1] and (old.revision_seq, old.is_current_revision) == (1, False)
+    loaded.clear()
+    built.clear()
+    new = quotation_context(world.session, new_qid, new_anchor)
+    assert loaded == [rev2] and built == [rev2] and (new.revision_seq, new.is_current_revision) == (2, True)
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_a_damaged_quotation_owning_revision_still_fails_when_a_newer_revision_is_intact(
+    world: World, damage: str
+) -> None:
+    doc, rev1, text1 = world.document(ASCII_TEXT.replace("claro", "firme"))
+    qid, anchor = world.quotation(doc, *span(text1, PHRASE.replace("claro", "firme")))
+    rev2 = world.newer_revision(doc, "texto posterior " * 40)
+    damage_revision(world, rev1, damage)
+    damaged_row, newer_row = world.revision_row(rev1), world.revision_row(rev2)
     error = fails(world, qid, anchor, ErrorCode.INVALID_STORED_RECORD, IntegrityError)
-    assert error.detail["entity"] == "source_revision"
+    assert error.detail["entity"] == "source_revision" and error.entity_ids == (rev1,)
+    assert "FIRME" not in str(error) and "participante" not in str(error)
+    assert (world.revision_row(rev1), world.revision_row(rev2)) == (damaged_row, newer_row)
+
+
+def test_when_both_revisions_are_damaged_the_quotations_own_revision_is_the_one_reported(world: World) -> None:
+    doc, rev1, text1 = world.document(ASCII_TEXT.replace("claro", "firme"))
+    qid, anchor = world.quotation(doc, *span(text1, PHRASE.replace("claro", "firme")))
+    rev2 = world.newer_revision(doc, ASCII_TEXT.replace("claro", "vago"))
+    damage_revision(world, rev1, "text_digest")
+    damage_revision(world, rev2, "text_digest")
+    error = fails(world, qid, anchor, ErrorCode.INVALID_STORED_RECORD, IntegrityError)
+    assert error.entity_ids == (rev1,) and error.detail["field"] == "text_sha256"
+
+
+def test_a_failing_sequence_lookup_fails_the_query_closed_after_the_own_revision_checks(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing or inconsistent sequence record is the established ``INVALID_STORED_RECORD`` (entity document or the
+    repository's malformed-value error); it is only reached once every own-revision check passed, and no context
+    text is produced."""
+    doc, _rev, text = world.document(ASCII_TEXT)
+    qid, anchor = world.quotation(doc, *span(text, PHRASE))
+    for outcome in (None, 0):  # no sequence at all, or one below the quotation's own: inconsistent with the revision
+        monkeypatch.setattr(repo, "get_current_revision_seq", lambda read, document_id, value=outcome: value)
+        error = fails(world, qid, anchor, ErrorCode.INVALID_STORED_RECORD, IntegrityError)
+        assert error.detail == {"entity": "document"} and error.entity_ids == (qid,)
+    monkeypatch.undo()
+
+    def malformed(read: Any, document_id: DocumentId) -> int:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=(document_id,),
+            detail={"entity": "source_revision", "field": "seq", "reason": "not_integer"},
+        )
+
+    monkeypatch.setattr(repo, "get_current_revision_seq", malformed)
+    error = fails(world, qid, anchor, ErrorCode.INVALID_STORED_RECORD, IntegrityError)
+    assert error.detail["field"] == "seq"
+    # an own-revision failure still wins over the sequence lookup, which is not even reached
+    world.raw(("UPDATE quotation SET text_snapshot = ? WHERE id = ?", ("X" * len(PHRASE), qid)))
+    fails(world, qid, anchor, ErrorCode.SNAPSHOT_MISMATCH, IntegrityError)
 
 
 # --- deterministic precedence -------------------------------------------------------------------------------
@@ -612,7 +752,15 @@ def test_a_quotation_near_the_start_has_a_short_before_side_and_a_full_after_sid
 def _spy_store(world: World, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Count read and write transactions, nesting depth and which read handle every repository call received."""
     store, _author = session_store(world.session)
-    seen: dict[str, Any] = {"reads": 0, "writes": 0, "depth": 0, "max_depth": 0, "handles": [], "active": []}
+    seen: dict[str, Any] = {
+        "reads": 0,
+        "writes": 0,
+        "depth": 0,
+        "max_depth": 0,
+        "handles": [],
+        "active": [],
+        "calls": [],
+    }
     real_read, real_write = ProjectStore.read, ProjectStore.transaction
 
     def read(self: ProjectStore) -> Any:
@@ -637,14 +785,15 @@ def _spy_store(world: World, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(ProjectStore, "read", read)
     monkeypatch.setattr(ProjectStore, "transaction", write)
-    for name in ("get_quotation", "get_revision", "get_current_revision"):
-        monkeypatch.setattr(repo, name, _watch(getattr(repo, name), seen))
+    for name in ("get_quotation", "get_revision", "get_current_revision_seq", "get_current_revision"):
+        monkeypatch.setattr(repo, name, _watch(getattr(repo, name), seen, name))
     assert store is not None
     return seen
 
 
-def _watch(function: Callable[..., Any], seen: dict[str, Any]) -> Callable[..., Any]:
+def _watch(function: Callable[..., Any], seen: dict[str, Any], name: str) -> Callable[..., Any]:
     def wrapper(read: Any, *args: Any) -> Any:
+        seen["calls"].append((name, *args))
         seen["handles"].append(read)
         seen["active"].append(read.active and seen["depth"] == 1)
         return function(read, *args)
@@ -661,6 +810,10 @@ def test_success_uses_exactly_one_read_transaction_and_no_write(world: World, mo
     assert (seen["reads"], seen["writes"], seen["max_depth"], seen["depth"]) == (1, 0, 1, 0)
     assert len(seen["handles"]) == 3 and all(handle is seen["handles"][0] for handle in seen["handles"])
     assert all(seen["active"])  # every repository call ran inside the one open transaction
+    # the sequence is metadata: the full loader of the current revision is never used, and the only revision loaded
+    # is the quotation's own
+    assert [call[0] for call in seen["calls"]] == ["get_quotation", "get_revision", "get_current_revision_seq"]
+    assert seen["calls"][1][1:] == (anchor.revision_id,) and seen["calls"][2][1:] == (doc,)
 
 
 @pytest.mark.parametrize("failure", ["missing", "mismatch", "damaged_revision"])
@@ -697,14 +850,14 @@ def test_the_query_does_not_write_and_leaves_the_file_identical(world: World) ->
 
 
 def test_no_write_can_commit_inside_the_read_snapshot(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Between the quotation read and the current-revision read an outside writer tries to add a newer revision and
+    """Between the quotation read and the current-sequence read an outside writer tries to add a newer revision and
     to change the quotation. Its COMMIT is blocked by the read transaction's shared lock, so the result describes one
     consistent state (still the current revision, original snapshot)."""
     doc, rev, text = world.document(ASCII_TEXT)
     qid, anchor = world.quotation(doc, *span(text, PHRASE))
     outsider = sqlite3.connect(world.path, timeout=0, isolation_level=None)
     attempts: list[str] = []
-    real = repo.get_current_revision
+    real = repo.get_current_revision_seq
 
     def interleaving(read: Any, document_id: DocumentId) -> Any:
         outsider.execute("BEGIN IMMEDIATE")
@@ -723,7 +876,7 @@ def test_no_write_can_commit_inside_the_read_snapshot(world: World, monkeypatch:
             attempts.append("blocked")
         return real(read, document_id)
 
-    monkeypatch.setattr(repo, "get_current_revision", interleaving)
+    monkeypatch.setattr(repo, "get_current_revision_seq", interleaving)
     try:
         result = quotation_context(world.session, qid, anchor)
     finally:
@@ -740,9 +893,10 @@ def test_no_write_can_commit_inside_the_read_snapshot(world: World, monkeypatch:
 def test_the_revision_text_is_hashed_by_the_repository_and_again_by_the_context_engine(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pinned for the evidence document: the integrity checks are not skipped for speed. The quotation's revision
-    text is hashed once while the repository loads it and once by ``context_window``; when that revision is also
-    the current one it is loaded (and hashed) a third time to learn the current sequence."""
+    """Pinned for the evidence document: the integrity checks of the quotation's own revision are not skipped for
+    speed. Its text is hashed once while the repository loads it and once by ``context_window``. The current sequence
+    is metadata (A9.3b.1): no other revision text is loaded, so none is hashed, whether the quotation's revision is the
+    current one or a historical one."""
     doc, _rev, text = world.document(ASCII_TEXT)
     qid, anchor = world.quotation(doc, *span(text, PHRASE))
     hashed: list[str] = []
@@ -757,12 +911,12 @@ def test_the_revision_text_is_hashed_by_the_repository_and_again_by_the_context_
     monkeypatch.setattr(records, "sha256_text", counting(getattr(records, "sha256_text")))  # noqa: B009
     monkeypatch.setattr(text_context, "sha256_text", counting(getattr(text_context, "sha256_text")))  # noqa: B009
     quotation_context(world.session, qid, anchor)
-    assert hashed.count(text) == 3  # repository (revision), repository (current revision, the same row), engine
+    assert hashed == [text, text]  # repository (revision), engine; the current row is not loaded a second time
     newer = ASCII_TEXT.replace("claro", "firme")
     world.newer_revision(doc, newer)
     hashed.clear()
     quotation_context(world.session, qid, anchor)
-    assert hashed.count(text) == 2 and hashed.count(newer) == 1  # repository + engine; the newest text once
+    assert hashed == [text, text] and newer not in hashed  # the newest text is neither loaded nor hashed
 
 
 def test_failures_and_logs_carry_no_research_text(world: World, caplog: pytest.LogCaptureFixture) -> None:

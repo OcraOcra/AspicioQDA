@@ -23,8 +23,10 @@ Validation order (the first failure is the one reported; no context text is prod
    ``IntegrityError(REVISION_MISMATCH, reason=text_sha256)``;
 6. ``end`` lies within the revision - ``IntegrityError(RANGE_OUT_OF_BOUNDS)``;
 7. the revision's slice ``[start, end)`` equals the stored snapshot - ``IntegrityError(SNAPSHOT_MISMATCH)``;
-8. the document's current revision is read in the same transaction, giving ``is_current_revision`` (its sequence number
-   equals the document's highest). Any failure to load it fails the query closed;
+8. the document's current revision *sequence number* is read in the same transaction (``repo.get_current_revision_seq``,
+   metadata only: no revision text is loaded and no other revision is verified), giving ``is_current_revision`` (it
+   equals the quotation's own sequence). A missing or malformed sequence record fails the query closed with
+   ``IntegrityError(INVALID_STORED_RECORD)``;
 9. only now ``text.context.context_window`` runs on the verified text.
 
 Steps 1-2 are the caller's stale or wrong request (``ValidationError``); steps 3-8 are a damaged project
@@ -32,7 +34,8 @@ Steps 1-2 are the caller's stale or wrong request (``ValidationError``); steps 3
 
 Integrity checks are not skipped for speed: the repository verifies the text digest on loading (step 3) and
 ``context_window`` verifies it again before it segments (step 9), so the revision text is hashed more than once by
-design (see docs/evidence/a9-3b/A93B_EVIDENCE.md for the measured cost).
+design (see docs/evidence/a9-3b/A93B_EVIDENCE.md for the measured cost). Only the quotation's own revision is ever
+loaded and verified: damage in an unrelated newer revision's content does not affect this query (A9.3b.1).
 """
 
 from dataclasses import dataclass
@@ -126,8 +129,8 @@ def quotation_context(session: ProjectSession, quotation_id: QuotationId, anchor
             )
         if revision.text[stored.start : stored.end] != quotation.text_snapshot:
             raise IntegrityError(ErrorCode.SNAPSHOT_MISMATCH, entity_ids=(quotation_id,))
-        current = repo.get_current_revision(read, quotation.document_id)
-        if current is None or current.seq < revision.seq:  # pragma: no cover - the revision itself is a candidate
+        current_seq = repo.get_current_revision_seq(read, quotation.document_id)
+        if current_seq is None or current_seq < revision.seq:  # pragma: no cover - the revision itself is a candidate
             raise IntegrityError(
                 ErrorCode.INVALID_STORED_RECORD, entity_ids=(quotation_id,), detail={"entity": "document"}
             )
@@ -137,7 +140,7 @@ def quotation_context(session: ProjectSession, quotation_id: QuotationId, anchor
         quotation.document_id,
         revision.id,
         revision.seq,
-        current.seq == revision.seq,
+        current_seq == revision.seq,
         stored,
         quotation.text_snapshot,
         window,

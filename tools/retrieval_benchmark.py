@@ -15,9 +15,10 @@ result sizes. That the results equal an independent oracle computed from the gen
 the 1.9 M code point multi-paragraph document and the 1.0 M code point single-paragraph document, against the current
 revision and then against a private copy that holds a newer revision (historical quotations). Per case it times the
 whole query and, for the breakdown, the steps the query performs one by one (loading the quotation, loading and
-digest-verifying the quotation's revision, loading the current revision, one SHA-256 of the text, and
-``context_window`` with its own digest check), plus how many times a revision text is hashed per query. Measurements
-only.
+digest-verifying the quotation's revision, loading the current revision in full (no longer part of the query
+since A9.3b.1, kept as the comparison), the metadata-only current sequence lookup that replaced it, one SHA-256 of
+the text, and ``context_window`` with its own digest check), plus how many times a revision text is hashed per
+query. Measurements only.
 """
 
 import argparse
@@ -150,6 +151,10 @@ def _context_cases(session: ProjectSession, project: Any, label: str, out: dict[
                 started = time.perf_counter()
                 repo.get_current_revision(read, quotation.document_id)
                 add("load + verify current revision ms", _ms(started))
+                started = time.perf_counter()
+                seq = repo.get_current_revision_seq(read, quotation.document_id)
+                add("current revision sequence lookup ms", _ms(started))
+                assert seq == result.revision_seq + (0 if label == "current" else 1)
             started = time.perf_counter()
             same = revision.text[quotation.anchor.start : quotation.anchor.end] == quotation.text_snapshot
             add("snapshot slice compare ms", _ms(started))
