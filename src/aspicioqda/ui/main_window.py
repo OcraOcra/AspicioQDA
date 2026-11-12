@@ -140,6 +140,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -173,6 +174,7 @@ from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
+from aspicioqda.ui.context_preview import ContextPreview
 from aspicioqda.ui.document_list import DocumentList
 from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel, RetrievalFilterDialog
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
@@ -857,7 +859,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.banner)
         rows = QSplitter(Qt.Orientation.Vertical)  # the attribute panels under the document panes (Stage A7.4)
         rows.addWidget(splitter)
-        rows.addWidget(self._build_attribute_panel())
+        rows.addWidget(self._build_bottom_stack())
         rows.setChildrenCollapsible(False)
         rows.setStretchFactor(0, 1)
         rows.setStretchFactor(1, 0)
@@ -1204,6 +1206,8 @@ class MainWindow(QMainWindow):
         self.author_combo.blockSignals(False)
         self.text_view.setExtraSelections([])
         self.text_view.clear()
+        self.context_preview.show_empty()  # no quotation context outlives its project (Stage A9.3c2b1)
+        self._show_attributes_page()
         self.status_label.setText("Sin proyecto abierto")
         self._update_filter_summary()
         self._show("info", "Proyecto cerrado.")
@@ -2511,6 +2515,42 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
         layout.addStretch(1)
         return row
+
+    def _build_bottom_stack(self) -> QStackedWidget:
+        """The bottom slot of the vertical splitter: page 0 is the attribute panel (the default, unchanged), page 1 the
+        quotation context preview (Stage A9.3c2b1, layout only). The stack takes the attribute panel's place in the
+        splitter, so the splitter, its sizes and its minimum are those of the panel (the preview's own minimum is
+        smaller). Nothing here loads a quotation, issues a request or reacts to a selection; the preview starts in its
+        empty state and "Ir a la cita" is deliberately not connected yet (Stage A9.3c2b2)."""
+        stack = QStackedWidget()
+        stack.setObjectName("bottomStack")
+        stack.addWidget(self._build_attribute_panel())
+        self.context_preview = ContextPreview()
+        stack.addWidget(self.context_preview)
+        stack.setCurrentWidget(self.attribute_panel)
+        self.context_preview.back_to_attributes_requested.connect(self._show_attributes_page)
+        self.bottom_stack = stack
+        return stack
+
+    def _show_attributes_page(self) -> None:
+        """Show the attribute panel (the default page). Nothing else changes: no selection, no document, no data."""
+        self._show_bottom_page(self.attribute_panel, self.attributes)
+
+    def _show_context_page(self) -> None:
+        """Show the context preview as it is. Internal until Stage A9.3c2b2 adds the control that calls it."""
+        self._show_bottom_page(self.context_preview, self.context_preview.back_button)
+
+    def _show_bottom_page(self, page: QWidget, focus_target: QWidget) -> None:
+        """Make ``page`` the visible one. When the keyboard focus sits on the page being hidden it moves to
+        ``focus_target`` (a control of the page now shown) instead of being left to Qt's search for a next widget."""
+        shown = self.bottom_stack.currentWidget()
+        if shown is page:
+            return
+        focused = QApplication.focusWidget()
+        moves_focus = shown is not None and focused is not None and shown.isAncestorOf(focused)
+        self.bottom_stack.setCurrentWidget(page)
+        if moves_focus:
+            focus_target.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _build_attribute_panel(self) -> QWidget:
         """The bottom panel: the project's attribute definitions (left) and the selected document's attributes (right),

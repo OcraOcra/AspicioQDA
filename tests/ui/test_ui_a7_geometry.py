@@ -201,7 +201,7 @@ def test_dragging_the_attribute_panel_splitter_changes_neither_the_width_nor_the
     base = measure(window)
     start, end = go_to(window, qapp, built, 0.999)
     assert measure(window) == base
-    splitter = window.attribute_panel.parentWidget()
+    splitter = window.bottom_stack.parentWidget()
     assert isinstance(splitter, QSplitter)
     for sizes in ([10_000, 110], [200, 400], [10_000, 180], [150, 150]):  # collapse, expand, restore, extremes
         splitter.setSizes(sizes)
