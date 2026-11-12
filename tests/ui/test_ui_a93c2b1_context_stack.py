@@ -341,16 +341,16 @@ def test_switching_pages_issues_no_request_no_navigation_no_write_and_keeps_the_
         settle(qapp)
     assert submitted == [] and window._generation == generation and window._pending == pending and window.idle
     assert user_state(window) == state and project_bytes(built_project.path) == hashed
-    assert not hasattr(window, "_context_seq") and not window.context_preview.navigation_enabled
+    assert not window.context_preview.navigation_enabled
 
 
-def test_the_window_connects_the_back_signal_of_the_preview_and_not_the_navigation_signal(window: MainWindow) -> None:
+def test_the_window_connects_the_back_signal_and_the_navigation_signal_of_the_preview(window: MainWindow) -> None:
     preview = window.context_preview
     meta = preview.metaObject()
     back = meta.method(meta.indexOfSignal("back_to_attributes_requested()"))
     go = meta.method(meta.indexOfSignal("go_to_quotation_requested()"))
     assert back.isValid() and go.isValid()
-    assert preview.isSignalConnected(back) and not preview.isSignalConnected(go)
+    assert preview.isSignalConnected(back) and preview.isSignalConnected(go)  # A9.3c2b2 connected "Ir a la cita"
 
 
 # --- project lifecycle -----------------------------------------------------------------------------------------------

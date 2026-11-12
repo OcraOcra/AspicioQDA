@@ -150,6 +150,7 @@ BUSY: Final = {
     "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
     "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
     "LoadCodeRetrieval": "Buscando las citas codificadas\u2026",
+    "LoadQuotationContext": "Cargando el contexto\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -451,6 +452,45 @@ def retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
     if error.code == "INVALID_STORED_RECORD" and reason == "code_hierarchy":
         return f"{RETRIEVAL_HIERARCHY_DAMAGED} ({error.code})"
     return refusal_text(error.code, reason, None)
+
+
+# --- the quotation context preview (Stage A9.3c2b2) -----------------------------------------------------------------
+
+VIEW_QUOTATION_CONTEXT: Final = "Ver contexto de la cita"
+CONTEXT_MISMATCH: Final = (
+    "La respuesta no corresponde a la cita solicitada; no se muestra ning\u00fan contexto. "
+    "El texto del documento no se ha modificado."
+)
+CONTEXT_STALE_REFERENCE: Final = (
+    "La cita ya no existe o cambi\u00f3 desde que se mostr\u00f3 la lista; no se muestra contexto. "
+    "Vuelva a seleccionarla; si el aviso se repite, actualice la lista de citas."
+)
+CONTEXT_INTEGRITY: Final = (
+    "El contexto de esta cita no se puede mostrar: los datos guardados no superaron la comprobaci\u00f3n de "
+    "integridad. No se muestra texto sin verificar y no se modific\u00f3 nada."
+)
+
+
+class ContextErrorLike(ErrorInfoLike, Protocol):
+    """``ErrorInfoLike`` plus the flag that tells a damaged project from a stale or wrong request."""
+
+    @property
+    def integrity(self) -> bool: ...
+
+
+def context_error_text(error: ContextErrorLike, reason: str | None) -> str:
+    """The content-free Spanish explanation of a failed context request, with the stable code for support.
+
+    ``integrity`` (``IntegrityError``: the stored project is damaged or inconsistent) is the only thing that gets the
+    damage wording. The codes of the two kinds overlap, so they are never told apart by code. A stale reference is an
+    ordinary refusal and is never presented as damage. Nothing here repeats what the quotation said."""
+    if error.category == "internal":
+        return f"Error interno inesperado; no se pudo cargar el contexto de la cita. ({error.code})"
+    if error.integrity:
+        return f"{CONTEXT_INTEGRITY} ({error.code})"
+    if error.code in ("REFERENCE_NOT_FOUND", "REVISION_MISMATCH"):
+        return f"{CONTEXT_STALE_REFERENCE} ({error.code})"
+    return f"No se pudo cargar el contexto de la cita. {refusal_text(error.code, reason, None)}"
 
 
 # --- the retrieval filter of "Citas codificadas" (Stage A9.2c1) ----------------------------------------------------

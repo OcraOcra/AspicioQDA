@@ -119,8 +119,9 @@ def test_the_keyboard_menu_of_the_list_reaches_the_details_without_the_mouse(env
     event = QContextMenuEvent(
         QContextMenuEvent.Reason.Keyboard, QPoint(5, 5), w.coded_quotations.mapToGlobal(QPoint(5, 5))
     )
-    # Without a filter the first enabled entries are "Filtrar citas" and "Detalles" ("Quitar" is disabled).
-    drive_popup(Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Return)
+    # Without a filter the first enabled entries are "Ver contexto de la cita" (A9.3c2b2; enabled because focusing the
+    # list selects its first row), "Filtrar citas" and "Detalles" ("Quitar" is disabled).
+    drive_popup(Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Return)
     QApplication.sendEvent(w.coded_quotations, event)
     assert len(env.prompts.retrieval_details_shown) == 1
     assert env.prompts.retrieval_filter_offered == []  # and nothing else was asked for

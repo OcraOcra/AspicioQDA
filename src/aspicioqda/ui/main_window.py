@@ -114,9 +114,11 @@ from PySide6.QtGui import (
     QColor,
     QFontMetrics,
     QFontMetricsF,
+    QKeySequence,
     QPainter,
     QPaintEvent,
     QPalette,
+    QShortcut,
     QTextCharFormat,
     QTextCursor,
 )
@@ -159,6 +161,7 @@ from aspicioqda.app.attributes import (
     DocumentValuesChange,
 )
 from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
+from aspicioqda.app.context import QuotationContext
 from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
@@ -174,7 +177,7 @@ from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
-from aspicioqda.ui.context_preview import ContextPreview
+from aspicioqda.ui.context_preview import ContextPreview, ContextPreviewState
 from aspicioqda.ui.document_list import DocumentList
 from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel, RetrievalFilterDialog
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
@@ -209,6 +212,7 @@ from aspicioqda.ui.worker import (
     LoadFilteredDocuments,
     LoadFilterOptions,
     LoadGroups,
+    LoadQuotationContext,
     LoadQuotations,
     LoadRetrievalFilterOptions,
     MigrateAndOpenProject,
@@ -665,6 +669,26 @@ class Pending:
     state: RequestState = "queued"
 
 
+@dataclass(frozen=True, slots=True)
+class _ContextWanted:
+    """The one replaceable desired context request (Stage A9.3c2b2): the newest selection's quotation and full typed
+    anchor, with the sequence number and project generation it was wanted under."""
+
+    seq: int
+    generation: int
+    request: LoadQuotationContext
+
+
+@dataclass(frozen=True, slots=True)
+class _ContextShown:
+    """The verified context on screen, with what it was shown under (it is what "Ir a la cita" revalidates)."""
+
+    seq: int
+    generation: int
+    request: LoadQuotationContext
+    context: QuotationContext
+
+
 def _titled(title: str, hint: str) -> str:
     """A column title, followed by its empty-state hint when there is one."""
     return f"{title} {chr(0x2014)} {hint}" if hint else title
@@ -767,6 +791,16 @@ class MainWindow(QMainWindow):
         self._filter_dialog_wanted = False
         self._filter_results_stale = False
         self._documents_known = False
+        #: Stage A9.3c2b2, the quotation context preview (session state only, never stored). ``_context_seq`` is the
+        #: strict latest-request-wins token: advanced by every new wish (also A -> B -> A) and every invalidation.
+        #: ``_context_wanted`` is the single replaceable desired request. At most one ``LoadQuotationContext`` is
+        #: outstanding at a time: it is the entry of ``_pending`` itself, so a reply that is discarded (another project
+        #: generation, closing) frees the slot like any other. ``_context_shown`` is the verified context on screen;
+        #: ``_context_origin`` the widget that opened the page (where the focus goes back to).
+        self._context_seq = 0
+        self._context_wanted: _ContextWanted | None = None
+        self._context_shown: _ContextShown | None = None
+        self._context_origin: QWidget | None = None
 
         self.status_label = QLabel("Sin proyecto abierto")
         self.status_label.setObjectName("projectStatus")
@@ -866,6 +900,12 @@ class MainWindow(QMainWindow):
         rows.setSizes([10000, 180])
         layout.addWidget(rows)
         self.setCentralWidget(central)
+        # The preview's own tab order (text, "Ir a la cita", "Volver a atributos") is set inside the widget before it
+        # joins the window, and joining puts its buttons ahead of its text. Restore it here (Stage A9.3c2b2): then
+        # Shift+Tab from the text goes straight back to the preceding control, the coded quotations.
+        preview = self.context_preview
+        QWidget.setTabOrder(preview.body, preview.go_button)
+        QWidget.setTabOrder(preview.go_button, preview.back_button)
 
         toolbar = self.addToolBar("Proyecto")
         self.action_new = self._action(toolbar, "Nuevo proyecto\u2026", self.new_project)
@@ -919,6 +959,12 @@ class MainWindow(QMainWindow):
         self.documents.addAction(self.action_filter_documents)
         self.documents.addAction(self.action_clear_filter)
         self.coded_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the menu key
+        # Stage A9.3c2b2: the context preview. Alt+Enter belongs to this list alone (a widget shortcut: it is not
+        # active anywhere else); Enter and double-click keep going to the passage (``itemActivated``).
+        self.action_view_context = self._plain_action(messages.VIEW_QUOTATION_CONTEXT, self.view_quotation_context)
+        self.action_view_context.setShortcuts([QKeySequence("Alt+Return"), QKeySequence("Alt+Enter")])
+        self.action_view_context.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        self.coded_quotations.addAction(self.action_view_context)
         self.coded_quotations.addAction(self.action_filter_retrieval)
         self.coded_quotations.addAction(self.action_clear_retrieval_filter)
         self.coded_quotations.addAction(self.action_retrieval_details)
@@ -931,6 +977,7 @@ class MainWindow(QMainWindow):
         self.document_quotations.currentItemChanged.connect(self._quotation_selected)
         self.codes.currentItemChanged.connect(self._code_selected)
         self.coded_quotations.currentItemChanged.connect(lambda *_args: self._update_actions())
+        self.coded_quotations.currentItemChanged.connect(lambda *_args: self._refresh_context())
         self.coded_quotations.itemActivated.connect(self._coded_activated)  # double-click or Enter
         self.include_subcodes.toggled.connect(self._include_subcodes_toggled)
         self.author_combo.currentIndexChanged.connect(self._author_chosen)
@@ -1014,6 +1061,7 @@ class MainWindow(QMainWindow):
                 applied = True
         if applied is False:
             self.request_log.append((reply.request_id, type(pending.request).__name__, "discarded"))
+        self._pump_context()  # the reply (applied or not) has left ``_pending``: the one wanted context may go now
         self._refresh()
 
     def _refresh(self) -> None:
@@ -1054,6 +1102,7 @@ class MainWindow(QMainWindow):
         self.action_go_to.setEnabled(
             not self._closing and is_open and self._selected_id(self.coded_quotations) is not None
         )  # a read: allowed while a change is pending
+        self.action_view_context.setEnabled(self._context_target() is not None)  # a read, like "Ir a la cita"
         attribute = self._selected_attribute()
         self.action_new_attribute.setEnabled(free and is_open)
         for action in (self.action_edit_attribute, self.action_delete_attribute):
@@ -1207,7 +1256,7 @@ class MainWindow(QMainWindow):
         self.text_view.setExtraSelections([])
         self.text_view.clear()
         self.context_preview.show_empty()  # no quotation context outlives its project (Stage A9.3c2b1)
-        self._show_attributes_page()
+        self._show_attributes_page()  # also invalidates every context request (Stage A9.3c2b2)
         self.status_label.setText("Sin proyecto abierto")
         self._update_filter_summary()
         self._show("info", "Proyecto cerrado.")
@@ -1838,6 +1887,7 @@ class MainWindow(QMainWindow):
         self._retrieval_unfiltered_failed = False
         # nothing is pending any more and nothing has failed (yet), unless the criteria still await their options
         self._set_retrieval_filter_state("pending" if self._retrieval_syncing else "ready")
+        self._invalidate_context()  # the signals were blocked: there is no selection, so no context (Stage A9.3c2b2)
 
     def _coded_loaded(self, code_id: CodeId, include: bool, seq: int, value: object) -> bool:
         if not self._retrieval_is_current(code_id, include, seq):
@@ -1856,6 +1906,7 @@ class MainWindow(QMainWindow):
         )
         self._close_retrieval_details()  # what it showed is no longer what the panel shows
         self._update_actions()
+        self._refresh_context()  # the list was filled with signals blocked: ask again, now that the state is committed
         return True
 
     def _fill_coded(self, value: CodeRetrieval, include: bool) -> None:
@@ -2230,6 +2281,7 @@ class MainWindow(QMainWindow):
         )
         self._set_retrieval_filter_state("ready")
         self._update_actions()
+        self._refresh_context()  # see ``_coded_loaded``
         return True
 
     def _filtered_failed(
@@ -2520,24 +2572,34 @@ class MainWindow(QMainWindow):
         """The bottom slot of the vertical splitter: page 0 is the attribute panel (the default, unchanged), page 1 the
         quotation context preview (Stage A9.3c2b1, layout only). The stack takes the attribute panel's place in the
         splitter, so the splitter, its sizes and its minimum are those of the panel (the preview's own minimum is
-        smaller). Nothing here loads a quotation, issues a request or reacts to a selection; the preview starts in its
-        empty state and "Ir a la cita" is deliberately not connected yet (Stage A9.3c2b2)."""
+        smaller). The preview starts in its empty state. Stage A9.3c2b2 connects it: "Ir a la cita" and "Volver a
+        atributos" (also Escape, scoped to the preview and its children) are handled by the window, which also owns the
+        context requests (``view_quotation_context`` and the section below). Showing a page asks for nothing."""
         stack = QStackedWidget()
         stack.setObjectName("bottomStack")
         stack.addWidget(self._build_attribute_panel())
         self.context_preview = ContextPreview()
         stack.addWidget(self.context_preview)
         stack.setCurrentWidget(self.attribute_panel)
-        self.context_preview.back_to_attributes_requested.connect(self._show_attributes_page)
+        self.context_preview.back_to_attributes_requested.connect(self._leave_context_page)
+        self.context_preview.go_to_quotation_requested.connect(self._go_to_context_quotation)
+        escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.context_preview)
+        escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)  # only while the focus is in the preview
+        escape.activated.connect(self._leave_context_page)
+        self._context_escape = escape
         self.bottom_stack = stack
         return stack
 
     def _show_attributes_page(self) -> None:
-        """Show the attribute panel (the default page). Nothing else changes: no selection, no document, no data."""
+        """Show the attribute panel (the default page). No selection, document or project data changes; whatever the
+        context page asked for is invalidated (its replies are ignored from here on)."""
+        self._context_origin = None
+        self._invalidate_context()
         self._show_bottom_page(self.attribute_panel, self.attributes)
 
     def _show_context_page(self) -> None:
-        """Show the context preview as it is. Internal until Stage A9.3c2b2 adds the control that calls it."""
+        """Show the context preview as it is: no request is made by switching pages (``view_quotation_context`` does
+        that)."""
         self._show_bottom_page(self.context_preview, self.context_preview.back_button)
 
     def _show_bottom_page(self, page: QWidget, focus_target: QWidget) -> None:
@@ -2940,6 +3002,176 @@ class MainWindow(QMainWindow):
                     self.document_quotations.setCurrentRow(row)
                 return
         self._show("warning", messages.QUOTATION_NOT_FOUND)
+
+    # --- the quotation context preview (Stage A9.3c2b2) ---------------------------------------------------------
+
+    def _context_page_visible(self) -> bool:
+        return self.bottom_stack.currentWidget() is self.context_preview
+
+    def _context_target(self) -> LoadQuotationContext | None:
+        """The request the current selection of **Citas codificadas** asks for: the quotation and its full typed
+        anchor (revision id, text hash, start, end; never a bare integer pair), or ``None`` when no valid coded
+        quotation is selected or the project is not open."""
+        if self._closing or not self._project_open:
+            return None
+        view = self._coded.get(self._selected_id(self.coded_quotations) or "")
+        if view is None:
+            return None
+        try:
+            anchor = CpRange(view.revision_id, view.revision_text_sha256, view.start, view.end)
+        except InvalidRangeError:
+            return None
+        return LoadQuotationContext(view.quotation_id, anchor)
+
+    @property
+    def _context_in_flight(self) -> bool:
+        """A ``LoadQuotationContext`` is outstanding. Read from ``_pending`` itself: the slot is occupied exactly until
+        its reply has been taken off ``_pending``, whether that reply is applied or discarded."""
+        return any(isinstance(p.request, LoadQuotationContext) for p in self._pending.values())
+
+    def view_quotation_context(self) -> None:
+        """**Ver contexto de la cita** (menu of the coded quotations, and Alt+Enter on that list): show the context page
+        and ask for the context of the selected coded quotation. Enter and double-click are not touched. Nothing happens
+        without a valid selection or an open project; the selection itself is never changed."""
+        if self._context_target() is None:
+            return
+        self._context_origin = self.coded_quotations
+        self._show_context_page()
+        self._request_context()
+        self.context_preview.focus_text()
+
+    def _refresh_context(self) -> None:
+        """The selection (or the list under it) changed: keep a visible context page in step. Nothing is asked while the
+        attribute page is shown."""
+        if self._context_page_visible():
+            self._request_context()
+
+    def _request_context(self) -> None:
+        """Replace the one wanted request with the one for the current selection (a new sequence number, even for a
+        quotation shown before), show the loading state at once, and submit it unless a request is outstanding."""
+        request = self._context_target()
+        if request is None:
+            self._invalidate_context()
+            return
+        self._context_seq += 1
+        self._context_shown = None
+        self._context_wanted = _ContextWanted(self._context_seq, self._generation, request)
+        self.context_preview.show_loading()  # never the previous quotation's text under the new selection
+        self._pump_context()
+
+    def _invalidate_context(self) -> None:
+        """Nothing is wanted or shown any more: every earlier request, outstanding or not, is obsolete (its reply is
+        ignored) and the preview is empty."""
+        self._context_seq += 1
+        self._context_wanted = None
+        self._context_shown = None
+        if self.context_preview.state is not ContextPreviewState.EMPTY:
+            self.context_preview.show_empty()
+
+    def _pump_context(self) -> None:
+        """Submit the wanted request if it is still wanted, valid and nothing is outstanding (single flight). Called
+        after every reply, so the newest wish goes out as soon as the slot is free and older wishes never queue up."""
+        wanted = self._context_wanted
+        if wanted is None or self._context_in_flight:
+            return
+        if not self._context_is_current(wanted.seq, wanted.generation, wanted.request):
+            self._context_wanted = None  # obsolete: dropped, never submitted
+            return
+        if any(isinstance(p.request, LIFECYCLE) for p in self._pending.values()):
+            return  # a project is being closed or opened: asked for again (or reset) when its reply is in
+        self._context_wanted = None
+        request, seq, generation = wanted.request, wanted.seq, wanted.generation
+        self._submit(
+            request,
+            lambda value: self._context_loaded(seq, generation, request, value),
+            lambda error: self._context_failed(seq, generation, request, error),
+        )
+
+    def _context_is_current(self, seq: int, generation: int, request: LoadQuotationContext) -> bool:
+        """Whether a wish or a reply for ``request`` still describes what the window shows: the newest sequence number,
+        this project generation, the context page visible and the selection still the very quotation **and** anchor
+        that was requested."""
+        return (
+            not self._closing
+            and self._project_open
+            and generation == self._generation
+            and seq == self._context_seq
+            and self._context_page_visible()
+            and self._context_target() == request
+        )
+
+    def _context_loaded(self, seq: int, generation: int, request: LoadQuotationContext, value: object) -> bool:
+        if not self._context_is_current(seq, generation, request):
+            return False  # stale: a newer wish exists, the project or the selection or the page changed
+        view = self._coded[request.quotation_id]
+        if (
+            not isinstance(value, QuotationContext)
+            or value.quotation_id != request.quotation_id
+            or value.anchor != request.anchor
+            or value.document_id != view.document_id
+        ):
+            self._context_failure(messages.CONTEXT_MISMATCH, "error")  # a reply that does not say what was asked
+            return True
+        name = self._document_names.get(view.document_id, "")  # the name the window knows; never guessed
+        self.context_preview.show_context(value, name, can_navigate=self._can_go_to_context(value))
+        self._context_shown = _ContextShown(seq, generation, request, value)
+        return True
+
+    def _context_failed(self, seq: int, generation: int, request: LoadQuotationContext, error: ErrorInfo) -> bool:
+        if not self._context_is_current(seq, generation, request):
+            return False  # a stale error changes nothing: no banner, no message over a newer result
+        kind = "error" if error.category == "internal" or error.integrity else "refusal"
+        self._context_failure(messages.context_error_text(error, error.reason), kind)
+        return True
+
+    def _context_failure(self, text: str, kind: str) -> None:
+        self._context_shown = None
+        self.context_preview.show_failure(text)  # the body is empty of context text: nothing unverified is shown
+        self._show(kind, text)
+
+    def _can_go_to_context(self, context: QuotationContext) -> bool:
+        """ "Ir a la cita" is offered only for a quotation of the document's current revision whose document is listed
+        (the viewer shows the current revision; a historical range is never approximated in it)."""
+        return (
+            not self._closing
+            and self._project_open
+            and context.is_current_revision
+            and any(self.documents.item(r).data(ID_ROLE) == context.document_id for r in range(self.documents.count()))
+        )
+
+    def _go_to_context_quotation(self) -> None:
+        """ "Ir a la cita" of the preview: the existing id-based navigation, after the verified context on screen is
+        revalidated against the project generation, the selection, the quotation identity and the current revision."""
+        shown = self._context_shown
+        if shown is None or self.context_preview.state is not ContextPreviewState.CONTEXT:
+            return
+        if (
+            shown.generation != self._generation
+            or shown.seq != self._context_seq
+            or not self._context_page_visible()
+            or self._context_target() != shown.request
+            or not self._can_go_to_context(shown.context)
+        ):
+            return
+        view = self._coded.get(shown.request.quotation_id)
+        if view is None or view.document_id != shown.context.document_id:
+            return
+        self._navigate(view.document_id, view.quotation_id)
+
+    def _leave_context_page(self) -> None:
+        """Back to the attribute page (Escape in the preview, or **Volver a atributos**). When the page was opened from
+        the coded quotations the focus returns to that list, with its selection untouched; if it is no longer usable,
+        or the page was opened some other way, to the attribute table."""
+        origin, self._context_origin = self._context_origin, None
+        usable = (
+            origin is not None
+            and self._project_open
+            and not self._closing
+            and origin.isVisible()
+            and origin.isEnabled()
+        )
+        self._invalidate_context()
+        self._show_bottom_page(self.attribute_panel, origin if usable and origin is not None else self.attributes)
 
     # --- removing one coding (Stage 5.7) ------------------------------------------------------------------------------
 
