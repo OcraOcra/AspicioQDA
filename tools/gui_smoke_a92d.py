@@ -1496,11 +1496,15 @@ def run_details(run: Run) -> None:
                 return
             report["opened"] = True
             report["enabled"] = [a.text() for a in popup.actions() if a.isEnabled()]
+            report["enabled_actions"] = [a for a in popup.actions() if a.isEnabled()]
             for key in keys:
                 QTest.keyClick(popup, key)
 
         QTimer.singleShot(300, press)
         return report
+
+    def shown(report: dict[str, Any]) -> str:
+        return str({k: v for k, v in report.items() if k != "enabled_actions"})
 
     def back_to(widget: QWidget) -> bool:
         wait_until(app, lambda: QApplication.activeWindow() is w)
@@ -1508,31 +1512,61 @@ def run_details(run: Run) -> None:
 
     quiet = (list(w.request_log), w._retrieval_seq, w._retrieval_options_seq)
     before = measure()
-    keys = (Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Return)  # Filtrar, Quitar, Detalles
+    # The list's menu (since A9.3c2b2): Ver contexto, Filtrar, Quitar, Detalles; the Filtros menu has the last three.
+    list_keys = (Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Return)  # Detalles
+    button_keys = (Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Down, Qt.Key.Key_Return)  # Filtrar, Quitar, Detalles
 
     # A. the list: the keyboard Menu key (the real key event first; the context-menu event it stands for as fallback)
     seen_a: dict[str, Any] = {}
     prompts.details_steps = [reader(seen_a, "36-details-from-list")]
     w.coded_quotations.setFocus()
     wait_until(app, lambda: QApplication.focusWidget() is w.coded_quotations)
-    report_a = drive_menu(*keys)
+    report_a = drive_menu(*list_keys)
     QTest.keyClick(w.coded_quotations, Qt.Key.Key_Menu)
     menu_key_works = prompts.details_opened == 1
     if not menu_key_works:  # this Qt platform does not turn the synthetic Menu key into the context-menu event
         wait_until(app, lambda: report_a.get("opened") is not None)
         prompts.details_steps = [reader(seen_a, "36-details-from-list")]
-        report_a = drive_menu(*keys)
+        report_a = drive_menu(*list_keys)
         origin = w.coded_quotations.mapToGlobal(QPoint(5, 5))
         QApplication.sendEvent(
             w.coded_quotations, QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, QPoint(5, 5), origin)
         )
     run.facts["a92f_menu_key_event"] = "real key" if menu_key_works else "context-menu event (keyboard reason)"
-    run.check("the list's keyboard menu opened and offers the details", report_a.get("opened") is True, str(report_a))
     run.check(
-        "the menu offered all three entries to the keyboard",
+        "the list's keyboard menu opened and offers the details",
+        report_a.get("opened") is True,
+        shown(report_a),
+    )
+    run.check(
+        "the menu offered all four entries to the keyboard, in order",
         report_a.get("enabled")
-        == [messages.FILTER_QUOTATIONS, messages.CLEAR_QUOTATION_FILTERS, messages.RETRIEVAL_DETAILS],
-        str(report_a),
+        == [
+            messages.VIEW_QUOTATION_CONTEXT,
+            messages.FILTER_QUOTATIONS,
+            messages.CLEAR_QUOTATION_FILTERS,
+            messages.RETRIEVAL_DETAILS,
+        ],
+        shown(report_a),
+    )
+    list_actions = report_a.get("enabled_actions") or []
+    run.check(
+        "the four entries are the window's own actions, in order (identity, not wording)",
+        len(list_actions) == 4
+        and all(
+            got is want
+            for got, want in zip(
+                list_actions,
+                (
+                    w.action_view_context,
+                    w.action_filter_retrieval,
+                    w.action_clear_retrieval_filter,
+                    w.action_retrieval_details,
+                ),
+                strict=True,
+            )
+        ),
+        shown(report_a),
     )
     run.check(
         "the details opened from the list's menu with the keyboard only",
@@ -1563,7 +1597,7 @@ def run_details(run: Run) -> None:
     prompts.details_steps = [reader(seen_b, "37-details-from-button")]
     w.retrieval_filter_button.setFocus()
     wait_until(app, lambda: QApplication.focusWidget() is w.retrieval_filter_button)
-    report_b = drive_menu(*keys)
+    report_b = drive_menu(*button_keys)
     QTest.keyClick(w.retrieval_filter_button, Qt.Key.Key_Space)  # the menu of a tool button opens without blocking
     wait_until(
         app,
@@ -1574,7 +1608,11 @@ def run_details(run: Run) -> None:
             and QApplication.activePopupWidget() is None
         ),
     )
-    run.check("the Filtros button's menu opened with the keyboard", report_b.get("opened") is True, str(report_b))
+    run.check(
+        "the Filtros button's menu opened with the keyboard",
+        report_b.get("opened") is True,
+        shown(report_b),
+    )
     run.check(
         "the same whole text opened from the Filtros button",
         seen_b.get("text") == expected_text and seen_b.get("is_details_window") is True,
