@@ -107,11 +107,12 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
-from PySide6.QtCore import QCollator, QEventLoop, QLocale, QSize, Qt
+from PySide6.QtCore import QCollator, QEvent, QEventLoop, QLocale, QObject, QSize, Qt
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
     QColor,
+    QFocusEvent,
     QFontMetrics,
     QFontMetricsF,
     QKeySequence,
@@ -124,6 +125,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -281,6 +283,25 @@ def _fitted_text(metrics: QFontMetrics, whole: str, abridged: str, width: int) -
     width = max(width, 0)
     fits = not abridged or metrics.horizontalAdvance(whole) <= width
     return metrics.elidedText(whole if fits else abridged, Qt.TextElideMode.ElideRight, width)
+
+
+class _StatusLabel(ElidedLabel):
+    """A label of the window's header row (the project status and the busy indicator; Stage A9.3c3.2).
+
+    Its text is elided and never a *minimum* width (the base class), so a status text can never make the window wider.
+    It still asks for the width of its text as the *preferred* width, rounded up, and tells its layout whenever the text
+    changes: without that the layout would keep the width of the previous text and a new busy message would be painted
+    cut to a few letters although there is room."""
+
+    def __init__(self, text: str = "") -> None:
+        super().__init__(text, natural=True)
+
+    def sizeHint(self) -> QSize:  # Qt override
+        return QSize(math.ceil(QFontMetricsF(self.font()).horizontalAdvance(self.text())) + 1, self.height())
+
+    def setText(self, text: str) -> None:  # Qt override
+        super().setText(text)
+        self.updateGeometry()
 
 
 class _AbridgedLabel(ElidedLabel):
@@ -807,9 +828,12 @@ class MainWindow(QMainWindow):
         self._context_dialog: ContextDialog | None = None
         self._context_dialog_shown: _ContextShown | None = None
 
-        self.status_label = QLabel("Sin proyecto abierto")
+        # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
+        # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
+        # Their whole text stays ``text()``, the tooltip and the accessible name.
+        self.status_label = _StatusLabel("Sin proyecto abierto")
         self.status_label.setObjectName("projectStatus")
-        self.busy_indicator = QLabel("")
+        self.busy_indicator = _StatusLabel("")
         self.busy_indicator.setObjectName("busyIndicator")
         self.author_combo = QComboBox()
         self.author_combo.setObjectName("actingAuthor")
@@ -975,6 +999,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.addAction(self.action_clear_retrieval_filter)
         self.coded_quotations.addAction(self.action_retrieval_details)
 
+        self.documents.installEventFilter(self)  # Stage A9.3c3.2: see ``eventFilter``
         self.documents.currentItemChanged.connect(self._document_selected)
         self.attributes.currentCellChanged.connect(lambda *_args: self._update_actions())
         self.groups.currentItemChanged.connect(self._group_selected)
@@ -3441,6 +3466,34 @@ class MainWindow(QMainWindow):
             return
         assert isinstance(value, CodebookSummary)
         self._show("info", messages.codebook_completed_text(value))
+
+    # --- incidental focus (Stage A9.3c3.2) ---------------------------------------------------------------------------
+
+    #: The focus reasons that are not a person's own move into the list: the window becoming active again (for example
+    #: after a modal window closed) and the program giving a control its focus back. Tab, Shift+Tab and the mouse are
+    #: the person's.
+    _INCIDENTAL_FOCUS: Final = (
+        Qt.FocusReason.ActiveWindowFocusReason,
+        Qt.FocusReason.OtherFocusReason,
+        Qt.FocusReason.PopupFocusReason,
+    )
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # Qt override
+        """Qt's item view makes its first row current when it gets the focus with no current row, for any reason but
+        a mouse click, and the window then loads that document. A focus that comes back by itself (a modal window
+        closed, the window was activated again) must not choose a document the person never chose: for those
+        reasons, and only while no document is current, the view handles the focus without that automatic choice.
+        Tab, Shift+Tab and the mouse reach the view unchanged, and so does every focus while a document is current."""
+        if (
+            watched is self.documents
+            and event.type() == QEvent.Type.FocusIn
+            and isinstance(event, QFocusEvent)
+            and event.reason() in self._INCIDENTAL_FOCUS
+            and self.documents.currentRow() < 0
+        ):
+            QAbstractScrollArea.focusInEvent(self.documents, event)  # the view's focus-in minus the automatic choice
+            return True
+        return super().eventFilter(watched, event)
 
     # --- shutdown ----------------------------------------------------------------------------------------------------
 
