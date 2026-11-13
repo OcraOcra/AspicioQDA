@@ -177,6 +177,7 @@ from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
+from aspicioqda.ui.context_dialog import ContextDialog
 from aspicioqda.ui.context_preview import ContextPreview, ContextPreviewState
 from aspicioqda.ui.document_list import DocumentList
 from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel, RetrievalFilterDialog
@@ -801,6 +802,10 @@ class MainWindow(QMainWindow):
         self._context_wanted: _ContextWanted | None = None
         self._context_shown: _ContextShown | None = None
         self._context_origin: QWidget | None = None
+        #: Stage A9.3c2b3: the open "Ampliar contexto" window and the verified context it was opened with. Both are
+        #: ``None`` unless its modal loop is running; any loss of that context dismisses it.
+        self._context_dialog: ContextDialog | None = None
+        self._context_dialog_shown: _ContextShown | None = None
 
         self.status_label = QLabel("Sin proyecto abierto")
         self.status_label.setObjectName("projectStatus")
@@ -906,6 +911,7 @@ class MainWindow(QMainWindow):
         preview = self.context_preview
         QWidget.setTabOrder(preview.body, preview.go_button)
         QWidget.setTabOrder(preview.go_button, preview.back_button)
+        QWidget.setTabOrder(preview.back_button, preview.expand_button)
 
         toolbar = self.addToolBar("Proyecto")
         self.action_new = self._action(toolbar, "Nuevo proyecto\u2026", self.new_project)
@@ -1083,6 +1089,8 @@ class MainWindow(QMainWindow):
         self._update_actions()
 
     def _update_actions(self) -> None:
+        self._guard_context_dialog()
+        self._sync_expand_control()
         is_open = self._project_open
         free = not self._closing and not self.change_pending
         self.action_new.setEnabled(free and not is_open)
@@ -2583,9 +2591,10 @@ class MainWindow(QMainWindow):
         stack.setCurrentWidget(self.attribute_panel)
         self.context_preview.back_to_attributes_requested.connect(self._leave_context_page)
         self.context_preview.go_to_quotation_requested.connect(self._go_to_context_quotation)
+        self.context_preview.expand_requested.connect(self.expand_context)
         escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.context_preview)
         escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)  # only while the focus is in the preview
-        escape.activated.connect(self._leave_context_page)
+        escape.activated.connect(self._escape_in_preview)
         self._context_escape = escape
         self.bottom_stack = stack
         return stack
@@ -3053,6 +3062,7 @@ class MainWindow(QMainWindow):
         if request is None:
             self._invalidate_context()
             return
+        self._dismiss_context_dialog()
         self._context_seq += 1
         self._context_shown = None
         self._context_wanted = _ContextWanted(self._context_seq, self._generation, request)
@@ -3061,7 +3071,8 @@ class MainWindow(QMainWindow):
 
     def _invalidate_context(self) -> None:
         """Nothing is wanted or shown any more: every earlier request, outstanding or not, is obsolete (its reply is
-        ignored) and the preview is empty."""
+        ignored) and the preview is empty. An open expanded window shows what is gone, so it is dismissed."""
+        self._dismiss_context_dialog()
         self._context_seq += 1
         self._context_wanted = None
         self._context_shown = None
@@ -3115,6 +3126,7 @@ class MainWindow(QMainWindow):
         name = self._document_names.get(view.document_id, "")  # the name the window knows; never guessed
         self.context_preview.show_context(value, name, can_navigate=self._can_go_to_context(value))
         self._context_shown = _ContextShown(seq, generation, request, value)
+        self._sync_expand_control()
         return True
 
     def _context_failed(self, seq: int, generation: int, request: LoadQuotationContext, error: ErrorInfo) -> bool:
@@ -3157,6 +3169,88 @@ class MainWindow(QMainWindow):
         if view is None or view.document_id != shown.context.document_id:
             return
         self._navigate(view.document_id, view.quotation_id)
+
+    # --- the expanded context window "Ampliar contexto" (Stage A9.3c2b3) ------------------------------------------
+
+    def _verified_context_shown(self) -> _ContextShown | None:
+        """The verified context on screen, but only while it still describes what the window shows: a successful
+        preview, the project open and not closing, the same project generation and request sequence, the context page
+        visible and the selection still the very quotation and full typed anchor that was verified. Otherwise
+        ``None``: nothing cached is ever shown again."""
+        shown = self._context_shown
+        if (
+            shown is None
+            or self._closing
+            or not self._project_open
+            or self.context_preview.state is not ContextPreviewState.CONTEXT
+            or shown.generation != self._generation
+            or shown.seq != self._context_seq
+            or not self._context_page_visible()
+            or self._context_target() != shown.request
+        ):
+            return None
+        return shown
+
+    def _sync_expand_control(self) -> None:
+        """**Ampliar contexto** is enabled exactly while a still-current verified context is on screen."""
+        self.context_preview.set_expand_enabled(self._verified_context_shown() is not None)
+
+    def expand_context(self) -> None:
+        """**Ampliar contexto**: read the verified context on screen in a modal window. It uses the context the window
+        already holds (no request, no read, no recomputation) and changes nothing: not the selection, not the page.
+        **Ir a la cita** closes it and navigates afterwards, only after revalidating."""
+        if self._context_dialog is not None:
+            return  # one expanded window at a time
+        shown = self._verified_context_shown()
+        if shown is None:
+            self._sync_expand_control()  # stale: the control goes with it, nothing is opened
+            return
+        launcher = self.context_preview.expand_button
+        name = self._document_names.get(shown.context.document_id, "")
+        dialog = ContextDialog(self, shown.context, name, can_navigate=self._can_go_to_context(shown.context))
+        self._context_dialog, self._context_dialog_shown = dialog, shown
+        try:
+            dialog.exec()
+        finally:
+            self._context_dialog, self._context_dialog_shown = None, None
+        navigate = dialog.wants_navigation and not dialog.dismissed
+        dialog.deleteLater()
+        if navigate and self._context_shown is shown:
+            self._go_to_context_quotation()  # the dialog is closed; revalidates everything before navigating
+            return
+        self._restore_focus_after_dialog(launcher)
+
+    def _guard_context_dialog(self) -> None:
+        """Called whenever the window's state is refreshed: an open expanded window whose verified context is no longer
+        the current one (selection, generation, sequence, page, project) is dismissed."""
+        if self._context_dialog is not None and self._verified_context_shown() is not self._context_dialog_shown:
+            self._dismiss_context_dialog()
+
+    def _dismiss_context_dialog(self) -> None:
+        """Close the expanded window, if open, without navigating and without keeping the verified context."""
+        dialog = self._context_dialog
+        if dialog is None:
+            return
+        self._context_dialog, self._context_dialog_shown = None, None
+        with contextlib.suppress(RuntimeError):  # already deleted
+            dialog.dismiss()
+
+    def _restore_focus_after_dialog(self, launcher: QWidget) -> None:
+        """Back to the control that opened the window if it is still valid and visible; otherwise to the preview's text
+        when that page is still showing. Never to a destroyed widget, and nothing when the project is gone."""
+        if self._closing or not self._project_open:
+            return
+        with contextlib.suppress(RuntimeError):
+            if launcher.isVisible() and launcher.isEnabled():
+                launcher.setFocus(Qt.FocusReason.OtherFocusReason)
+            elif self._context_page_visible():
+                self.context_preview.focus_text()
+
+    def _escape_in_preview(self) -> None:
+        """Escape in the overview leaves the context page, except while the expanded window is open: that Escape is the
+        window's own (it closes the window) and must not also change the bottom page."""
+        if self._context_dialog is None:
+            self._leave_context_page()
 
     def _leave_context_page(self) -> None:
         """Back to the attribute page (Escape in the preview, or **Volver a atributos**). When the page was opened from
@@ -3351,6 +3445,7 @@ class MainWindow(QMainWindow):
     # --- shutdown ----------------------------------------------------------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
+        self._dismiss_context_dialog()
         if not self._closing:
             self._closing = True  # from now on nothing new is submitted
             self._show("info", messages.CLOSING)

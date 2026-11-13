@@ -28,6 +28,7 @@ to the two signals.
 
 import enum
 import html
+from dataclasses import dataclass
 from typing import Final
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -37,6 +38,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -63,6 +65,9 @@ GO_HINT_HISTORICAL: Final = (
 )
 GO_HINT_UNAVAILABLE: Final = "Ir a la cita no est\u00e1 disponible ahora."
 GO_HINT_NO_QUOTATION: Final = "Primero seleccione una cita codificada."
+EXPAND_CONTEXT: Final = "Ampliar contexto"
+EXPAND_HINT: Final = "Ampliar contexto: abre el contexto completo de la cita en una ventana de lectura."
+EXPAND_HINT_NONE: Final = "Disponible cuando se muestra el contexto verificado de una cita."
 BACK_HINT: Final = "Vuelve a la tabla de atributos del proyecto."
 BODY_ACCESSIBLE_CONTEXT: Final = "Texto de la cita con su contexto"
 BODY_ACCESSIBLE_EMPTY: Final = "Ninguna cita seleccionada"
@@ -82,6 +87,16 @@ SPLIT_TEXT: Final = {
 #: the bottom area's 110 to 180 pixels with the three header rows above it.
 BODY_HEIGHT: Final = 72
 BODY_MIN_HEIGHT: Final = 28
+
+
+@dataclass(frozen=True, slots=True)
+class ContextDescription:
+    """The three header sentences of a verified context (Stage A9.3c2b3: shared by the overview, which elides them to
+    one line each, and the expanded window, which wraps them)."""
+
+    title: str
+    range_text: str
+    notes: str
 
 
 class ContextPreviewState(enum.Enum):
@@ -131,12 +146,38 @@ def _side_text(side: ContextSide) -> str:
     return side.text if side.status is SideStatus.AVAILABLE else ""
 
 
+def _side_note(side: ContextSide, text: str) -> str:
+    return f"{len(text)} puntos de c\u00f3digo" if side.status is SideStatus.AVAILABLE else SIDE_UNAVAILABLE
+
+
+def describe_context(context: QuotationContext, document_name: str) -> ContextDescription:
+    """The document label, the range and revision, and the side and split states of ``context``, as sentences. Only
+    facts of the verified DTO and the caller's document name: no text of the quotation or its context."""
+    title = f"{TITLE} \u2014 {document_name}" if document_name else TITLE
+    label = CURRENT_REVISION if context.is_current_revision else HISTORICAL_REVISION
+    revision = f"{label} (n.\u00ba {context.revision_seq})"
+    if not context.is_current_revision:
+        revision += f": {HISTORICAL_NOTICE}"
+    anchor = context.anchor
+    range_text = f"Puntos de c\u00f3digo {anchor.start} a {anchor.end} (fin excluido) \u00b7 {revision}"
+    notes = " \u00b7 ".join(
+        (
+            f"Antes: {_side_note(context.before, _side_text(context.before))}",
+            f"Despu\u00e9s: {_side_note(context.after, _side_text(context.after))}",
+            f"Inicio: {SPLIT_TEXT[context.start_split]}",
+            f"Fin: {SPLIT_TEXT[context.end_split]}",
+        )
+    )
+    return ContextDescription(title, range_text, notes)
+
+
 class ContextPreview(QWidget):
     """The read-only context page. ``go_to_quotation_requested`` and ``back_to_attributes_requested`` are emitted by
     the two buttons; the preview itself changes nothing outside itself."""
 
     go_to_quotation_requested = Signal()
     back_to_attributes_requested = Signal()
+    expand_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -172,11 +213,24 @@ class ContextPreview(QWidget):
         self.back_button.setToolTip(BACK_HINT)
         self.back_button.clicked.connect(self.back_to_attributes_requested)
 
+        # Icon only and square (the height of the other buttons): the preview's minimum width is that of its two
+        # labelled buttons plus a little, and the control must not change it or the row height. The full name is the
+        # accessible name and, with the explanation, the tooltip.
+        self.expand_button = QPushButton()
+        self.expand_button.setObjectName("contextExpand")
+        self.expand_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton))
+        side = self.go_button.sizeHint().height()
+        self.expand_button.setFixedSize(side, side)
+        self.expand_button.setIconSize(QSize(min(16, side - 6), min(16, side - 6)))  # inside the frame, never clipped
+        self.expand_button.setAccessibleName(EXPAND_CONTEXT)
+        self.expand_button.clicked.connect(self.expand_requested)
+
         first_row = QHBoxLayout()
         first_row.setSpacing(6)
         first_row.addWidget(self.title_line, 1)
         first_row.addWidget(self.go_button)
         first_row.addWidget(self.back_button)
+        first_row.addWidget(self.expand_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 2, 6, 2)
         layout.setSpacing(2)
@@ -186,6 +240,7 @@ class ContextPreview(QWidget):
         layout.addWidget(self.body, 1)
         self.setTabOrder(self.body, self.go_button)
         self.setTabOrder(self.go_button, self.back_button)
+        self.setTabOrder(self.back_button, self.expand_button)
         self.show_empty()
 
     # --- what is shown --------------------------------------------------------------------------------------------
@@ -206,32 +261,22 @@ class ContextPreview(QWidget):
         """The context could not be obtained: the caller's safe, content-free Spanish explanation, nothing else."""
         self._show_message(ContextPreviewState.FAILURE, text, BODY_ACCESSIBLE_FAILURE)
 
-    def show_context(self, context: QuotationContext, document_name: str, *, can_navigate: bool) -> None:
+    def show_context(
+        self, context: QuotationContext, document_name: str, *, can_navigate: bool, can_expand: bool = True
+    ) -> None:
         """Show the verified ``context`` of a quotation of the document called ``document_name`` (the caller's).
 
         ``can_navigate`` is the caller's decision about **Ir a la cita**; it is ignored (the button stays disabled)
-        for a quotation of a historical revision. A text that cannot be held exactly shows the failure instead.
+        for a quotation of a historical revision. ``can_expand`` is the caller's decision about **Ampliar contexto**
+        (Stage A9.3c2b3). A text that cannot be held exactly shows the failure instead.
         """
         before, after = _side_text(context.before), _side_text(context.after)
         if not self._insert_exact(before, context.text, after):
             self.show_failure(NOT_EXACT_TEXT)
             return
         self._state = ContextPreviewState.CONTEXT
-        title = f"{TITLE} \u2014 {document_name}" if document_name else TITLE
-        label = CURRENT_REVISION if context.is_current_revision else HISTORICAL_REVISION
-        revision = f"{label} (n.\u00ba {context.revision_seq})"
-        if not context.is_current_revision:
-            revision += f": {HISTORICAL_NOTICE}"
-        anchor = context.anchor
-        range_text = f"Puntos de c\u00f3digo {anchor.start} a {anchor.end} (fin excluido) \u00b7 {revision}"
-        notes = " \u00b7 ".join(
-            (
-                f"Antes: {self._side(context.before, before)}",
-                f"Despu\u00e9s: {self._side(context.after, after)}",
-                f"Inicio: {SPLIT_TEXT[context.start_split]}",
-                f"Fin: {SPLIT_TEXT[context.end_split]}",
-            )
-        )
+        description = describe_context(context, document_name)
+        title, range_text, notes = description.title, description.range_text, description.notes
         self.title_line.show_line(title)
         self.range_line.show_line(range_text)
         self.notes_line.show_line(notes)
@@ -243,10 +288,37 @@ class ContextPreview(QWidget):
             self._set_navigation(True, GO_HINT_ENABLED)
         else:
             self._set_navigation(False, GO_HINT_UNAVAILABLE)
+        self.set_expand_enabled(can_expand)
 
     @property
     def navigation_enabled(self) -> bool:
         return self.go_button.isEnabled()
+
+    @property
+    def expand_enabled(self) -> bool:
+        return self.expand_button.isEnabled()
+
+    def set_expand_enabled(self, enabled: bool) -> None:
+        """**Ampliar contexto** is usable only while a verified context is shown (the caller decides whether that
+        context is still the current one)."""
+        usable = enabled and self._state is ContextPreviewState.CONTEXT
+        self.expand_button.setEnabled(usable)
+        hint = EXPAND_HINT if usable else EXPAND_HINT_NONE
+        self.expand_button.setAccessibleDescription(hint)
+        self.expand_button.setToolTip(hint)
+
+    def set_chrome_visible(self, visible: bool) -> None:
+        """Show or hide the header lines and the three buttons. The expanded window (Stage A9.3c2b3) owns a preview
+        used for its exact-text body only and hides the rest."""
+        for widget in (
+            self.title_line,
+            self.range_line,
+            self.notes_line,
+            self.go_button,
+            self.back_button,
+            self.expand_button,
+        ):
+            widget.setVisible(visible)
 
     def source_text(self) -> str:
         """What Qt holds as the displayed quotation context (``toRawText``: blocks joined by U+2029, every other
@@ -262,10 +334,6 @@ class ContextPreview(QWidget):
         self.body.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # --- internals ------------------------------------------------------------------------------------------------
-
-    @staticmethod
-    def _side(side: ContextSide, text: str) -> str:
-        return f"{len(text)} puntos de c\u00f3digo" if side.status is SideStatus.AVAILABLE else SIDE_UNAVAILABLE
 
     def _set_navigation(self, enabled: bool, description: str) -> None:
         self.go_button.setEnabled(enabled)
@@ -287,6 +355,7 @@ class ContextPreview(QWidget):
         self.body.setAccessibleName(accessible)
         self.body.setAccessibleDescription(text)
         self._set_navigation(False, GO_HINT_NO_QUOTATION)
+        self.set_expand_enabled(False)
 
     def _insert_exact(self, before: str, quotation: str, after: str) -> bool:
         """Put the three pieces into the (cleared) document and report whether Qt holds exactly their concatenation."""
