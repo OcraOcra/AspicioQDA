@@ -625,11 +625,41 @@ def test_the_attribute_panel_uses_the_full_width_at_1280_pixels_and_has_its_own_
 ) -> None:
     """The offscreen platform has no real font metrics, so the visibility of every action (no overflow menu) is
     checked on native Windows by ``tools/gui_smoke_attributes.py``; here the structure: the buttons live in the panel,
-    apart from the existing toolbars, and both tables get half of the width each."""
+    apart from the existing toolbars, and both tables get half of the width each.
+
+    The window is created on a screen chosen by the test (never by the mouse pointer): the one that can host
+    1280 x 720 logical pixels, with an integer device-pixel ratio when there is a choice, so the request is realized
+    exactly. Without that, Qt creates the native window on the pointer's monitor and rescales it when it moves to the
+    primary one (1280 x 720 became 1024 x 576 on a 1.25 ratio next to a 1.0 monitor). The size that really exists is
+    read back; the layout is then measured against it and against the area that really contains the panel."""
     w = env.window
-    w.resize(1280, 720)
+    requested = (1280, 720)
+
+    def hosts(screen: Any) -> bool:
+        area = screen.availableGeometry()
+        return bool(area.width() >= requested[0] and area.height() >= requested[1])
+
+    def preference(screen: Any) -> tuple[bool, bool, bool]:
+        ratio = screen.devicePixelRatio()
+        return hosts(screen), ratio == int(ratio), screen.name() == qapp.primaryScreen().name()
+
+    screens = qapp.screens()
+    target = max(screens, key=preference)
+    w.create()  # the native window exists before it is shown, so that its screen can be set first
+    handle = w.windowHandle()
+    assert handle is not None
+    handle.setScreen(target)
+    w.move(target.availableGeometry().topLeft())
+    w.resize(*requested)
     w.show()
+    env.wait(lambda: w.isVisible() and handle.screen().name() == target.name())
     qapp.processEvents()
+    realized = (w.width(), w.height())
+    ratio = target.devicePixelRatio()
+    if hosts(target) and ratio == int(ratio):
+        assert realized == requested, (requested, realized, target.name(), ratio)  # the 1280 scenario really exists
+    else:
+        assert realized[0] <= requested[0] and realized[1] <= requested[1], (requested, realized, target.name(), ratio)
     rows = {row.objectName(): row for row in w.attribute_panel.findChildren(QWidget) if row.objectName()}
     for row_name, actions in (
         ("attributeActions", (w.action_new_attribute, w.action_edit_attribute, w.action_delete_attribute)),
@@ -638,12 +668,20 @@ def test_the_attribute_panel_uses_the_full_width_at_1280_pixels_and_has_its_own_
         buttons = rows[row_name].findChildren(QToolButton)
         assert [button.defaultAction() for button in buttons] == list(actions)  # one button per action, in the panel
     assert not w.attribute_panel.findChildren(QToolBar)  # no nested tool bar: it re-lays out the window's own
-    assert w.attribute_panel.isVisible() and w.attribute_panel.width() >= 1200
-    assert w.doc_attribute_table.width() >= 500 and w.attributes.width() >= 500
     central = w.centralWidget()
-    assert (
-        central is not None and central.height() > 300
-    )  # the panel leaves the document view usable at 720 pixels high
+    assert central is not None
+    stack = w.attribute_panel.parentWidget()
+    assert stack is w.bottom_stack and w.attribute_panel.isVisible()
+    # the area that really contains the panel: the panel takes all of it and it takes the central width but 18 pixels
+    assert w.attribute_panel.width() == stack.width() >= central.width() - 24, (
+        w.attribute_panel.width(),
+        stack.width(),
+        central.width(),
+    )
+    assert central.width() >= realized[0] - 80 and w.attribute_panel.width() >= realized[0] - 80  # 1200 at 1280
+    both = w.attribute_panel.width() // 2 - 100  # 500 at 1280: each table gets half of the width
+    assert w.doc_attribute_table.width() >= both and w.attributes.width() >= both
+    assert central.height() > realized[1] - 420  # the panel leaves the document view usable (300 at 720 pixels high)
 
 
 # --- the dialogs ---------------------------------------------------------------------------------------------------

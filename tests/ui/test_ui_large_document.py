@@ -281,16 +281,68 @@ def test_a_selected_quotation_is_painted_with_the_emphasis_colour(
         if first.top() != last.top():
             continue  # wrapped across two lines: try the next one
         image = view.viewport().grab().toImage()
+        # The grabbed image is in device pixels (a scaled display makes it larger than the viewport's logical size), so
+        # every logical rectangle is mapped by the image's own ratio. Rounding moves a boundary by half a pixel at most.
+        ratio = image.devicePixelRatio()
 
-        inside_share, inside_count = emphasis_share(image, first.left() + 1, last.left(), first.top(), first.height())
-        outside_share, outside_count = emphasis_share(
-            image, last.left() + 1, min(last.left() + 25, image.width()), first.top(), first.height()
+        def px(logical: float, scale: float = ratio) -> int:
+            return round(logical * scale)
+
+        top = px(first.top())
+        height = min(px(first.height()), image.height() - top)
+        inside_share, inside_count = emphasis_share(image, px(first.left() + 1), px(last.left()), top, height)
+
+        # What the emphasis colour really is on this platform: the selected highlight (a translucent colour) over the
+        # viewport's own background (white offscreen, #f3f3f3 on native Windows 11, which the palette does not say: the
+        # style paints it). The background is read where no quotation can reach, the last pixel column of the image.
+        # Glyph edges are not the emphasis colour: native text is drawn with ClearType, whose colour fringes (for
+        # example #f3b26c) fall inside the loose orange band that ``emphasis_share`` uses, and are identical with the
+        # quotation selected or not (A9.3c3.4 evidence).
+        edge = Counter(QColor(image.pixel(image.width() - 1, y)).rgb() for y in range(image.height()))
+        background = QColor(edge.most_common(1)[0][0])
+        channels = (background.red(), background.green(), background.blue())
+        assert min(channels) >= 230 and max(channels) - min(channels) <= 4, channels  # a plain light background
+        alpha = HIGHLIGHT_SELECTED.alpha()
+
+        def blended(source: int, behind: int, opacity: int = alpha) -> int:
+            return (source * opacity + behind * (255 - opacity) + 127) // 255
+
+        expected = (
+            blended(HIGHLIGHT_SELECTED.red(), background.red()),
+            blended(HIGHLIGHT_SELECTED.green(), background.green()),
+            blended(HIGHLIGHT_SELECTED.blue(), background.blue()),
         )
+
+        def solid_emphasis(
+            x0: int, x1: int, image: QImage = image, top: int = top, height: int = height, expected: Any = expected
+        ) -> tuple[int, int]:
+            """(pixels equal to the expected emphasis colour, pixels that are not glyph) in the box; the colour match
+            allows one level per channel for the rounding of the blend and nothing else."""
+            exact = other = 0
+            for x in range(max(x0, 0), min(x1, image.width())):
+                for y in range(top, top + height):
+                    c = QColor(image.pixel(x, y))
+                    if c.red() + c.green() + c.blue() < 300:
+                        continue  # a glyph pixel
+                    if all(
+                        abs(have - want) <= 1
+                        for have, want in zip((c.red(), c.green(), c.blue()), expected, strict=True)
+                    ):
+                        exact += 1
+                    else:
+                        other += 1
+            return exact, exact + other
+
+        inside_exact, inside_total = solid_emphasis(px(first.left() + 1), px(last.left()))
+        beyond_end, _ = solid_emphasis(px(last.left() + 1), px(last.left() + 25))
+        before_start, _ = solid_emphasis(px(first.left() - 25), px(first.left()) - 1)
         assert inside_share >= 0.8 and inside_count > 0, (
             inside_share,
             inside_count,
         )  # painted with the emphasis colour
-        assert outside_count == 0, (outside_share, outside_count)  # and not beyond the quotation's end
+        assert inside_exact / max(1, inside_total) >= 0.8, (inside_exact, inside_total, expected)  # and exactly it
+        assert beyond_end == 0, (beyond_end, expected)  # not beyond the quotation's end
+        assert before_start == 0, (before_start, expected)  # and not before its start
         checked += 1
         if checked == 3:
             break

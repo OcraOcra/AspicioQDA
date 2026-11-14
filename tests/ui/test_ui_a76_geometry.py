@@ -153,7 +153,19 @@ def test_applying_changing_and_clearing_a_filter_never_changes_the_geometry_and_
     requested, actual = size, (window.width(), window.height())
     assert actual[0] >= min(requested[0], window.minimumSizeHint().width())  # the size that really exists is measured
     show(window, qapp, built.short_id)
+    # The baseline is the window as fully populated as the rest of the test will make it: the counts label of the code
+    # list is word-wrapped, so its first non-empty text can raise the window's minimum height by one pixel natively
+    # (571 -> 572 at 1100 x 520, a known minor product behaviour), which is not an effect of the filter. A code is
+    # selected first, so that every later difference is one the filter caused.
+    assert window.codes.select_code(built.code)
+    pump(qapp, lambda: window.idle and window.coded_quotations.count() > 0)
+    for _ in range(3):
+        qapp.processEvents()  # the label's new height and the window's re-layout are posted events
+    populated_size = size_of(window)
+    for _ in range(3):
+        qapp.processEvents()
     base = size_of(window)
+    assert base == populated_size  # the populated baseline is stable by itself, before any filter is applied
     for criteria in (
         DocumentFilter(frozenset({populated.only_short})),  # excludes the long document
         DocumentFilter(frozenset({populated.both})),
