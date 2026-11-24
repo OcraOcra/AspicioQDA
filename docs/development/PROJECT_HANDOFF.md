@@ -1,0 +1,243 @@
+# AspicioQDA: project handoff and cross-agent continuity
+
+Purpose: let a new session of any repository-capable agent (or a person) resume AspicioQDA without the previous chat history. This file is an **index and a status snapshot**. It is a navigational and historical snapshot, **not an independent requirements authority**: it defines no requirement and does not replace the documents it links to. Each kind of question has its own authority (section 2, "Source-of-truth hierarchy"). When this file disagrees with the source that is authoritative for that question, or when two sources disagree, the disagreement is reported (section 9) and not silently resolved.
+
+Snapshot status: **point in time** (section 3). Always verify the real Git state before relying on any value here.
+
+## 1. Project overview
+
+AspicioQDA (provisional name) is an independent, local-first, Spanish-first Windows desktop application for qualitative data analysis (QDA) of text corpora, intended for academic research (interview analysis, thematic and content analysis, case studies, critical discourse analysis, comparative document analysis). It is not derived from any other QDA product. Identity and independence rules: `CLAUDE.md`.
+
+- **Platform and operation:** Windows desktop, one SQLite file per project, fully offline (no network code, telemetry or automatic transmission). Contract: `docs/architecture/PRIVACY_SECURITY.md`.
+- **Stack (ADR-001, accepted):** Python 3.15 only (`requires-python = ">=3.15,<3.16"`; validated runtime 3.15.2 with SQLite 3.53.4), PySide6-Essentials / shiboken6 6.12.0, `regex` 2026.9.29 for grapheme segmentation. Exact pins: `pyproject.toml`, `requirements/runtime.txt`, `requirements/dev.txt`. Runtime changes need re-validation (ADR-001 runtime amendment, ADR-004).
+- **Scope and acceptance:** `docs/product/MVP_SCOPE.md` (Tier A capabilities A1 to A15, user journeys J1 to J3, acceptance criteria in section 4). MVP acceptance requires all of Tier A; none of it has been accepted as a whole.
+
+### Implemented, from the source tree (`src/aspicioqda`), not from plans
+
+| Area | Observed state |
+|---|---|
+| Project file | Create/open/reopen; schema v2; explicit consent-based v1 to v2 migration; integrity check; verified backups; advisory lock; crash recovery (allow-listed runtimes only). **No restore function in the application** and no restore UI (`docs/architecture/DATA_MODEL.md`, `docs/evidence/a7-5/A75_CLOSEOUT.md`) |
+| Import | UTF-8 `.txt` / `.md` documents (`app/commands.py: import_text_document`; the window's dialog accepts one file at a time). **No DOCX extraction** (`source_format=docx` exists only as a stored value in the schema) |
+| Viewer, coding | Read-only document viewer, quotations from selections, code hierarchy, apply/remove coding, codebook export, coded-quotation export (Markdown, CSV, text) |
+| Organisation | Document groups and typed attributes (A7); document-list filter by group/attribute (A7.6) |
+| Retrieval (A9, partial) | Retrieval by code with/without subcodes; session-only filter by document, group and attribute; quotation context overview and **Ampliar contexto** window with exact Unicode clipboard copy (Windows); export of the shown retrieval (CSV, Markdown, text) |
+| Not found in `src/` | Memos (A8), accent-insensitive search (A10), comparative retrieval (A11), XLSX, REFI-QDA export/import, backup restore UI, delete-document command, `Ctrl+K`/`Ctrl+Q`/`Ctrl+M` shortcuts described in `docs/product/UX_WORKFLOWS.md` section 2 |
+
+Maturity: a working M1 "walking skeleton" extended through A7 and most of A9. There is no CI configuration, packaging or installer in the repository, and no public distribution is allowed before the LGPL checklist (`docs/roadmap/LGPL_COMPLIANCE_CHECKLIST.md`, ROADMAP) is complete.
+
+## 2. Architecture and integrity principles
+
+The technical definitions live in the linked documents; this is only a pointer list. Do not paraphrase them into code or tests.
+
+| Topic | Rule in one line | Authority |
+|---|---|---|
+| Modules | `ui -> interchange -> app -> (text | storage) -> domain`; Qt only in `ui`; `sqlite3` only in `storage`; `regex` only in `src/aspicioqda/text/graphemes.py`; no network modules. Enforced by import-linter (8 contracts) and the source scan in `tools/check.py` | `docs/architecture/ARCHITECTURE.md` section 2, `pyproject.toml` |
+| Mutation | Every mutation is an application command: one transaction through the single writer connection (`BEGIN IMMEDIATE`); typed errors; destructive or bulk commands take a verified backup first | `docs/architecture/ARCHITECTURE.md` section 3, ADR-004, `docs/architecture/DATA_MODEL.md` |
+| Threads | Qt widgets live on the GUI thread; **one worker thread (`ui/worker.py: SessionWorker`) owns the `ProjectSession`**. The GUI sends immutable requests and receives immutable DTO replies. Per-panel request sequences implement strict latest-request-wins | ADR-001 (architecture note), `src/aspicioqda/ui/worker.py` docstring, `docs/architecture/ARCHITECTURE.md` (Stage 6b.2, A7.4, A7.6, A9.2) |
+| Unicode | Anchors are code points, `[start, end)`, bound to a revision id and text hash; no bare integer pair crosses a module boundary; no normalization of stored text; non-representable conversions return an explicit result, never rounded; split-cluster boundaries stored exactly and flagged | `docs/architecture/UNICODE_CONTRACT.md`, ADR-002, ADR-003 |
+| Data preservation | No side-effect deletion of quotations, source bytes or memos; original bytes kept (ADR-007); revisions immutable (ADR-005) | `docs/architecture/DATA_MODEL.md` (cascade audit), ADR-005/006/007 |
+| Exports | Every import/export reports what it transformed, skipped or lost; written to a partial file then renamed, never overwriting, never into backup/recovery folders; CSV formula guard; content-bearing, so the UI says so | `docs/architecture/ARCHITECTURE.md` section 5, `docs/architecture/PRIVACY_SECURITY.md` P4/P6 |
+| Privacy | Offline; logs content-free (ids, counts, codes); no encryption at rest in the MVP (stated plainly) | `docs/architecture/PRIVACY_SECURITY.md` |
+| Fixtures | Research fixtures enter only through `docs/research-baseline/` with SHA-256 hashes; all other test data is synthetic and user-authored | `CLAUDE.md`, `docs/research-baseline/MANIFEST.sha256` |
+
+### Source-of-truth hierarchy
+
+Precedence among the project's own rules is defined by `CLAUDE.md` and is not changed here: `CLAUDE.md` itself, then accepted ADRs (an accepted ADR wins over any other text; a *Proposed* ADR is not a decision), then the one topic document per subject named in its table. This handoff adds no authority to that order. It only records which kind of source answers which kind of question:
+
+| Question | Authoritative source |
+|---|---|
+| Engineering rules, what needs the user's approval | `CLAUDE.md` |
+| Intended technical requirements and decisions | Accepted ADRs (`docs/decisions/ADR-001` to `ADR-007`; all seven are Accepted), then the topic contracts: `docs/product/MVP_SCOPE.md`, `docs/product/UX_WORKFLOWS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/architecture/DATA_MODEL.md`, `docs/architecture/UNICODE_CONTRACT.md`, `docs/architecture/PRIVACY_SECURITY.md`, `docs/roadmap/ROADMAP.md` |
+| What was verified, audited and accepted, and when (historical) | Accepted evidence records under `docs/evidence/`. They are append-style: earlier sections are kept as history when later sections correct them (for example `docs/evidence/a9-4/A94_EVIDENCE.md` sections J and K; `docs/evidence/stage-6a/STAGE6A_EVIDENCE.md` section 13) |
+| What the program actually does now | Current source code and tests |
+| Where things are and what the state was at handoff time | This handoff (navigational and historical snapshot only) |
+
+Evidence is not a requirement, and source behaviour is not a requirement either: a requirement is changed only through the documents in the second row, with the user's approval where `CLAUDE.md` demands it. If any two of these disagree (for example a topic document and the source, or a topic document and accepted evidence), **report the contradiction to the human; do not pick the convenient reading.** Section 9 lists the known ones.
+
+## 3. Verified baseline (snapshot)
+
+| Item | Value (verified when this file was written) |
+|---|---|
+| Date | 2026-11-23 |
+| Branch | `m1/a9` |
+| HEAD | `78e26e15acb9e8d8aa3a92baada90c9a3aaf323d` ("A9.4: export filtered coded-quotation retrieval") |
+| Latest accepted increment | A9.4, **accepted with explicit limitations** (`docs/evidence/a9-4/A94_EVIDENCE.md` section K) |
+| Working tree | Clean (`git status --short` empty) before this file was created |
+| Pushed? | **No evidence of a push.** Local remote-tracking refs exist only for `origin/main`, `origin/m1/stage-1`, `origin/m1/stage-2`, `origin/m1/stage-2a`; `m1/a9` has none. Checked with `git branch -r` only; no network contact was made, so the remote itself was not queried |
+| Last complete green full gate | `4cbe833` (A9.3c3.4): 3030 passed, 5 skipped, 85 `large` passed, 8 import contracts kept (`docs/evidence/a9-3c3-4/A93C34_EVIDENCE.md` section 12). **Not re-run since**; A9.3e and A9.4 have no clean single-process full-gate run (section 8) |
+
+The recorded commit is a **point-in-time reference**: the latest accepted functional baseline when this handoff was written. It is not a promise about the current HEAD, and this handoff does not predict the hash of the commit that will add it. This document will itself be committed, and later authorised commits (including documentation-only ones) will move HEAD; **that is not an error, and the handoff does not need to be changed merely because a documentation commit changed HEAD.** The accepted-increment row changes only under the maintenance policy (section 11). A new agent must always inspect the actual current state: run `git branch --show-current`, `git rev-parse HEAD` and `git status --porcelain=v1` and compare. A HEAD that has moved forward through commits the human authorised is expected; read `git log` from the recorded commit to see what changed. **Unexpected** differences (a dirty tree nobody explains, another branch, commits not accounted for, rewritten or missing history) are reported to the human before work continues. Branches `m1/stage-*`, `m1/a7`, `m1/highlight-experiment` are earlier lines of work; `m1/a9` descends from `m1/a7` (`ab8bc04`).
+
+## 4. Accepted development history
+
+**Vocabulary matters.** Evidence files use their own status words. "Implemented and verified" (the implementer's own runs) is **not** the same as "accepted". Formal acceptance below means the evidence file records an independent audit verdict and/or a human decision. A passing test is never acceptance by itself.
+
+### 4.1 Formally accepted (per evidence)
+
+| Increment | Commit | Status as recorded | Evidence | Material accepted limitations |
+|---|---|---|---|---|
+| A9.3 (a to c3.4, closed by d) | closure `56b1322` | **ACCEPT WITH EXPLICIT LIMITATIONS** (A9.3 only); 12 human-reported functional items passed | `docs/evidence/a9-3d/A93D_ACCEPTANCE.md` | Section 7 of this file (decisions A to E; NOT VERIFIED list) |
+| A9.3e Exact Unicode clipboard copy | `e5a4004` | Independent audit: **ACCEPT WITH EXPLICIT LIMITATIONS**. The file itself says final acceptance rests with the audit and the user and records no separate human acceptance statement | `docs/evidence/a9-3e/A93E_EVIDENCE.md` | Native Win32 state after a refused copy and the `mime.clear()` fallback not measured; no clean full gate; human key presses not run |
+| A9.4 Export of the shown (optionally filtered) retrieval | `78e26e1` | First audit REJECT (A94-01 to A94-05); remediated; second audit **ACCEPT WITH EXPLICIT LIMITATIONS**; owner authorised acceptance and one local commit | `docs/evidence/a9-4/A94_EVIDENCE.md` sections J, K | A94-05 wording (K.3); K.5 gaps; no XLSX |
+
+### 4.2 Implemented and verified (stage-level evidence; no separate acceptance verdict found in the evidence)
+
+| Increment(s) | Commit(s) | Summary | Evidence |
+|---|---|---|---|
+| Stage 6a / 6b / 6b.1 / 6b.2 | `1c9fcf4`, `4acf8f1`, `6347809`, `e833fb2` | Large-document validation and a navigation fix; retrieval by code and subcodes; shared fail-closed code hierarchy; strict latest-request-wins | `docs/evidence/stage-6a`, `stage-6b`, `stage-6b1`, `stage-6b2` |
+| A7.1 to A7.5 | `c1cc7ab`, `8cedbc9`, `1b77b9d`, `c148f6c`, `d97db92`, `70814e4`, `4c5dba4` | Schema v2, consent-based migration, document groups, typed attributes, integrated closeout: "A7 core complete, with documented requirement gaps" | `docs/evidence/a7-2c` to `a7-5` |
+| A7.6 | `ab8bc04` | **Documentos** navigator filter by group/attribute (closes the navigator-filter gap named in A7.5) | `docs/evidence/a7-6/A76_EVIDENCE.md` |
+| A9.1a to A9.1d | `3d4604d`, `9fb2c53`, `4ed02bd`, `ead83b6` | Pure `RetrievalFilter`, filtered retrieval at domain/app level, independent SQL oracle, large-project verification. "A9.1 complete at the domain and application layers" | `docs/evidence/a9-1a` to `a9-1d` (closeout: `docs/evidence/a9-1d/A91D_CLOSEOUT.md`) |
+| A9.2a to A9.2d | `4a1098a`, `e1ae8f9`, `218dcf8`, `4a99bdf`, `7d1372c` | Worker requests, filter dialog, panel integration, metadata-change sync, native Windows acceptance. "A9.2 is complete; A9 as a whole is NOT complete" | `docs/evidence/a9-2a` to `a9-2d` (closeout: `docs/evidence/a9-2d/A92D_CLOSEOUT.md`) |
+| A9.2e, A9.2f | `27a6e01`, `a16c113` | Compact retrieval panel; keyboard-accessible retrieval details | `docs/evidence/a9-2e`, `a9-2f` |
+| A9.3a to A9.3c3.4 | `2ae2486`, `8c97641`, `a40afc6`, `9189db9`, `b2ab6df`, `555628c`, `65b725b`, `afe0300`, `61308d4`, `f46659e`, `194f180`, `4cbe833` | Exact bounded Unicode context, revision-safe context query and worker request, preview widget and bottom stack, live preview, **Ampliar contexto** window, native acceptance, harness corrections. A9.3c3.3 has no commit or evidence file of its own (see A93D section 1) | `docs/evidence/a9-3a` to `a9-3c3-4` |
+
+Earlier milestone work (M1 Stages 1 to 5: toolchain, Unicode baseline, storage, backups, recovery, first UI slice, exports) is on `m1/stage-*` branches and in `docs/evidence/stage-4`, `docs/handoffs/STAGE5_TO_STAGE6.md` (historical handoff, not superseded in its factual parts but older than this file) and the git log. Not indexed here.
+
+## 5. Roadmap and open work
+
+The high-level plan is `docs/roadmap/ROADMAP.md` (milestones M0 to M7, no dates). It does **not** track the A-series stages, and it states **no priority order** among the open items below. Anything labelled "recommendation" is mine, not an approved decision.
+
+### 5.1 Explicitly required, unfinished (Tier A, `docs/product/MVP_SCOPE.md`)
+
+| Item | Status from source and documents |
+|---|---|
+| **A9 remainder** | A9 is **not complete and not accepted**. Documented open parts: (a) retrieval (and search) opening **as tabs over the centre area** (`docs/product/UX_WORKFLOWS.md` section 1; today the panel is the right-hand column); (b) **human-readable names in the filter summary** (the summary only counts criteria; `docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 12 items 1 and 2); (c) "the rest of the A9 acceptance" (see 5.5, it is not enumerated anywhere) |
+| A8 Memos | Not implemented in `src/`; ROADMAP M4 |
+| A10 Search (case- and accent-insensitive, KWIC) | Not implemented; ROADMAP M5. Search is also named in the centre-tab requirement |
+| A11 Comparative retrieval | Not implemented. It belongs to A11 / ROADMAP M5, **not to A9** (`docs/product/MVP_SCOPE.md` A9 status note) |
+| A12 Exports | CSV/Markdown/text exports of quotations, codebook and the shown retrieval exist. **XLSX is not implemented** (A9.4 explicitly excluded it); memo Markdown export and the **REFI-QDA text-subset export** do not exist. A12 is therefore not met |
+| A3 DOCX text extraction with omission report | Not implemented; ROADMAP M3 |
+| A1 backup restore | Backups are created and verified; there is no restore function or UI (manual procedure only, `docs/architecture/DATA_MODEL.md` section 5). A7.5 calls this a pre-existing release blocker |
+| A13, A14, A15 | Spanish UI exists but full translatability and the journey acceptance (J1 to J3 through the GUI) are not shown as done. A14/A15 are not accepted |
+
+### 5.2 Planned later milestones
+
+M6 exports/restore UI/REFI export and MVP acceptance; M7 REFI-QDA import (Tier C, high-priority optional). Tier B/C/D lists: `docs/product/MVP_SCOPE.md`. LGPL release verification before any distribution: `docs/roadmap/LGPL_COMPLIANCE_CHECKLIST.md`.
+
+### 5.3 Technical debt and known issues
+
+Section 6 (limitations). Also: no delete-document command (the future one must delete group-membership and attribute-value rows first: `docs/architecture/ARCHITECTURE.md` section 3); no CI or packaging; the ADR-001 Narrator gate for the document view is pending since M0 (`ADR-001` carried-forward items; `docs/roadmap/M0_SPIKES.md` S3).
+
+### 5.4 Optional enhancements (recorded, unscheduled)
+
+Visible "Ampliar" label (needs authorisation to revise the A9.3c2a width-allowance test); retrieval optimisation reading only quotations of documents in scope (`docs/evidence/a9-1d/A91D_CLOSEOUT.md`); automatic options refresh after `REFERENCE_NOT_FOUND` from a filtered retrieval (`docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 8); summary on its own line or wider default column.
+
+### 5.5 Undefined or ambiguous requirements
+
+- "The rest of the A9 acceptance" (`docs/product/MVP_SCOPE.md`, `docs/evidence/a9-4/A94_EVIDENCE.md` K.7) is not listed in any document. The only concrete A9 acceptance statements are the `docs/product/MVP_SCOPE.md` A9 row, the section 4.2 oracle row (covered at domain/app level by A9.1c/d), J1 step 5/6, and the NOT VERIFIED items of `docs/evidence/a9-3d/A93D_ACCEPTANCE.md`. A human must define the closing checklist.
+- Whether `Ctrl+K`, `Ctrl+Q`, `Ctrl+M` in `docs/product/UX_WORKFLOWS.md` section 2 remain contractual (`docs/evidence/a9-3d/A93D_ACCEPTANCE.md` section 7).
+- Minimum supported display (572 px minimum window height versus 544 px usable at 1024 x 576); 1280 x 720 at 100 % is only a provisional recommendation.
+- Path from a historical-revision range to the document view; behaviour on Enter for a historical-revision row is documented from source, not tested (`A93D` section 7).
+
+### 5.6 Recommendation (not an approved decision)
+
+Human-readable names in the filter summary are a small, schema-free candidate for a future increment (no increment identifier is assigned), because the requirement is explicit, it needs no new dependency or migration, and it removes a recorded limitation. It stays a **proposal until the human authorises an increment**. The centre-area tab restructure is larger and carries layout risk (`docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 13); defining the A9 closing checklist (5.5) is a documentation decision that precedes any claim that A9 is complete.
+
+## 6. Known limitations and unresolved issues
+
+Classes: **CB** confirmed bug, **AL** accepted limitation, **IU** intermittent, unknown cause, **VG** verification gap, **CF** closed finding (do not reopen without new evidence).
+
+| Class | Item | Evidence |
+|---|---|---|
+| AL (UI wording) | **A94-05 residual:** after a stale-result refusal the message "se están buscando de nuevo" may stay on screen after the refresh succeeded. Export eligibility is decided by the predicate, not the message. Deliberately not fixed | `docs/evidence/a9-4/A94_EVIDENCE.md` K.3 |
+| VG | A9.4: no native Windows run, no real `QFileDialog`, no physical keyboard or screen reader pass; no large-project timing or memory measurement of the export and its full-result comparison; no project-wide gate run on the final tree | `docs/evidence/a9-4/A94_EVIDENCE.md` K.5 |
+| VG | A9.3e: native Win32 clipboard state after a **refused** copy not read; `mime.clear()` fallback (`mime_not_exact`) has no native transfer check; human key presses and a larger native loop not run. Native fidelity of successful copies (12/12 trials) is verified for the synthetic corpus | `docs/evidence/a9-3e/A93E_EVIDENCE.md` header, E.2, G |
+| IU | **Intermittent Qt process abort** (`0xC0000409`, no traceback) in `tests/ui/test_ui_a92f_retrieval_details.py`; recorded at A9.3c2b1, A9.3c2b3 and A9.3e (A9.3c3.1 reports one in `tests/ui/test_ui_a93c1_context_worker.py`); in A9.3e it also reproduced on a pristine export of the previous HEAD (so not caused by A9.3e); not seen in A9.4 runs; **not explained, not claimed fixed**. Non-blocking unless an application crash or reproducible acceptance-critical failure is shown. If it recurs keep exit code, Windows Event Log entry and a `-X faulthandler` log | `A93D` decision E and section 7; `docs/evidence/a9-3c3/A93C3_EVIDENCE.md` section 12; `docs/evidence/a9-3e/A93E_EVIDENCE.md` section D |
+| IU | **Storage handle anomaly:** `tests/storage/test_project_lock.py::test_repeated_sessions_leak_no_handles` (`219 <= 217`) failed once in a full-gate run, passed in isolation; a different storage test (`test_locking.py ... one_owner[3]`) failed once in a storage-only run. Root cause not established. Not treated as a product defect | `docs/evidence/a9-3e/A93E_EVIDENCE.md` section D |
+| IU | Sporadic native test `test_the_resize_after_open_sequence_behaves_the_same_with_and_without_an_active_filter` (about 1 in 3 in one report, 6/6 passes later) and one unexplained failed native smoke run; treat the native smoke as strong but not perfectly deterministic | `docs/evidence/a9-3c3-4/A93C34_EVIDENCE.md` section 11; `A93D` section 7 |
+| AL | A9.3 product limitations: icon-only **Ampliar contexto** (poor discoverability); overview shows about one line of text at 1024 x 576; minimum window height 572 px | `A93D` decisions A to C; `docs/product/UX_WORKFLOWS.md` section 2 |
+| IU/AL | Realised window geometry 1278 x 714 for a 1280 x 720 request at 125 %: unexplained, non-blocking | `A93D` decision D; `A93C34` section 8 |
+| VG | **Not verified (A9.3):** screen readers (Narrator/NVDA), high-contrast, 200 % scaling, real small displays, mixed-DPI by a human, physical keypad Enter, immediate Escape after the window opens, byte-integrity of the human walkthrough project (no SHA-256 baseline), whole-directory native `tests/ui` run after A9.3c3.4 | `A93D` section 6 |
+| VG | ADR-001 Narrator readability gate for the document view and carried-forward accessibility items: pending, no accessibility acceptance is claimed anywhere | ADR-001; `docs/product/UX_WORKFLOWS.md` section 6 |
+| AL (UX) | A filtered retrieval that meets `REFERENCE_NOT_FOUND` fails closed and does not refresh the filter options (the navigator filter does); filter summary and counts line are cut or wrap at default widths | `docs/evidence/a9-2d/A92D_CLOSEOUT.md` sections 8, 12 |
+| AL | A9 retrieval loads every candidate quotation of the code before filtering (cost follows the unfiltered result); not optimised | `docs/architecture/ARCHITECTURE.md` section 3 (A9.1), `docs/evidence/a9-1d/A91D_CLOSEOUT.md` |
+| AL | Grapheme segmentation follows the pinned `regex` library (Unicode 18 data with GB9c in its Unicode 17 form); conformance to Unicode 18 UAX #29 is not claimed | `docs/architecture/UNICODE_CONTRACT.md` section 5, `docs/evidence/a9-3a/A93A_EVIDENCE.md` |
+| VG | G1 shrink-then-grow window finding and a +1 px minimum-height shift on group rename: pre-existing, untouched | `docs/evidence/a7-5/A75_CLOSEOUT.md`; `docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 12 item 4 |
+| CF | A94-01 to A94-04 (superseded export, incomplete staleness comparison, export enabled during refresh, CSV filter traceability): resolved and confirmed by the second audit | `docs/evidence/a9-4/A94_EVIDENCE.md` K.1 |
+| CF | Stage 6a navigation defect (late targets outside the viewport) fixed in `1c9fcf4`; Stage 6b stale-display defect fixed in 6b.2; A9.3c3.2 modal-focus and header-width defects fixed; A9.3e eager `PositionMap` regression fixed before commit; invalid native test assumptions corrected in A9.3c3.4 (no acceptance condition weakened) | respective evidence files |
+
+Under the recorded acceptance decisions, the evidence reports **no confirmed acceptance-blocking correctness defect** open in A9.3 or A9.4. That is not a claim that everything is fixed: A94-05 (a confirmed, nonblocking user-interface wording issue) is an accepted, unresolved limitation, and the intermittent, unexplained and unverified items above remain open. This list is a selection, not a log of every minor finding.
+
+## 7. Development workflow
+
+The workflow is human-controlled, incremental and provider-independent. Any capable agent may implement or audit; none is technically required. The auditor should be a different session or model than the implementer (historically an independent OpenAI Codex session played that role; nothing in the repository depends on it).
+
+1. Inspect the real Git state and the applicable requirements and ADRs.
+2. Select **one explicitly authorised** increment and state its acceptance criteria and failure cases.
+3. Implement within the bounded scope. For bugs, write the failing test first where practical; include Unicode fixtures for anything touching text or offsets.
+4. Run focused and relevant regression tests, formatter, linter, type checks and import contracts (section 8). Report exactly what ran, what failed and what did not run.
+5. Preserve evidence (a `docs/evidence/<stage>/` record with baseline, commands, results, limitations) and do not overstate it.
+6. Leave the implementation **uncommitted**.
+7. Request an independent audit.
+8. Correct confirmed findings; record rejected or partially resolved findings honestly (see A9.4 sections J and K).
+9. Obtain an independent re-audit when the first verdict was REJECT or the changes were substantial.
+10. Obtain the human's acceptance decision (with explicit limitations when applicable).
+11. Make a local commit only when the human authorises it.
+12. After acceptance, update this handoff, the status notes in `docs/product/MVP_SCOPE.md`/`docs/product/UX_WORKFLOWS.md`/`docs/architecture/ARCHITECTURE.md` (with authorisation) and the roadmap status.
+
+**Authorisation required** (`CLAUDE.md` "Ask the user before", plus the working practice above): commits, pushes, merges, branch changes, any dependency (state licence and any network I/O), ADR or MVP-scope change, destructive or irreversible schema migration, any network feature, initialising or restructuring the repository, publishing anything, and any scope expansion. Never open or modify real research data; use synthetic data only.
+
+## 8. Verification and test strategy
+
+| Need | Where |
+|---|---|
+| Quality gate (the one command) | `.venv\Scripts\python.exe -I tools\check.py` runs: source scan, research-baseline manifest, `ruff format --check`, `ruff check`, `mypy` (strict), import-linter, `pytest -m "not large"`, `pytest -m large`. It refuses to run outside the repository's Python 3.15 venv or without `-I`. Read `tools/check.py` rather than this table for exact steps |
+| Test layout | `tests/unit`, `tests/storage` (includes fault, recovery, migration), `tests/app` (includes SQL-oracle and golden tests), `tests/ui` (Qt), `tests/meta` (layering, source scan, typing policy), `tests/regression` (baseline fixtures, grapheme oracle); `large` marker = the ~1.9 M code point synthetic project (`tools/large_corpus.py`, `tools/large_project.py`) |
+| Running a subset | `.venv\Scripts\python.exe -I -m pytest <path>`; pytest options are in `pyproject.toml` (`--strict-markers`, `xfail_strict`, `testpaths`) |
+| UI test conventions | `tests/ui/conftest.py`: headless `offscreen` Qt by default; native Windows only by starting a **fresh** pytest process with `ASPICIOQDA_UI_TEST_PLATFORM=windows`. Synthetic projects under `tmp_path`; windows closed after each test; replies can be held to test freshness (the `Held` pattern) |
+| Native acceptance tools (not in the gate; need a visible desktop) | `tools/gui_smoke_a92d.py`, `tools/gui_geometry_a92d.py`, `tools/gui_smoke_*.py`, `tools/gui_geometry_probe.py`; native clipboard probe `tests/ui/a93e_native_clipboard_probe.py` (replaces the user's clipboard; needs `ASPICIOQDA_A93E_NATIVE_CLIPBOARD=1` and explicit authorisation) |
+| Benchmarks and oracles | `tools/*benchmark*.py`, `tools/retrieval_smoke.py`; independent read-only `sqlite3` oracles live inside the tests, not in production code |
+| Fixtures | Synthetic only. Research-derived fixtures: `docs/research-baseline/` (`docs/research-baseline/MANIFEST.sha256`, `docs/research-baseline/PROVENANCE.md`; hashes checked by the gate) |
+| Evidence records | `docs/evidence/<stage>/`; the acceptance criteria and regression expectations are in `docs/product/MVP_SCOPE.md` section 4 and in each evidence file's criteria table |
+| Start the application | `.venv\Scripts\python.exe -m aspicioqda.ui` |
+| Environment | `.venv` (Python 3.15.2) is not committed. Offline install from a local wheelhouse with hash pins: see the header of `requirements/dev.txt`. Do not add dependencies without authorisation |
+
+**Executed versus reported.** Every test count in this file and in the evidence is a number someone reported at a given commit. Treat it as a claim, not a fact about the current tree. Evidence files distinguish "run by the implementer", "run by the auditor" and "not run"; A9.4 K.4 says the auditor's own pytest execution is not claimed. To know the present state, run the relevant commands and read the output.
+
+**History to know.** The full gate was green at `4cbe833` and in earlier stages; since then it has not completed cleanly in one process (A9.3e: a regression, which was fixed; the intermittent a92f abort; the storage anomaly). A9.4 relied on targeted suites (1821 passed, `-m "not large"`). Do not rerun thousands of tests for a documentation-only or trivial UI change: run the focused files and the static checks, and run the full gate when an increment changes behaviour broadly or when an acceptance record needs one. If the full gate fails, keep the raw log, bound the investigation and report; do not hide a failure by rerunning until green.
+
+## 9. Documentation discrepancies register
+
+D1 to D3 were confirmed stale and **corrected in the same uncommitted documentation change that finalises this handoff** (minimal status edits, no change of requirements or scope; ADR-001 and every evidence file untouched). Their original description is kept so the reason for the edit stays visible. Once that change is committed, a reader should confirm with `git log -- docs/architecture/ARCHITECTURE.md docs/product/UX_WORKFLOWS.md`. D4 and D5 are **unresolved** and need a human decision; D6 and D7 are historical evidence and are not to be edited.
+
+| # | Where | Discrepancy | Authority to follow |
+|---|---|---|---|
+| D1 **(corrected)** | `docs/architecture/ARCHITECTURE.md` section 3: the A9.1 bullet ("the quotation context preview, centre-area tabs and the rest of A9 are **not** implemented") and the A9.2 "Not implemented" bullet (lists "The quotation **context preview**") | **Stale.** The context preview, **Ampliar contexto** and navigation are implemented and accepted with limitations. `docs/architecture/ARCHITECTURE.md` does not describe the A9.3 modules (`src/aspicioqda/app/context.py`, `src/aspicioqda/text/context.py`, `src/aspicioqda/ui/context_preview.py`, `src/aspicioqda/ui/context_dialog.py`) at all | `docs/product/MVP_SCOPE.md` A9 status note, `docs/evidence/a9-3d/A93D_ACCEPTANCE.md`, source. The A9.4 closure (K.7) updated only the export sentences — **Correction:** the A9.1 bullet no longer says the preview is unimplemented; the "Not implemented" bullet lists only the centre-area tabs, comparative retrieval and the summary names; a new Quotation context (A9.3) bullet describes the accepted functionality. A9 is still not marked complete. |
+| D2 **(corrected)** | `docs/product/UX_WORKFLOWS.md` section 2, the A9.4 paragraph header: "implemented, awaiting independent audit" | **Stale.** A9.4 was accepted with explicit limitations after the second audit | `docs/evidence/a9-4/A94_EVIDENCE.md` section K — **Correction:** the paragraph now says implemented and accepted with explicit limitations and cites `docs/evidence/a9-4/A94_EVIDENCE.md` section K. |
+| D3 **(corrected)** | `docs/architecture/ARCHITECTURE.md` line 3: "Language and toolkit are **open** (ADR-001). Everything here is stack-neutral." | **Stale.** ADR-001 was accepted on 2026-11-03, and the document itself already relies on the accepted stack (Qt-free layer contracts, the native Windows Qt platform, the session worker) | ADR-001 — **Correction:** the status line now records that ADR-001 decided language and toolkit (accepted 2026-11-03; runtime amendment 2026-11-04). |
+| D4 **(unresolved)** | `docs/roadmap/ROADMAP.md` | Does not mention the A-series stages used everywhere else; it still says M1 needs separate authorisation and that the production repository is not initialised, while M1 and later work are done; A7/A9 content sits under roadmap M3/M5 while branches are named `m1/*` | Evidence files and git history for status; ROADMAP for intended milestone content. A human should decide how stage status is tracked |
+| D5 **(unresolved)** | `docs/product/UX_WORKFLOWS.md` section 2: `Ctrl+K`, `Ctrl+Q`, `Ctrl+M` | Described as core interactions; `src/aspicioqda/ui` registers none of them (it registers `Alt+Return`/`Alt+Enter` and Escape). Unresolved since A9.3d | `docs/evidence/a9-3d/A93D_ACCEPTANCE.md` section 7 (researcher's decision pending) |
+| D6 | `docs/evidence/a7-5/A75_CLOSEOUT.md` | Says the navigator filter is not implemented | Superseded by A7.6 (`ab8bc04`); the evidence is history, do not edit |
+| D7 | `docs/evidence/a9-4/A94_EVIDENCE.md` sections A to I | Say "awaiting audit" and that `docs/product/MVP_SCOPE.md`/`docs/architecture/ARCHITECTURE.md` still list the export as open | Corrected by section K and J.7 in the same file; read the file bottom-up |
+
+Possible further contradictions were checked only by targeted reading (statuses of the evidence index, source tree versus scope). A full cross-document audit has not been done.
+
+## 10. Safe resumption procedure
+
+1. Read `CLAUDE.md`. No `AGENTS.md` exists at this baseline.
+2. Read this handoff.
+3. Verify branch, HEAD and status (`git branch --show-current`, `git rev-parse HEAD`, `git status --porcelain=v1`, `git log --oneline -10`). Compare with section 3 and report differences before anything else.
+4. Read `docs/roadmap/ROADMAP.md`, `docs/product/MVP_SCOPE.md` and the contracts relevant to the task (`docs/architecture/UNICODE_CONTRACT.md`, `docs/architecture/DATA_MODEL.md`, `docs/architecture/PRIVACY_SECURITY.md`, `docs/architecture/ARCHITECTURE.md`; the unresolved items D4 and D5 in section 9 affect the roadmap and the shortcut list).
+5. Read the evidence of the last accepted increment (`docs/evidence/a9-4/A94_EVIDENCE.md`, bottom first) and of the area you will touch.
+6. Identify the next **authorised** task. If none is stated, ask; section 5.6 is a recommendation, not authorisation.
+7. Confirm the scope and acceptance criteria with the human before editing.
+8. Touch only files the task needs; do not change unrelated files, ADRs, scope, schemas or dependencies.
+9. Never modify, open or migrate real user project data; use synthetic projects under a scratch folder. Back up and consent rules for migrations apply (`docs/architecture/ARCHITECTURE.md` section 3).
+10. Report any discrepancy, failing check or unverifiable claim before continuing.
+
+Example initial prompt (provider-neutral):
+
+> You are resuming AspicioQDA from the repository only. Read `CLAUDE.md` and `docs/development/PROJECT_HANDOFF.md`. Verify the Git branch, HEAD and working tree and tell me if they differ from the handoff snapshot. Then summarise, in under 15 lines, the last accepted increment and the open A9 work as the documents state them. Do not edit, commit or run long test suites yet. Wait for me to name the next increment, its scope and acceptance criteria.
+
+## 11. Handoff maintenance policy
+
+Update this file (as its own authorised documentation change) when:
+
+- an increment is **formally accepted** (update sections 3, 4, 5, 6, and the resumption pointers);
+- a **material roadmap or scope decision** is made (for example the A9 closing checklist, the next increment's priority);
+- a **major architectural change** lands (module boundaries, threading, persistence, schema version, runtime or dependency change);
+- a **material limitation is discovered or resolved**, including a change in the intermittent-failure picture;
+- a discrepancy in section 9 is corrected (mark it corrected, with the commit).
+
+Do not update the accepted baseline because uncommitted work exists, because an increment is awaiting audit, or because a test passed. Do not delete historical acceptance outcomes: add a new row or a dated note instead. Keep it compact: link to evidence rather than copying logs or test counts, and re-verify every path and commit hash you add.
