@@ -1,0 +1,68 @@
+"""Disposable lifetime harness (outside the repo). One process = one trial. argv: mode scenario"""
+import faulthandler, gc, json, os, sys
+faulthandler.enable()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QVBoxLayout
+from aspicioqda.domain.ids import RevisionId, new_id
+from aspicioqda.text.errors import PositionError
+from aspicioqda.text.positions import PositionMap
+from aspicioqda.domain.offsets import Utf16Unit
+
+mode, scenario = sys.argv[1], sys.argv[2]
+SRC1 = "a\u00a0b\u2028c\U0001F600d\u00a0e\nf\u2029g"
+SRC2 = "\U0001F468\u200d\U0001F469 x\u00a0\u00a0y \U0001F1EA\U0001F1F8 cafe\u0301"
+
+class A2(QPlainTextEdit):
+    _map = None; _src = None; fail = False
+    def bind_source(self, s):
+        self._src = s; self._map = PositionMap(s, RevisionId(new_id()))
+    def _exact(self):
+        if self.fail or self._map is None: return None
+        c = self.textCursor(); a, b = c.selectionStart(), c.selectionEnd()
+        if a == b or self.document().characterCount() - 1 != self._map.u16_length: return None
+        try:
+            return self._src[self._map.to_cp(Utf16Unit(a)):self._map.to_cp(Utf16Unit(b))]
+        except PositionError:
+            return None
+    def createMimeDataFromSelection(self):
+        exact = self._exact()
+        if exact is None: return None
+        mime = super().createMimeDataFromSelection()
+        if mime is None: return None
+        mime.text()  # first retrieval materialises Qt's lazy formats; setText before it would be overwritten
+        mime.setText(exact)
+        if mime.text() != exact:
+            mime.clear(); return mime
+        return mime
+
+app = QApplication([])
+Cls = A2 if mode == "a2" else QPlainTextEdit
+dlg = QDialog(); lay = QVBoxLayout(dlg)
+def make(src):
+    w = Cls(); w.setReadOnly(True)
+    w.document().setUndoRedoEnabled(False)
+    QTextCursor(w.document()).insertText(src)
+    if mode == "a2": w.bind_source(src)
+    return w
+w = make(SRC1); lay.addWidget(w); dlg.show(); app.processEvents()
+def select(w, a, b):
+    c = w.textCursor(); c.setPosition(a); c.setPosition(b, QTextCursor.MoveMode.KeepAnchor); w.setTextCursor(c)
+cb = app.clipboard()
+obs = {"mode": mode, "scenario": scenario}
+EXPECT = {"copy1": SRC1[:6], "copy2": SRC2}
+def snap(label):
+    md = cb.mimeData()
+    obs[label] = None if md is None else {"formats": md.formats(), "text": md.text(), "html_nbsp": " " in md.html() or "&nbsp;" in md.html(), "exact": md.text() == EXPECT.get(label)}
+select(w, 0, 7); w.copy(); gc.collect(); app.processEvents(); snap("copy1")
+if scenario == "L3":
+    w.document().clear(); QTextCursor(w.document()).insertText(SRC2)
+    if mode == "a2": w.bind_source(SRC2)
+    select(w, 0, w.document().characterCount() - 1); w.copy(); gc.collect(); app.processEvents(); snap("copy2")
+if scenario == "LF" and mode == "a2":
+    cb.setText("STALE"); w.fail = True; select(w, 0, 3); w.copy(); gc.collect(); app.processEvents(); snap("failcopy")
+if scenario in ("L2",):
+    dlg.close(); dlg.deleteLater(); app.sendPostedEvents(None, QEvent.Type.DeferredDelete); app.processEvents(); gc.collect()
+    snap("after_destroy")
+print(json.dumps(obs, ensure_ascii=True)); sys.stdout.flush()

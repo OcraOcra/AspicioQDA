@@ -1,0 +1,14 @@
+import json, subprocess, sys, time
+PY = r"C:\Users\marco\Projects\AspicioQDA\.venv\Scripts\python.exe"
+scen = sys.argv[1].split(","); modes = sys.argv[2].split(","); n = int(sys.argv[3]); out = sys.argv[4]
+with open(out, "a", encoding="utf-8") as f:
+    for mode in modes:
+        for s in scen:
+            for i in range(n):
+                t = time.time()
+                try:
+                    p = subprocess.run([PY, "-I", "-B", "-X", "faulthandler", "harness.py", mode, s], capture_output=True, text=True, timeout=60, encoding="utf-8")
+                    rec = dict(mode=mode, scenario=s, trial=i, exit=p.returncode, stdout=p.stdout.strip(), stderr=p.stderr.strip(), secs=round(time.time()-t, 2))
+                except subprocess.TimeoutExpired as e:
+                    rec = dict(mode=mode, scenario=s, trial=i, exit="TIMEOUT", stdout="", stderr=str(e), secs=60)
+                f.write(json.dumps(rec) + "\n")

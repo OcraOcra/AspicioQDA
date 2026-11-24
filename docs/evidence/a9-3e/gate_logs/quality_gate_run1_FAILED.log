@@ -1,0 +1,350 @@
+== source scan
+no forbidden patterns
+== research baseline
+manifest complete; every hash matches
+== ruff format
+266 files already formatted
+== ruff check
+All checks passed!
+== mypy
+Success: no issues found in 198 source files
+== import-linter
+
+---------
+Contracts
+---------
+
+Analyzed 99 files, 527 dependencies.
+------------------------------------
+
+Layers: ui -> interchange -> app -> (text | storage) -> domain KEPT
+Domain, text, storage, app and interchange are Qt-free KEPT
+Only the text module uses regex (grapheme segmentation, ADR-001) KEPT
+Only the storage module uses sqlite3 (ADR-004, ARCHITECTURE section 2) KEPT
+App, interchange and UI use only the public storage API (project_file, repo, 
+integrity) KEPT
+App, interchange and UI never use storage file-system internals (fsops, 
+recovery_marker, location) KEPT
+No network modules anywhere (PRIVACY_SECURITY P1) KEPT
+No LLM or AI framework anywhere (ADR-001) KEPT
+
+Contracts: 8 kept, 0 broken.
+== pytest
+============================= test session starts =============================
+platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\Users\marco\Projects\AspicioQDA
+configfile: pyproject.toml
+testpaths: tests
+plugins: hypothesis-6.170.14
+collected 3166 items / 85 deselected / 3081 selected
+
+tests\app\test_a7_integration.py .............................           [  0%]
+tests\app\test_app_a91a_goldens.py ..................................... [  2%]
+....................                                                     [  2%]
+tests\app\test_app_a92a_filter_options.py ............                   [  3%]
+tests\app\test_app_attributes.py ....................................... [  4%]
+..................................................                       [  6%]
+tests\app\test_app_code_tree_integrity.py .............                  [  6%]
+tests\app\test_app_codebook.py ...................                       [  7%]
+tests\app\test_app_codebook_export.py .................                  [  7%]
+tests\app\test_app_coding_removal.py ............                        [  8%]
+tests\app\test_app_commands.py .........................                 [  8%]
+tests\app\test_app_document_filters.py ................................. [  9%]
+.....                                                                    [ 10%]
+tests\app\test_app_document_filters_reader.py ........                   [ 10%]
+tests\app\test_app_exports.py ..........................                 [ 11%]
+tests\app\test_app_groups.py .......................................     [ 12%]
+tests\app\test_app_migration.py .......................                  [ 13%]
+tests\app\test_app_quotation_context.py ................................ [ 14%]
+....................                                                     [ 14%]
+tests\app\test_app_retrieval.py ...............................          [ 15%]
+tests\app\test_app_retrieval_filters.py .....
+A9.1c campaign seed=20261111 coverage={'combinations': 420, 'results_non_empty': 222, 'results_empty': 198, 'subcodes_on': 208, 'subcodes_off': 212, 'document_subset': 184, 'groups_selected': 165, 'overlapping_groups_selected': 126, 'attribute_conditions': 288, 'two_or_more_attribute_conditions': 115, 'documents_and_groups_and_attributes': 52, 'missing_selected': 140, 'boolean_false_selected': 39, 'boolean_true_selected': 43, 'decimal_selected': 116, 'date_selected': 109, 'nfc_selected': 42, 'nfd_selected': 39, 'whitespace_text_selected': 59, 'zero_occurrence_value_selected': 159, 'a_quotation_with_several_matching_codings': 23, 'subcode_only_results': 35, 'filter_removed_something': 344, 'a_document_in_scope_without_results': 234}
+........................... [ 16%]
+..........                                                               [ 17%]
+tests\app\test_app_session.py ........................                   [ 18%]
+tests\app\test_app_stage52.py ........                                   [ 18%]
+tests\meta\test_environment.py ....                                      [ 18%]
+tests\meta\test_large_corpus.py ............                             [ 18%]
+tests\meta\test_layering.py .                                            [ 18%]
+tests\meta\test_research_baseline.py .........................           [ 19%]
+tests\meta\test_source_scan.py ..........                                [ 19%]
+tests\meta\test_typing_negative.py .                                     [ 20%]
+tests\meta\test_typing_policy.py ...                                     [ 20%]
+tests\regression\test_baseline_fixtures.py ............................. [ 21%]
+........                                                                 [ 21%]
+tests\regression\test_grapheme_oracle.py ..                              [ 21%]
+tests\storage\test_backup.py .........................................   [ 22%]
+tests\storage\test_connection.py ....................................... [ 23%]
+........................................                                 [ 25%]
+tests\storage\test_fault_harness.py .........                            [ 25%]
+tests\storage\test_fsops.py ..........                                   [ 25%]
+tests\storage\test_header.py .................................           [ 26%]
+tests\storage\test_integrity.py ........................................ [ 28%]
+............................                                             [ 29%]
+tests\storage\test_location.py .........................s....            [ 30%]
+tests\storage\test_locking.py ..............................s........... [ 31%]
+.................                                                        [ 32%]
+tests\storage\test_migrations.py ....................................... [ 33%]
+......................................................                   [ 35%]
+tests\storage\test_project_file.py ..................................... [ 36%]
+...................................                                      [ 37%]
+tests\storage\test_project_lock.py .......................F........      [ 38%]
+tests\storage\test_recovery.py ......................................... [ 39%]
+........................................................................ [ 42%]
+..........                                                               [ 42%]
+tests\storage\test_repo.py ...................................           [ 43%]
+tests\storage\test_repo_attributes.py ........                           [ 43%]
+tests\storage\test_repo_document_filters.py ............                 [ 44%]
+tests\storage\test_repo_groups.py ........                               [ 44%]
+tests\storage\test_schema.py ........................................... [ 45%]
+........................................................                 [ 47%]
+tests\storage\test_schema_v2.py ........................................ [ 49%]
+.....                                                                    [ 49%]
+tests\storage\test_sqlite_errors.py ...........................          [ 50%]
+tests\storage\test_transaction.py ...................................... [ 51%]
+...                                                                      [ 51%]
+tests\ui\test_ui_a76_geometry.py .............                           [ 51%]
+tests\ui\test_ui_a7_geometry.py ........                                 [ 52%]
+tests\ui\test_ui_a7_integration.py ...........                           [ 52%]
+tests\ui\test_ui_a92a_worker.py .............                            [ 52%]
+tests\ui\test_ui_a92b_retrieval_filter_dialog.py ....................... [ 53%]
+.........                                                                [ 53%]
+tests\ui\test_ui_a92c1_retrieval_filter.py ............................. [ 54%]
+.......................                                                  [ 55%]
+tests\ui\test_ui_a92c2_retrieval_sync.py ............................... [ 56%]
+.............                                                            [ 56%]
+tests\ui\test_ui_a92d_reference_policy.py ....                           [ 57%]
+tests\ui\test_ui_a92e_retrieval_compact.py ................              [ 57%]
+tests\ui\test_ui_a92f_retrieval_details.py ............................. [ 58%]
+                                                                         [ 58%]
+tests\ui\test_ui_a93c1_context_worker.py ............................... [ 59%]
+...                                                                      [ 59%]
+tests\ui\test_ui_a93c2a_context_preview.py ............................. [ 60%]
+.................................................                        [ 62%]
+tests\ui\test_ui_a93c2b1_context_stack.py .............................. [ 63%]
+....                                                                     [ 63%]
+tests\ui\test_ui_a93c2b2_live_context.py ............................... [ 64%]
+................................................                         [ 65%]
+tests\ui\test_ui_a93c2b3_expanded_context.py ......F.................... [ 66%]
+.......................................                                  [ 68%]
+tests\ui\test_ui_a93c32_modal_focus.py ....................ss            [ 68%]
+tests\ui\test_ui_a93c3_geometry.py .......s....                          [ 69%]
+tests\ui\test_ui_a93c3_journey.py ..........................             [ 69%]
+tests\ui\test_ui_a93e_exact_copy.py .................................... [ 71%]
+..........                                                               [ 71%]
+tests\ui\test_ui_attributes.py ..................................        [ 72%]
+tests\ui\test_ui_bridge.py .............                                 [ 72%]
+tests\ui\test_ui_code_tree_integrity.py ...................              [ 73%]
+tests\ui\test_ui_codebook.py ........                                    [ 73%]
+tests\ui\test_ui_codebook_export.py ....                                 [ 74%]
+tests\ui\test_ui_coding_navigation.py ............                       [ 74%]
+tests\ui\test_ui_document_filter_dialog.py ..........                    [ 74%]
+tests\ui\test_ui_document_filters.py ................................    [ 75%]
+tests\ui\test_ui_export.py .......                                       [ 75%]
+tests\ui\test_ui_groups.py ........................                      [ 76%]
+tests\ui\test_ui_interaction.py ............                             [ 77%]
+tests\ui\test_ui_migration.py ...............                            [ 77%]
+tests\ui\test_ui_navigation_visibility.py .....                          [ 77%]
+tests\ui\test_ui_retrieval.py ...........                                [ 78%]
+tests\ui\test_ui_window.py ........                                      [ 78%]
+tests\unit\test_attribute_values.py .................................... [ 79%]
+........................................................................ [ 81%]
+............                                                             [ 82%]
+tests\unit\test_canonical.py ........................................... [ 83%]
+......................................                                   [ 84%]
+tests\unit\test_context_window.py ...................................... [ 86%]
+.......................................                                  [ 87%]
+tests\unit\test_digests.py ...                                           [ 87%]
+tests\unit\test_document_filter.py ..................................... [ 88%]
+...........................                                              [ 89%]
+tests\unit\test_entity_records.py ...................................... [ 90%]
+...........                                                              [ 91%]
+tests\unit\test_errors.py ..........................                     [ 92%]
+tests\unit\test_graphemes.py ........................................... [ 93%]
+............                                                             [ 93%]
+tests\unit\test_hashing.py ....                                          [ 93%]
+tests\unit\test_ids.py ...........                                       [ 94%]
+tests\unit\test_offsets.py .............                                 [ 94%]
+tests\unit\test_positions.py ........................................... [ 96%]
+..........                                                               [ 96%]
+tests\unit\test_records.py ...................................           [ 97%]
+tests\unit\test_retrieval_filter.py .................................... [ 98%]
+......................................                                   [100%]
+
+================================== FAILURES ===================================
+___________________ test_repeated_sessions_leak_no_handles ____________________
+
+project = WindowsPath('C:/Users/marco/AppData/Local/Temp/pytest-of-marco/pytest-993/test_repeated_sessions_leak_no0/Caso reservado Hospital San Juan/proyecto.aspicio')
+
+    def test_repeated_sessions_leak_no_handles(project: Path) -> None:
+        with acquire_project_lock(project, retry_seconds=0) as lock:
+            open_project(project, lock=lock).close()
+        before = handle_count()
+        for _ in range(20):
+            with acquire_project_lock(project, retry_seconds=0) as lock:
+                store = open_project(project, lock=lock)
+                with store.read() as read:
+                    read.query("SELECT 1")
+                store.close()
+>       assert handle_count() <= before
+E       assert 219 <= 217
+E        +  where 219 = handle_count()
+
+tests\storage\test_project_lock.py:410: AssertionError
+____ test_opening_the_dialog_issues_no_request_no_read_and_changes_nothing ____
+
+env = <tests.ui.test_ui_a93c2b2_live_context.Env object at 0x0000012C2E0103D0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000012C2E012350>
+
+    def test_opening_the_dialog_issues_no_request_no_read_and_changes_nothing(
+        env: Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import aspicioqda.app.context as app_context
+        import aspicioqda.storage.repo as repo
+        import aspicioqda.text.context as text_context
+    
+        w = env.window
+        env.open_preview("big")
+        probe = Probe(w)
+        submitted: list[object] = []
+        real_submit = w._submit
+    
+        def spying_submit(request: Any, on_success: Any, on_error: Any = None) -> int | None:
+            submitted.append(request)
+            return real_submit(request, on_success, on_error)
+    
+        w._submit = spying_submit  # type: ignore[method-assign]
+    
+        def forbidden(*_a: Any, **_k: Any) -> None:
+            raise AssertionError("the dialog must not read, query or recompute anything")
+    
+        for module, name in (
+            (app_context, "quotation_context"),
+            (repo, "get_quotation"),
+            (repo, "get_revision"),
+            (repo, "get_current_revision_seq"),
+            (text_context, "context_window"),
+        ):
+            monkeypatch.setattr(module, name, forbidden)
+        monkeypatch.setattr(hashlib, "sha256", forbidden)
+        path = env.built.path
+        names = sorted(p.name for p in path.parent.iterdir())
+        bytes_before = path.read_bytes()
+        selected, row = env.selected(), env.coded.currentRow()
+        page, request_log = w.bottom_stack.currentWidget(), list(w.request_log)
+        geometry_before = geometry(w)
+        state_before = (w.documents.currentRow(), w._target, env.preview.state, env.preview.source_text())
+        modal = expand(env)
+        env.idle()
+>       assert modal.opened == 1
+E       assert 0 == 1
+E        +  where 0 = <tests.ui.test_ui_a93c2b3_expanded_context.Modal object at 0x0000012C2E2355B0>.opened
+
+tests\ui\test_ui_a93c2b3_expanded_context.py:313: AssertionError
+---------------------------- Captured stderr call -----------------------------
+Traceback (most recent call last):
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\ui\main_window.py", line 3235, in expand_context
+    dialog = ContextDialog(self, shown.context, name, can_navigate=self._can_go_to_context(shown.context))
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\ui\context_dialog.py", line 100, in __init__
+    self.reader = ContextPreview(self)  # dialog-owned: the overview in the window is never moved or shared
+                  ~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\ui\context_preview.py", line 321, in __init__
+    self.show_empty()
+    ~~~~~~~~~~~~~~~^^
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\ui\context_preview.py", line 331, in show_empty
+    self._show_message(ContextPreviewState.EMPTY, EMPTY_TEXT, BODY_ACCESSIBLE_EMPTY)
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\ui\context_preview.py", line 428, in _show_message
+    self.body.bind_source(text)  # the fixed sentence is copied exactly too
+    ~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\ui\context_preview.py", line 165, in bind_source
+    self._positions = PositionMap(source, RevisionId(new_id()))
+                      ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\text\positions.py", line 44, in __init__
+    object.__setattr__(self, "text_sha256", sha256_text(text))
+                                            ~~~~~~~~~~~^^^^^^
+  File "C:\Users\marco\Projects\AspicioQDA\src\aspicioqda\domain\digests.py", line 18, in sha256_text
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\marco\Projects\AspicioQDA\tests\ui\test_ui_a93c2b3_expanded_context.py", line 293, in forbidden
+    raise AssertionError("the dialog must not read, query or recompute anything")
+AssertionError: the dialog must not read, query or recompute anything
+=========================== short test summary info ===========================
+SKIPPED [1] tests\storage\test_location.py:285: creating symbolic links needs a privilege this account does not have
+SKIPPED [1] tests\storage\test_locking.py:392: creating symbolic links needs a privilege this account does not have
+SKIPPED [1] tests\ui\test_ui_a93c32_modal_focus.py:329: the focus is only restored by the native platform
+SKIPPED [1] tests\ui\test_ui_a93c32_modal_focus.py:348: the focus is only restored by the native platform
+SKIPPED [1] tests\ui\test_ui_a93c3_geometry.py:289: native Windows only (ASPICIOQDA_UI_TEST_PLATFORM=windows)
+FAILED tests/storage/test_project_lock.py::test_repeated_sessions_leak_no_handles
+FAILED tests/ui/test_ui_a93c2b3_expanded_context.py::test_opening_the_dialog_issues_no_request_no_read_and_changes_nothing
+==== 2 failed, 3074 passed, 5 skipped, 85 deselected in 718.72s (0:11:58) =====
+== pytest large
+============================= test session starts =============================
+platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\Users\marco\Projects\AspicioQDA
+configfile: pyproject.toml
+testpaths: tests
+plugins: hypothesis-6.170.14
+collected 3166 items / 3081 deselected / 85 selected
+
+tests\app\test_app_large_document.py ................                    [ 18%]
+tests\app\test_app_quotation_context_large.py ....                       [ 23%]
+tests\app\test_app_retrieval_filters_large.py 
+A9.1d world pinned: {'document': 300, 'document_group': 40, 'document_group_member': 2400, 'attribute': 21, 'document_attribute_value': 4484, 'code': 26, 'quotation': 5404, 'coding': 5890}, on the three large documents: 5404
+
+A9.1d world dispersed: {'document': 300, 'document_group': 40, 'document_group_member': 2400, 'attribute': 21, 'document_attribute_value': 4484, 'code': 26, 'quotation': 5714, 'coding': 6513}, on the three large documents: 5404
+.
+A9.1d directed pinned: 30 cases x 4 codes, 78 non-empty results
+
+A9.1d directed dispersed: 33 cases x 4 codes, 108 non-empty results
+.
+A9.1d campaign pinned seed=20261113 coverage={'a_document_in_scope_without_results': 55, 'attribute_only': 8, 'blank_text_selected': 7, 'boolean_false_selected': 5, 'boolean_true_selected': 6, 'candidates_cross_a_chunk': 4, 'combinations': 70, 'combined_three_dimensions': 6, 'combined_two_dimensions': 35, 'date_selected': 10, 'decimal_selected': 12, 'document_only': 7, 'filter_removed_something': 54, 'group_only': 9, 'highly_restrictive_documents': 20, 'missing_selected': 16, 'nfc_text_selected': 6, 'nfd_text_selected': 4, 'overlapping_groups_selected': 27, 'results_empty': 39, 'results_from_dispersed_documents': 0, 'results_non_empty': 31, 'returned_cross_a_chunk': 1, 'returned_inside_one_chunk_of_many_candidates': 0, 'several_matching_codings_on_a_quotation': 1, 'subcode_only_results': 1, 'subcodes_off': 39, 'subcodes_on': 31, 'zero_occurrence_value_selected': 17}
+.
+A9.1d campaign dispersed seed=20261114 coverage={'a_document_in_scope_without_results': 129, 'attribute_only': 26, 'blank_text_selected': 13, 'boolean_false_selected': 14, 'boolean_true_selected': 8, 'candidates_cross_a_chunk': 32, 'combinations': 160, 'combined_three_dimensions': 12, 'combined_two_dimensions': 69, 'date_selected': 34, 'decimal_selected': 31, 'document_only': 12, 'filter_removed_something': 132, 'group_only': 26, 'highly_restrictive_documents': 34, 'missing_selected': 51, 'nfc_text_selected': 16, 'nfd_text_selected': 7, 'overlapping_groups_selected': 55, 'results_empty': 53, 'results_from_dispersed_documents': 105, 'results_non_empty': 107, 'returned_cross_a_chunk': 11, 'returned_inside_one_chunk_of_many_candidates': 14, 'several_matching_codings_on_a_quotation': 20, 'subcode_only_results': 25, 'subcodes_off': 75, 'subcodes_on': 85, 'zero_occurrence_value_selected': 38}
+...
+A9.1d chunk-boundary runs: 85, result and candidate sizes used as chunk sizes: [2, 3, 82, 107, 144, 151, 208, 866, 899, 923, 940, 992, 1042, 2672, 2728, 2965]
+.
+A9.1d statements at QUERY_CHUNK=400, root Trabajo with subcodes:
+  (world, filter, documents in scope, candidates, returned, statements)
+   ('pinned', 'empty', 300, 2672, 2672, 43)
+   ('pinned', 'short document', 1, 2672, 2, 18)
+   ('pinned', 'a group holding the main document', 60, 2672, 2478, 44)
+   ('pinned', 'Corpus grande', 1, 2672, 2478, 44)
+   ('pinned', 'Corpus a value nobody holds (zero result)', 0, 2672, 0, 15)
+   ('pinned', 'boolean true', 105, 2672, 2, 18)
+   ('pinned', 'number 28 digits', 37, 2672, 0, 15)
+   ('pinned', 'date canonical', 50, 2672, 192, 37)
+   ('pinned', 'text NFC and NFD', 65, 2672, 2480, 44)
+   ('pinned', 'two attributes', 58, 2672, 0, 15)
+   ('dispersed', 'empty', 300, 2878, 2878, 49)
+   ('dispersed', 'short document', 1, 2878, 2, 19)
+   ('dispersed', 'a group holding the main document', 60, 2878, 2524, 49)
+   ('dispersed', 'Corpus grande', 1, 2878, 2478, 45)
+   ('dispersed', 'Corpus a value nobody holds (zero result)', 0, 2878, 0, 16)
+   ('dispersed', 'boolean true', 105, 2878, 73, 43)
+   ('dispersed', 'number 28 digits', 37, 2878, 18, 35)
+   ('dispersed', 'date canonical', 50, 2878, 226, 42)
+   ('dispersed', 'text NFC and NFD', 65, 2878, 2526, 49)
+   ('dispersed', 'two attributes', 58, 2878, 52, 42)
+   ('dispersed', 'one dispersed document', 1, 2878, 0, 16)
+...
+A9.1d stored digests: ['3e60bab3744d482db20c7a69b84d81d7594ca2f1dc1036ebd7c2dc255a0e983b', 'a785dfa0f8d337c7ef246dd9f6bf5119379f64c8464d7b81e3426427dd0cef20']
+.                [ 36%]
+tests\app\test_app_retrieval_large.py ..                                 [ 38%]
+tests\ui\test_ui_a76_large.py .......                                    [ 47%]
+tests\ui\test_ui_a7_large.py ........                                    [ 56%]
+tests\ui\test_ui_large_document.py ............................          [ 89%]
+tests\unit\test_context_window.py .........                              [100%]
+
+=============== 85 passed, 3081 deselected in 667.19s (0:11:07) ===============
+== summary
+PASS  source scan
+PASS  research baseline
+PASS  ruff format
+PASS  ruff check
+PASS  mypy
+PASS  import-linter
+FAIL  pytest
+PASS  pytest large
+EXIT=1

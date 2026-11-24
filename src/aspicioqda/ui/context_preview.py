@@ -31,7 +31,7 @@ import html
 from dataclasses import dataclass
 from typing import Final
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QMimeData, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QTextCharFormat, QTextCursor, QTextOption
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -44,7 +44,11 @@ from PySide6.QtWidgets import (
 )
 
 from aspicioqda.app.context import QuotationContext
+from aspicioqda.domain.ids import RevisionId, new_id
+from aspicioqda.domain.offsets import Utf16Unit
 from aspicioqda.text.context import ContextSide, SideStatus, SplitStatus
+from aspicioqda.text.errors import PositionError
+from aspicioqda.text.positions import PositionMap
 from aspicioqda.ui.filter_dialog import ElidedLabel
 from aspicioqda.ui.text_bridge import expected_raw_text
 
@@ -125,13 +129,89 @@ class _HeaderLine(ElidedLabel):
 
 
 class _TextArea(QPlainTextEdit):
-    """The scrolling body. Its content never sets the size of the page it is in."""
+    """The scrolling body. Its content never sets the size of the page it is in.
+
+    **Exact copy (Stage A9.3e).** Qt builds the clipboard's ``text/plain`` with ``QTextDocumentFragment.toPlainText``,
+    which turns U+00A0 into a space and U+2028/U+2029 into LF, although the document holds them exactly. Every copy
+    path (Ctrl+C, Ctrl+Insert, the context menu) goes through ``createMimeDataFromSelection``; this override keeps the
+    ``QMimeData`` Qt creates (it stays owned by Qt and by the clipboard; there is no Python-owned MIME subclass) and
+    replaces only its ``text/plain`` with the exact slice of the bound source string. The slice is taken with the
+    ``PositionMap`` of the bound source (UTF-16 cursor positions to code points; a position inside a surrogate pair or
+    out of range is refused, never rounded). Anything that cannot be proved exact fails closed: when a copy of a
+    selection is refused, the clipboard is cleared (never the stale value, never Qt's converted text) and
+    ``copy_refusal`` holds a content-free token. A copy request with no selection is not a refusal: Qt ignores it
+    (normal Qt behaviour), so the previous clipboard contents are left untouched.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._source: str | None = None
+        self._positions: PositionMap | None = None
+        #: Why the last copy was refused (a stable token, never content), or ``None`` after an exact copy.
+        self.copy_refusal: str | None = None
 
     def sizeHint(self) -> QSize:  # Qt override
         return QSize(0, BODY_HEIGHT)
 
     def minimumSizeHint(self) -> QSize:  # Qt override
         return QSize(0, BODY_MIN_HEIGHT)
+
+    def bind_source(self, source: str | None) -> None:
+        """Bind the exact string the document was filled with (``None``: nothing can be copied exactly). Nothing is
+        computed here (showing a context hashes and reads nothing); the position map is built at the first copy."""
+        self._source = source
+        self._positions = None
+        self.copy_refusal = None
+
+    def exact_selection(self) -> str | None:
+        """The selected part of the bound source, exactly, or ``None`` (and ``copy_refusal``) if it cannot be proved."""
+        self.copy_refusal = self._refusal()
+        if self.copy_refusal is not None:
+            return None
+        source = self._source
+        assert source is not None  # _refusal() checked it
+        try:
+            if self._positions is None:
+                self._positions = PositionMap(source, RevisionId(new_id()))
+        except ValueError:  # a lone surrogate: not canonical text, nothing exact to offer
+            self.copy_refusal = "no_source"
+            return None
+        positions = self._positions
+        cursor = self.textCursor()
+        try:
+            first = positions.to_cp(Utf16Unit(cursor.selectionStart()))
+            last = positions.to_cp(Utf16Unit(cursor.selectionEnd()))
+        except PositionError as exc:
+            self.copy_refusal = type(exc).__name__
+            return None
+        return source[first:last]
+
+    def _refusal(self) -> str | None:
+        """The token that says why the selection cannot be copied exactly, or ``None`` if the checks pass."""
+        if self._source is None:
+            return "no_source"
+        if self.textCursor().selectionStart() == self.textCursor().selectionEnd():
+            return "empty_selection"
+        if self.document().toRawText() != expected_raw_text(self._source):
+            return "display_differs_from_source"
+        return None
+
+    def createMimeDataFromSelection(self) -> QMimeData | None:  # type: ignore[override]  # Qt override
+        exact = self.exact_selection()
+        if exact is None:
+            return None  # the clipboard is cleared; Qt's normalised text is never offered instead
+        mime: QMimeData | None = super().createMimeDataFromSelection()
+        if mime is None:
+            self.copy_refusal = "mime_unavailable"
+            return None
+        # Qt fills the formats of this object lazily, on the first read, and then overwrites ``text/plain``: read once
+        # so that the exact text set below is the one that stays. HTML, Markdown and ODF remain Qt's own.
+        mime.text()
+        mime.setText(exact)
+        if mime.text() != exact:
+            self.copy_refusal = "mime_not_exact"
+            mime.clear()  # still Qt's object: returning it empties the clipboard without leaking it
+        return mime
 
 
 def _format(*, bold: bool) -> QTextCharFormat:
@@ -343,10 +423,12 @@ class ContextPreview(QWidget):
     def _show_message(self, state: ContextPreviewState, text: str, accessible: str) -> None:
         """Replace everything: the body holds ``text`` and no formatting, the headers are empty, navigation is off."""
         self._state = state
+        self.body.bind_source(None)
         document = self.body.document()
         document.clear()
         document.setUndoRedoEnabled(False)
         QTextCursor(document).insertText(text, _format(bold=False))
+        self.body.bind_source(text)  # the fixed sentence is copied exactly too
         self.body.setTextCursor(QTextCursor(document))  # caret and selection at the start
         self.body.verticalScrollBar().setValue(0)
         self.title_line.show_line(TITLE)
@@ -359,6 +441,7 @@ class ContextPreview(QWidget):
 
     def _insert_exact(self, before: str, quotation: str, after: str) -> bool:
         """Put the three pieces into the (cleared) document and report whether Qt holds exactly their concatenation."""
+        self.body.bind_source(None)
         document = self.body.document()
         document.clear()
         document.setUndoRedoEnabled(False)
@@ -367,9 +450,11 @@ class ContextPreview(QWidget):
         start = cursor.position()  # Qt's own position of the quotation start; no offset is computed
         cursor.insertText(quotation, _format(bold=True))
         cursor.insertText(after, _format(bold=False))
-        if document.toRawText() != expected_raw_text(before + quotation + after):
+        source = before + quotation + after
+        if document.toRawText() != expected_raw_text(source):
             document.clear()
             return False
+        self.body.bind_source(source)  # the exact string behind the document: what a copy slices (Stage A9.3e)
         caret = QTextCursor(document)
         caret.setPosition(start)
         self.body.setTextCursor(caret)

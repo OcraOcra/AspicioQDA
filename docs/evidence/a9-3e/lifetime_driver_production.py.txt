@@ -1,0 +1,13 @@
+import json, subprocess, sys, time
+PY = r"C:\Users\marco\Projects\AspicioQDA\.venv\Scripts\python.exe"
+out = sys.argv[1]
+with open(out, "w", encoding="utf-8") as f:
+    for s in ("L1", "L2", "L3", "LF"):
+        for i in range(30):
+            t = time.time()
+            try:
+                p = subprocess.run([PY, "-I", "-B", "-X", "faulthandler", r"C:\Users\marco\AppData\Local\Temp\claude\6e8d72baef3c4556\a7187eb3-274a-4cf6-99eb-2f2a1d08d47b\scratchpad\p0\harness_prod.py", s], capture_output=True, text=True, timeout=60, encoding="utf-8")
+                rec = dict(mode="production", scenario=s, trial=i, exit=p.returncode, stdout=p.stdout.strip(), stderr=p.stderr.strip(), secs=round(time.time() - t, 2))
+            except subprocess.TimeoutExpired as e:
+                rec = dict(mode="production", scenario=s, trial=i, exit="TIMEOUT", stdout="", stderr=str(e), secs=60)
+            f.write(json.dumps(rec) + "\n")

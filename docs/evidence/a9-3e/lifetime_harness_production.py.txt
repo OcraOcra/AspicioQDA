@@ -1,0 +1,38 @@
+"""Lifetime harness against the PRODUCTION widgets (outside the repo). argv: scenario (L1|L2|L3|LF)."""
+import faulthandler, gc, json, os, sys
+faulthandler.enable()
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, r"C:\Users\marco\Projects\AspicioQDA")
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import QApplication
+from tests.ui.test_ui_a93c2a_context_preview import make_context
+from aspicioqda.ui.context_dialog import ContextDialog
+from aspicioqda.ui.context_preview import ContextPreview
+
+scenario = sys.argv[1]
+SRC1 = "a\u00a0b\u2028c\U0001F600d\u00a0e\nf\u2029g"
+SRC2 = "\U0001F468\u200d\U0001F469 x\u00a0\u00a0y \U0001F1EA\U0001F1F8 cafe\u0301"
+app = QApplication([])
+dlg = ContextDialog(None, make_context("", SRC1, ""), "Doc", can_navigate=False)
+dlg.show(); app.processEvents()
+body = dlg.reader.body
+cb = app.clipboard()
+obs = {"scenario": scenario}
+def sel(a, b):
+    c = QTextCursor(body.document()); c.setPosition(a); c.setPosition(b, QTextCursor.MoveMode.KeepAnchor); body.setTextCursor(c)
+def snap(label, expected):
+    md = cb.mimeData()
+    obs[label] = None if md is None else {"formats": md.formats(), "exact": md.text() == expected, "html_nbsp": "\u00a0" in md.html()}
+sel(0, 7); body.copy(); gc.collect(); app.processEvents(); snap("copy1", SRC1[:6])
+if scenario == "L3":
+    other = ContextPreview(); other.show_context(make_context("", SRC2, ""), "Doc", can_navigate=False)
+    ob = other.body; c = QTextCursor(ob.document()); c.select(QTextCursor.SelectionType.Document); ob.setTextCursor(c)
+    ob.copy(); gc.collect(); app.processEvents(); snap("copy2", SRC2)
+if scenario == "LF":
+    cb.setText("STALE"); sel(0, 6); body.copy(); gc.collect(); app.processEvents()   # 6 is inside the astral pair
+    md = cb.mimeData(); obs["failcopy_text"] = "" if md is None else md.text(); obs["refusal"] = body.copy_refusal
+if scenario == "L2":
+    dlg.close(); dlg.deleteLater(); app.sendPostedEvents(None, QEvent.Type.DeferredDelete); app.processEvents(); gc.collect()
+    snap("after_destroy", SRC1[:6])
+print(json.dumps(obs)); sys.stdout.flush()
