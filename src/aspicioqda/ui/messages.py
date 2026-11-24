@@ -13,6 +13,7 @@ from typing import Final, Protocol
 from aspicioqda.app.session import BackupWarning
 from aspicioqda.interchange.codebook import CodebookSummary
 from aspicioqda.interchange.coded_quotations import ExportSummary
+from aspicioqda.interchange.retrieval_export import RetrievalExportSummary
 
 
 class ErrorInfoLike(Protocol):
@@ -279,6 +280,59 @@ def export_error_text(error: ErrorInfoLike) -> str:
         )
     detail = EXPORT_ERRORS.get(error.code, "La exportaci\u00f3n fall\u00f3; no se cre\u00f3 el archivo de destino.")
     return f"{detail} ({error.code})"
+
+
+# --- export of the shown retrieval (Stage A9.4) ---------------------------------------------------------------------
+
+EXPORT_RETRIEVAL: Final = "Exportar citas mostradas\u2026"
+RETRIEVAL_EXPORT_DIALOG_TITLE: Final = (
+    "Exportar citas mostradas (el archivo contendr\u00e1 texto literal de la investigaci\u00f3n)"
+)
+RETRIEVAL_EXPORT_STARTED: Final = (
+    "Exportaci\u00f3n de las citas mostradas iniciada\u2026 El archivo contendr\u00e1 texto literal de la "
+    "investigaci\u00f3n; el proyecto no se modifica."
+)
+RETRIEVAL_EXPORT_UNAVAILABLE: Final = (
+    "No hay una recuperaci\u00f3n vigente que exportar: seleccione un c\u00f3digo y espere a que se muestren sus "
+    "citas. No se cre\u00f3 ning\u00fan archivo."
+)
+RETRIEVAL_EXPORT_NOTHING: Final = (
+    "La recuperaci\u00f3n mostrada no tiene citas que exportar. No se cre\u00f3 ning\u00fan archivo."
+)
+RETRIEVAL_EXPORT_CHANGED: Final = (
+    "Las citas mostradas ya no coinciden con el proyecto (algo cambi\u00f3 despu\u00e9s de mostrarlas). No se "
+    "export\u00f3 nada ni se cre\u00f3 ning\u00fan archivo. Se est\u00e1n buscando de nuevo las citas: cuando se "
+    "muestren, rev\u00edselas y exporte de nuevo."
+)
+RETRIEVAL_EXPORT_SUPERSEDED: Final = (
+    "Las citas mostradas cambiaron mientras elig\u00eda el destino. No se export\u00f3 nada ni se cre\u00f3 "
+    "ning\u00fan archivo. Cuando se muestren las citas actuales, exporte de nuevo."
+)
+
+
+def retrieval_export_completed_text(summary: RetrievalExportSummary) -> str:
+    """The completed export of the shown retrieval: what was written (counts only; no names, paths or content)."""
+    text = (
+        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): {summary.codings} "
+        f"codificaciones coincidentes de {summary.quotations} citas en {summary.documents} documentos "
+        f"({summary.direct_quotations} con el c\u00f3digo seleccionado, {summary.subcode_only_quotations} solo por "
+        "subc\u00f3digos)."
+    )
+    text += " Se aplic\u00f3 el filtro de citas activo." if summary.filtered else " No hab\u00eda filtro de citas."
+    if summary.protected_cells:
+        text += (
+            f" {summary.protected_cells} celdas del CSV empiezan ahora por un ap\u00f3strofo para que las hojas de "
+            "c\u00e1lculo no las ejecuten como f\u00f3rmulas (columna celdas_protegidas); el texto exacto est\u00e1 "
+            "en las exportaciones Markdown y de texto."
+        )
+    return f"{text} {EXPORT_PRIVACY}"
+
+
+def retrieval_export_error_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """A refused or failed export of the shown retrieval: nothing was published at the destination."""
+    if error.category != "internal" and error.code == "CONSTRAINT_VIOLATION" and reason == "retrieval_changed":
+        return RETRIEVAL_EXPORT_CHANGED
+    return export_error_text(error)
 
 
 # --- navigation and coding correction (Stage 5.7) ------------------------------------------------------------------

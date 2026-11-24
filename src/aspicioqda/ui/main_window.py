@@ -94,6 +94,15 @@ nothing and changes nothing. A name nobody knows is said as such, never invented
 unfiltered retrievals as what they are; and it closes itself when the retrieval changes under it (it never shows an
 obsolete result). Escape closes it and the focus returns to where it was.
 
+**Export of the shown retrieval (Stage A9.4).** "Exportar citas mostradas..." (last entry of the **Filtros** menu and of
+the list's menu) exports what the panel shows. The window keeps ``_retrieval_shown``: the result that produced the
+panel (``shown_retrieval``), set when a reply is applied and cleared by everything that clears the panel (a new
+selection, the toggle, new criteria, a failed or refused retrieval, a project closure). The command is enabled only
+while it is set, so nothing loading, updating or failed can be exported. The export request carries it; the worker
+reads the retrieval again in one transaction and refuses the export unless it equals what was shown (nothing is
+written, the panel is asked for again). An empty shown result says so and asks for no destination; cancelling the
+destination dialog submits nothing.
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
@@ -168,6 +177,7 @@ from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocum
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCoding, MatchKind, RetrievalFilterOptions
+from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
 from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
@@ -175,6 +185,7 @@ from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
+from aspicioqda.interchange.retrieval_export import NothingRetrieved, RetrievalExportSummary
 from aspicioqda.text.errors import PositionError
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
@@ -203,6 +214,7 @@ from aspicioqda.ui.worker import (
     ErrorInfo,
     ExportCodebook,
     ExportResults,
+    ExportRetrieval,
     ImportDocument,
     LoadAttributes,
     LoadAuthors,
@@ -260,6 +272,7 @@ CHANGES: Final = (
     AddAuthor,
     SelectAuthor,
     ExportResults,
+    ExportRetrieval,
     ExportCodebook,
     CreateGroup,
     EditGroup,
@@ -513,6 +526,10 @@ class Prompts(Protocol):
         """Where and in which format to export the codebook (Stage 5.9), or ``None`` to cancel."""
         ...
 
+    def retrieval_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        """Where and in which format to export the shown retrieval (Stage A9.4), or ``None`` to cancel."""
+        ...
+
 
 class QtPrompts:
     """The real dialogs."""
@@ -564,6 +581,9 @@ class QtPrompts:
 
     def codebook_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
         return self._export_destination(parent, messages.CODEBOOK_DIALOG_TITLE)
+
+    def retrieval_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self._export_destination(parent, messages.RETRIEVAL_EXPORT_DIALOG_TITLE)
 
     @staticmethod
     def _export_destination(parent: QWidget, title: str) -> tuple[Path, ExportFormat] | None:
@@ -780,6 +800,10 @@ class MainWindow(QMainWindow):
         #: ``_retrieval_details_showing`` is true while the details are open (they close when the retrieval changes).
         self._retrieval_unfiltered_failed = False
         self._retrieval_details_showing = False
+        #: Stage A9.4. What the panel shows right now, as the result that produced it (``None`` while nothing valid is
+        #: shown: loading, failed, cleared, no code). The export carries it; the worker refuses the export unless the
+        #: project still gives exactly this retrieval.
+        self._retrieval_shown: ShownRetrieval | None = None
         self._document_names: dict[str, str] = {}
         #: The document groups as last loaded (Stage A7.3) and the sequence of the groups panel: advanced by every
         #: load and every clearing, so a reply applies only if it answers the newest request (strict latest wins).
@@ -998,6 +1022,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.addAction(self.action_filter_retrieval)
         self.coded_quotations.addAction(self.action_clear_retrieval_filter)
         self.coded_quotations.addAction(self.action_retrieval_details)
+        self.coded_quotations.addAction(self.action_export_retrieval)
 
         self.documents.installEventFilter(self)  # Stage A9.3c3.2: see ``eventFilter``
         self.documents.currentItemChanged.connect(self._document_selected)
@@ -1035,6 +1060,32 @@ class MainWindow(QMainWindow):
     @property
     def change_pending(self) -> bool:
         return any(isinstance(p.request, CHANGES) for p in self._pending.values())
+
+    #: The requests whose reply replaces what the retrieval panel shows (Stage A9.4): while one is on its way, the
+    #: displayed result is not exportable, even though its rows may still be on screen.
+    _RETRIEVAL_READS: Final = (LoadCodes, LoadCodeRetrieval, LoadFilteredCodeRetrieval)
+
+    def _exportable_retrieval(self) -> ShownRetrieval | None:
+        """The retrieval the panel shows, if and only if it may be exported right now (Stage A9.4): it was applied from
+        a reply, nothing that replaces it is on its way (a code-tree load, a retrieval request, a change, a filter
+        reconciliation), the window is open and not closing, and the selected code, the subcode toggle and the criteria
+        are still the ones it answers. The very same object is compared again after the destination dialog."""
+        shown = self._retrieval_shown
+        if shown is None or not self._project_open or self._closing or self.change_pending:
+            return None
+        if any(isinstance(p.request, self._RETRIEVAL_READS) for p in self._pending.values()):
+            return None
+        if self._retrieval_stale or self._retrieval_syncing:
+            return None
+        if not shown.criteria.is_empty and self._retrieval_filter_state != "ready":
+            return None
+        if (
+            self.codes.current_code_id() != shown.code_id
+            or self.include_subcodes.isChecked() != shown.include_subcodes
+            or self._retrieval_filter != shown.criteria
+        ):
+            return None
+        return shown
 
     def _log(self, request_id: int, state: RequestState) -> None:
         pending = self._pending.get(request_id)
@@ -1170,6 +1221,7 @@ class MainWindow(QMainWindow):
         self.action_filter_retrieval.setEnabled(readable)  # the retrieval filter only reads as well
         self.action_clear_retrieval_filter.setEnabled(readable and not self._retrieval_filter.is_empty)
         self.action_retrieval_details.setEnabled(readable)  # reads the window's own state only
+        self.action_export_retrieval.setEnabled(self._exportable_retrieval() is not None)  # Stage A9.4
         self.retrieval_filter_button.setEnabled(readable)
 
     def _show(self, kind: str, text: str) -> None:
@@ -1848,6 +1900,8 @@ class MainWindow(QMainWindow):
             self._reload_quotations(binding.document_id, None if quotation is None else QuotationId(quotation))
 
     def _reload_codes(self, select: CodeId | None = None) -> None:
+        self._retrieval_shown = None  # Stage A9.4: a code-tree refresh may rename, move or remove the selected code
+        self._update_actions()
         self._submit(LoadCodes(), lambda value: self._codes_loaded(value, select), self._codes_failed)
 
     def _codes_failed(self, error: ErrorInfo) -> None:
@@ -1874,6 +1928,8 @@ class MainWindow(QMainWindow):
             self._reload_coded(CodeId(str(current.data(0, ID_ROLE))))
 
     def _reload_coded(self, code_id: CodeId) -> None:
+        self._retrieval_shown = None  # Stage A9.4: the rows may stay, but they are not exportable until the reply
+        self._update_actions()
         include = self.include_subcodes.isChecked()
         criteria = self._retrieval_filter  # immutable: the request keeps the criteria it was made for
         self._retrieval_seq += 1
@@ -1916,6 +1972,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.blockSignals(False)
         self._coded = {}
         self._coded_matches = {}
+        self._retrieval_shown = None  # Stage A9.4: nothing valid is shown until a reply is applied
         self.coded_counts.show_counts("")
         self._retrieval_unfiltered_failed = False
         # nothing is pending any more and nothing has failed (yet), unless the criteria still await their options
@@ -1927,6 +1984,7 @@ class MainWindow(QMainWindow):
             return False  # a newer request exists, or the selection or the toggle changed: this reply is obsolete
         assert isinstance(value, CodeRetrieval)
         self._fill_coded(value, include)
+        self._retrieval_shown = shown_retrieval(value, EMPTY_RETRIEVAL_FILTER, include)
         self.coded_counts.show_counts(
             messages.retrieval_counts_text(
                 value.total_quotations,
@@ -1990,6 +2048,7 @@ class MainWindow(QMainWindow):
             messages.CLEAR_QUOTATION_FILTERS, self.clear_retrieval_filter
         )
         self.action_retrieval_details = self._plain_action(messages.RETRIEVAL_DETAILS, self.show_retrieval_details)
+        self.action_export_retrieval = self._plain_action(messages.EXPORT_RETRIEVAL, self.export_shown_retrieval)
         self.retrieval_filter_summary = _AbridgedLabel("")
         self.retrieval_filter_summary.setObjectName("retrievalFilterSummary")
         self.retrieval_filter_button = QToolButton()
@@ -2005,6 +2064,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self.action_filter_retrieval)
         menu.addAction(self.action_clear_retrieval_filter)
         menu.addAction(self.action_retrieval_details)
+        menu.addAction(self.action_export_retrieval)
         self.retrieval_filter_button.setMenu(menu)
         heading = _AbridgedLabel(title, natural=True)  # wants its text's width (rounded up) but can shrink
         height = QLabel(title).sizeHint().height()  # the height of the plain title label the panel always had
@@ -2031,6 +2091,7 @@ class MainWindow(QMainWindow):
         self._retrieval_dialog_open = False
         self._retrieval_names = {}
         self._retrieval_unfiltered_failed = False
+        self._retrieval_shown = None
         self._update_retrieval_summary()
 
     def _set_retrieval_filter_state(self, state: RetrievalFilterState) -> None:
@@ -2292,6 +2353,7 @@ class MainWindow(QMainWindow):
             self._show("error", messages.RETRIEVAL_FILTER_MISMATCH)
             return True
         self._fill_coded(retrieval, include)
+        self._retrieval_shown = shown_retrieval(value, criteria, include)
         self.coded_counts.show_counts(  # the whole detail is the text, tooltip and accessible name; one line is painted
             messages.filtered_retrieval_counts_text(
                 retrieval.total_quotations,
@@ -3448,6 +3510,52 @@ class MainWindow(QMainWindow):
 
     def _export_failed(self, error: ErrorInfo) -> None:
         self._show("error" if error.category == "internal" else "refusal", messages.export_error_text(error))
+
+    def export_shown_retrieval(self) -> None:
+        """Export the retrieval the panel shows (Stage A9.4): read-only for the project, writes one new file. Only a
+        valid, fully loaded result can be exported. The destination dialog is modal and the event loop keeps running
+        under it, so the eligibility is checked again when it returns, **before** anything is submitted: a result that
+        was superseded meanwhile is discarded with its destination. The worker then reads the retrieval again and
+        refuses a result that changed in the project."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        shown = self._exportable_retrieval()
+        if shown is None:
+            self._show("info", messages.RETRIEVAL_EXPORT_UNAVAILABLE)
+            return
+        if shown.is_empty:
+            self._show("info", messages.RETRIEVAL_EXPORT_NOTHING)  # nothing to write: no destination is asked for
+            return
+        generation = self._generation
+        choice = self.prompts.retrieval_destination(self)
+        if choice is None:
+            return
+        if generation != self._generation or self._exportable_retrieval() is not shown:
+            self._show("info", messages.RETRIEVAL_EXPORT_SUPERSEDED)  # nothing is submitted, nothing else is exported
+            return
+        path, export_format = choice
+        request = ExportRetrieval(path, export_format, shown)
+        if self._submit(request, self._retrieval_exported, self._retrieval_export_failed) is not None:
+            self._show("info", messages.RETRIEVAL_EXPORT_STARTED)
+
+    def _retrieval_exported(self, value: object) -> None:
+        if isinstance(value, NothingRetrieved):
+            self._show("info", messages.RETRIEVAL_EXPORT_NOTHING)
+            return
+        assert isinstance(value, RetrievalExportSummary)
+        self._show("info", messages.retrieval_export_completed_text(value))
+
+    def _retrieval_export_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.retrieval_export_error_text(error, error.reason),
+        )
+        if error.code == "CONSTRAINT_VIOLATION" and error.reason == "retrieval_changed":
+            code = self.codes.current_code_id()  # the list no longer matches the project: show the current one
+            if code is not None and self._project_open and not self._closing:
+                self._clear_coded()
+                self._update_actions()
+                self._reload_coded(CodeId(code))
 
     def export_codebook(self) -> None:
         """Export every code with its metadata (Stage 5.9): read-only for the project, writes one new file."""

@@ -44,7 +44,9 @@ AND the groups (OR) AND the attribute conditions (different attributes AND, valu
 no stored row, exact canonical equality). ``matching_document_ids`` (``app.document_filters``) applies the group and
 attribute part in the **same read transaction**, so documents, groups, attributes, codes, codings and quotations all
 come from one snapshot; nothing opens a second transaction. ``retrieve_by_code`` and ``retrieve_filtered`` share one
-private core, and ``retrieve_by_code`` is unchanged in signature, result and errors.
+private core, and ``retrieve_by_code`` is unchanged in signature, result and errors. ``retrieve_filtered_in(read, ...)``
+(Stage A9.4) is the same function inside a read transaction the caller already holds, so the export of the shown
+retrieval reads its extra facts from the very snapshot of the retrieval.
 
 ``FilteredRetrieval`` carries the criteria, the ``CodeRetrieval`` of the **kept** quotations, and the document counts of
 the same transaction. In the ``CodeRetrieval`` every count keeps its definition above but is taken over the kept
@@ -230,24 +232,29 @@ def _retrieve(
     filter references, hierarchy). ``criteria=None`` is the unfiltered retrieval."""
     store, _author = session_store(session)
     with store.read() as read:
-        selected = repo.get_code(read, code_id)
-        if selected is None:
-            raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(code_id,), detail={"entity": "code"})
-        scope = None if criteria is None else _scope(read, criteria)
-        matching: dict[CodeId, tuple[int, tuple[str, ...], str]] = {selected.id: (0, (selected.name,), selected.name)}
-        if include_subcodes:
-            for code, depth, path in _descendants(repo.list_codes(read), selected):
-                matching[code.id] = (depth, path, code.name)
-        matched_rows: list[Coding] = repo.list_codings_for_codes(read, list(matching))
-        quotation_ids: list[QuotationId] = list(dict.fromkeys(c.quotation_id for c in matched_rows))
-        quotations = repo.list_quotations_by_ids(read, quotation_ids) if quotation_ids else []
-        unfiltered_total = len(quotations)
-        if scope is not None:  # keep the quotations of the documents in scope: an ordered subsequence
-            quotations = [q for q in quotations if q.document_id in scope.document_ids]
-            kept = {q.id for q in quotations}
-            matched_rows = [row for row in matched_rows if row.quotation_id in kept]
-            quotation_ids = [q.id for q in quotations]
-        codings = _coding_views(read, repo.list_codings_for_quotations(read, quotation_ids)) if quotation_ids else {}
+        return _retrieve_in(read, code_id, include_subcodes, criteria)
+
+
+def _retrieve_in(read: Reader, code_id: CodeId, include_subcodes: bool, criteria: RetrievalFilter | None) -> _Core:
+    """``_retrieve`` inside the caller's read transaction (nothing is opened, nothing nests)."""
+    selected = repo.get_code(read, code_id)
+    if selected is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(code_id,), detail={"entity": "code"})
+    scope = None if criteria is None else _scope(read, criteria)
+    matching: dict[CodeId, tuple[int, tuple[str, ...], str]] = {selected.id: (0, (selected.name,), selected.name)}
+    if include_subcodes:
+        for code, depth, path in _descendants(repo.list_codes(read), selected):
+            matching[code.id] = (depth, path, code.name)
+    matched_rows: list[Coding] = repo.list_codings_for_codes(read, list(matching))
+    quotation_ids: list[QuotationId] = list(dict.fromkeys(c.quotation_id for c in matched_rows))
+    quotations = repo.list_quotations_by_ids(read, quotation_ids) if quotation_ids else []
+    unfiltered_total = len(quotations)
+    if scope is not None:  # keep the quotations of the documents in scope: an ordered subsequence
+        quotations = [q for q in quotations if q.document_id in scope.document_ids]
+        kept = {q.id for q in quotations}
+        matched_rows = [row for row in matched_rows if row.quotation_id in kept]
+        quotation_ids = [q.id for q in quotations]
+    codings = _coding_views(read, repo.list_codings_for_quotations(read, quotation_ids)) if quotation_ids else {}
     matched_by_quotation: dict[QuotationId, list[MatchedCoding]] = {}
     for row in matched_rows:
         depth, path, name = matching[row.code_id]
@@ -309,11 +316,19 @@ def retrieve_filtered(
     docstring for the semantics, the counts and the order of the errors: ``criteria`` that is not a ``RetrievalFilter``
     is ``ValidationError(CONSTRAINT_VIOLATION, field=retrieval_filter)`` before anything is read; then an unknown code,
     unknown or invalid filter references, and finally (with subcodes) a damaged hierarchy."""
-    if type(criteria) is not RetrievalFilter:
-        raise ValidationError(
-            ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "retrieval_filter", "reason": "criteria_type"}
-        )
-    core = _retrieve(session, code_id, include_subcodes, criteria)
+    _check_criteria(criteria)
+    store, _author = session_store(session)
+    with store.read() as read:
+        return retrieve_filtered_in(read, code_id, include_subcodes, criteria)
+
+
+def retrieve_filtered_in(
+    read: Reader, code_id: CodeId, include_subcodes: bool, criteria: RetrievalFilter
+) -> FilteredRetrieval:
+    """``retrieve_filtered`` inside the caller's read transaction, so a caller that needs more facts from the same
+    snapshot (the A9.4 export) reads them in the same transaction. Same checks, same errors, same result."""
+    _check_criteria(criteria)
+    core = _retrieve_in(read, code_id, include_subcodes, criteria)
     scope = core.scope
     assert scope is not None  # a filtered retrieval always computes its scope
     returned = core.retrieval.quotations
@@ -325,3 +340,10 @@ def retrieve_filtered(
         len({r.view.document_id for r in returned}),
         core.unfiltered_total,
     )
+
+
+def _check_criteria(criteria: object) -> None:
+    if type(criteria) is not RetrievalFilter:
+        raise ValidationError(
+            ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "retrieval_filter", "reason": "criteria_type"}
+        )

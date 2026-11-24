@@ -226,11 +226,13 @@ def test_the_panel_offers_two_actions_in_its_own_menu_and_the_codes_toolbar_is_u
     assert w.action_filter_retrieval.text() == "Filtrar citas" + chr(0x2026)
     assert w.action_clear_retrieval_filter.text() == "Quitar filtros de citas"
     menu = w.retrieval_filter_button.menu()
-    # A9.2f appended "Detalles de la recuperacion" to both menus; the two filter actions keep their order and position.
+    # A9.2f appended "Detalles de la recuperacion" to both menus; A9.4 appended "Exportar citas mostradas". The earlier
+    # actions keep their order and position.
     assert isinstance(menu, QMenu) and menu.actions() == [
         w.action_filter_retrieval,
         w.action_clear_retrieval_filter,
         w.action_retrieval_details,
+        w.action_export_retrieval,
     ]
     # A9.3c2b2 put "Ver contexto de la cita" first in the list's own menu; the three actions below keep their order.
     assert w.coded_quotations.actions() == [
@@ -238,6 +240,7 @@ def test_the_panel_offers_two_actions_in_its_own_menu_and_the_codes_toolbar_is_u
         w.action_filter_retrieval,
         w.action_clear_retrieval_filter,
         w.action_retrieval_details,
+        w.action_export_retrieval,
     ]  # menu key
     toolbar_actions = [a for bar in w.findChildren(QToolBar) for a in bar.actions()]
     assert w.action_filter_retrieval not in toolbar_actions and w.action_clear_retrieval_filter not in toolbar_actions

@@ -126,7 +126,7 @@ def _summary_lines(export: CodingExport) -> list[tuple[str, str]]:
     ]
 
 
-def _position(q: ExportQuotation) -> str:
+def position_text(q: ExportQuotation) -> str:
     return f"inicio {q.start}, fin {q.end} ({q.end - q.start} puntos de c\u00f3digo)"
 
 
@@ -149,7 +149,7 @@ def md_fence(content: str) -> str:
     return f"{fence}text\n{content}\n{fence}"
 
 
-class _MarkdownWriter:
+class MarkdownWriter:
     def __init__(self) -> None:
         self.lines: list[str] = []
         self._blocks: list[tuple[str, str]] = []
@@ -168,7 +168,7 @@ class _MarkdownWriter:
 
 
 def render_markdown(export: CodingExport) -> Rendered:
-    w = _MarkdownWriter()
+    w = MarkdownWriter()
     w.lines += [
         "# Exportaci\u00f3n de citas codificadas",
         "",
@@ -219,7 +219,7 @@ def render_markdown(export: CodingExport) -> Rendered:
                 f"- Identificador: `{q.quotation_id}`",
                 f"- Revisi\u00f3n: `{q.revision_id}` (n\u00famero {q.revision_seq}; SHA-256 del texto "
                 f"`{q.revision_text_sha256}`)",
-                f"- Posici\u00f3n: {_position(q)}",
+                f"- Posici\u00f3n: {position_text(q)}",
                 f"- Creada: {q.created_at}, por "
                 f"{w.value(q.created_by_name, f'Autor\u00eda de la cita {number}')} (`{q.created_by}`)",
                 f"- C\u00f3digos aplicados ({len(q.codings)}):",
@@ -282,8 +282,22 @@ def csv_field(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
-def _csv_row(document: ExportDocument, q: ExportQuotation, c: ExportCoding) -> tuple[list[str], int]:
-    raw = {
+def protect_cells(
+    raw: dict[str, str], columns: tuple[str, ...], protected_columns: frozenset[str]
+) -> tuple[list[str], int]:
+    """The row's fields in ``columns`` order with spreadsheet formula protection: a cell of a ``protected_columns``
+    column that starts with a formula character gets one ``FORMULA_GUARD``, and ``celdas_protegidas`` names every
+    column so prefixed. ``raw`` is completed with that column; the count of prefixed cells is returned too."""
+    protected = [name for name in columns if name in protected_columns and raw[name][:1] in FORMULA_STARTS]
+    for name in protected:
+        raw[name] = FORMULA_GUARD + raw[name]
+    raw["celdas_protegidas"] = ";".join(protected)
+    return [raw[name] for name in columns], len(protected)
+
+
+def base_csv_cells(document: ExportDocument, q: ExportQuotation, c: ExportCoding) -> dict[str, str]:
+    """The cells of one coding record for the columns of ``CSV_COLUMNS`` before ``celdas_protegidas``, unprotected."""
+    return {
         "documento_id": document.document_id,
         "documento_nombre": document.name,
         "revision_id": q.revision_id,
@@ -305,11 +319,10 @@ def _csv_row(document: ExportDocument, q: ExportQuotation, c: ExportCoding) -> t
         "codificacion_autoria_id": c.created_by,
         "codificacion_autoria_nombre": c.created_by_name,
     }
-    protected = [name for name in CSV_COLUMNS if name in PROTECTED_COLUMNS and raw[name][:1] in FORMULA_STARTS]
-    for name in protected:
-        raw[name] = FORMULA_GUARD + raw[name]
-    raw["celdas_protegidas"] = ";".join(protected)
-    return [raw[name] for name in CSV_COLUMNS], len(protected)
+
+
+def _csv_row(document: ExportDocument, q: ExportQuotation, c: ExportCoding) -> tuple[list[str], int]:
+    return protect_cells(base_csv_cells(document, q, c), CSV_COLUMNS, PROTECTED_COLUMNS)
 
 
 def render_csv(export: CodingExport) -> Rendered:
@@ -351,7 +364,7 @@ def _all_texts(export: CodingExport) -> list[str]:
     return texts
 
 
-class _TextWriter:
+class TextWriter:
     def __init__(self, start: str, end: str) -> None:
         self.lines: list[str] = []
         self.start, self.end = start, end
@@ -369,7 +382,7 @@ class _TextWriter:
 
 def render_text(export: CodingExport) -> Rendered:
     start, end = text_delimiters(_all_texts(export))
-    w = _TextWriter(start, end)
+    w = TextWriter(start, end)
     w.lines += [
         "EXPORTACI\u00d3N DE CITAS CODIFICADAS",
         f"Generado por AspicioQDA: exportaci\u00f3n de citas codificadas, versi\u00f3n {FORMAT_VERSION} "
@@ -414,7 +427,7 @@ def render_text(export: CodingExport) -> Rendered:
                 f"  Identificador: {q.quotation_id}",
                 f"  Revisi\u00f3n: {q.revision_id} (n\u00famero {q.revision_seq}; SHA-256 del texto "
                 f"{q.revision_text_sha256})",
-                f"  Posici\u00f3n: {_position(q)}",
+                f"  Posici\u00f3n: {position_text(q)}",
                 f"  Creada: {q.created_at} (autor\u00eda {q.created_by})",
             ]
             w.field("  ", "Autor\u00eda de la cita", q.created_by_name)

@@ -77,8 +77,9 @@ def test_the_action_is_in_the_filtros_menu_and_in_the_list_menu_and_nowhere_else
     w = env.window
     assert w.action_retrieval_details.text() == "Detalles de la recuperaci" + O + "n" + ELLIPSIS
     menu = w.retrieval_filter_button.menu()
-    assert isinstance(menu, QMenu) and menu.actions()[-1] is w.action_retrieval_details
-    assert w.coded_quotations.actions()[-1] is w.action_retrieval_details
+    # A9.4 appended "Exportar citas mostradas" after it; the details keep their place (third in the menu).
+    assert isinstance(menu, QMenu) and menu.actions()[2] is w.action_retrieval_details
+    assert w.coded_quotations.actions()[-2] is w.action_retrieval_details
     assert w.coded_quotations.contextMenuPolicy() == Qt.ContextMenuPolicy.ActionsContextMenu  # also the Menu key
     toolbar_actions = [a for bar in w.findChildren(QToolBar) for a in bar.actions()]
     assert w.action_retrieval_details not in toolbar_actions  # no new toolbar button
@@ -131,7 +132,7 @@ def test_the_filtros_menu_triggers_the_same_details(env: Env) -> None:
     menu = env.window.retrieval_filter_button.menu()
     assert isinstance(menu, QMenu)
     shown = len(env.prompts.retrieval_details_shown)
-    menu.actions()[-1].trigger()
+    menu.actions()[2].trigger()  # the details are the third entry (A9.4 appended one after them)
     assert len(env.prompts.retrieval_details_shown) == shown + 1
 
 

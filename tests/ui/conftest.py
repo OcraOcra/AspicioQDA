@@ -67,6 +67,11 @@ class FakePrompts:
     parents_offered: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
     #: Stage 5.9: answers to "Exportar libro de c\u00f3digos" (destination and format; empty cancels).
     codebook_exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
+    #: Stage A9.4: answers to "where to export the shown retrieval", and how often the window asked.
+    retrieval_exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
+    retrieval_export_asked: int = 0
+    #: Runs while the destination dialog is "open" (the real one is modal and the event loop keeps running under it).
+    retrieval_destination_hook: Callable[[], None] | None = None
     #: Stage A7.2c: answers to the migration consent (``False`` when none is scripted) and the texts shown.
     migration_answers: list[bool] = field(default_factory=list)
     migration_texts: list[str] = field(default_factory=list)
@@ -132,6 +137,12 @@ class FakePrompts:
 
     def codebook_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
         return self.codebook_exports.pop(0) if self.codebook_exports else None
+
+    def retrieval_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        self.retrieval_export_asked += 1
+        if self.retrieval_destination_hook is not None:
+            self.retrieval_destination_hook()
+        return self.retrieval_exports.pop(0) if self.retrieval_exports else None
 
     def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         self.parents_offered.append((labels, current))

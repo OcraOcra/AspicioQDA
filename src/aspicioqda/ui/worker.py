@@ -75,6 +75,7 @@ from aspicioqda.app.retrieval import (
     retrieve_by_code,
     retrieve_filtered,
 )
+from aspicioqda.app.retrieval_export import ShownRetrieval
 from aspicioqda.app.session import (
     BackupOutcome,
     BackupWarning,
@@ -101,6 +102,7 @@ from aspicioqda.domain.offsets import CpRange
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
+from aspicioqda.interchange.retrieval_export import export_retrieval
 
 # --- requests (immutable; built on the GUI thread) ------------------------------------------------------------
 
@@ -361,6 +363,16 @@ class ExportResults:
 
 
 @dataclass(frozen=True, slots=True)
+class ExportRetrieval:
+    """Export the retrieval shown in "Citas codificadas" to a new file (Stage A9.4); read-only for the project. The
+    worker reads the retrieval again in one transaction and refuses the export unless it equals ``shown``."""
+
+    path: Path
+    export_format: ExportFormat
+    shown: ShownRetrieval
+
+
+@dataclass(frozen=True, slots=True)
 class ExportCodebook:
     """Export the whole codebook to a new file (Stage 5.9); read-only for the project."""
 
@@ -406,6 +418,7 @@ type Request = (
     | SelectAuthor
     | AddAuthor
     | ExportResults
+    | ExportRetrieval
     | ExportCodebook
 )
 
@@ -714,6 +727,8 @@ class SessionWorker(QThread):
                 return add_author(self._require(), request.display_name)
             case ExportResults():
                 return export_coded_quotations(self._require(), request.path, request.export_format)
+            case ExportRetrieval():
+                return export_retrieval(self._require(), request.path, request.export_format, request.shown)
             case ExportCodebook():
                 return export_codebook(self._require(), request.path, request.export_format)
 
