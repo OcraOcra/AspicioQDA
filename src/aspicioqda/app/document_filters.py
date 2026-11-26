@@ -89,6 +89,31 @@ class DocumentFilterOptions:
     def attribute_ids(self) -> frozenset[AttributeId]:
         return frozenset(attribute.attribute_id for attribute in self.attributes)
 
+    def rules_out_documents(self, criteria: DocumentFilter) -> bool:
+        """Prove an empty scope from this complete read, for already validated criteria.
+
+        Global counts cannot prove that a positive result still matches. A group union with no members or an
+        attribute condition with no possible alternatives can rule out every document.
+        """
+        if criteria.group_ids:
+            empty_groups = {group.group_id for group in self.groups if group.member_count == 0}
+            if criteria.group_ids <= empty_groups:
+                return True
+        attributes = {attribute.attribute_id: attribute for attribute in self.attributes}
+        for condition in criteria.conditions:
+            attribute = attributes.get(condition.attribute_id)
+            if attribute is None or attribute.missing_count < 0:
+                continue
+            if any(choice.count < 0 for choice in attribute.values):
+                continue
+            if sum(choice.count for choice in attribute.values) + attribute.missing_count != self.document_count:
+                continue
+            if condition.include_missing and attribute.missing_count:
+                continue
+            if not any(choice.count and choice.value in condition.values for choice in attribute.values):
+                return True
+        return False
+
 
 @dataclass(frozen=True, slots=True)
 class FilteredDocuments:

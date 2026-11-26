@@ -184,7 +184,7 @@ def test_deleting_a_referenced_group_removes_only_that_condition_says_so_and_ask
     assert set(ids_of(w)) == env.shown("a", "c") and env.counts() == counts_of(2, 3, 2)
     assert w.banner_kind == "info" and "\u00abSur\u00bb" in w.banner.text()
     assert "Se quit\u00f3 del filtro de citas el grupo" in w.banner.text()
-    assert env.summary() == "Filtro activo: 1 atributo" and state_of(w) == "ready"
+    assert env.summary() == "Filtro activo: «Sector» = «Salud»" and state_of(w) == "ready"
     assert env.requested("LoadRetrievalFilterOptions") - options == 1  # one refresh of the options ...
     assert env.requested("LoadFilteredCodeRetrieval") - filtered == 1  # ... and one retrieval for the accepted state
     for _ in range(5):
@@ -203,7 +203,7 @@ def test_deleting_a_referenced_attribute_removes_it_with_its_conditions_and_says
     assert w._retrieval_filter == RetrievalFilter.of(documents=DocumentFilter(frozenset({env.info.groups["Sur"]})))
     assert set(ids_of(w)) == env.shown("c", "e") and "\u00abSector\u00bb" in w.banner.text()
     assert "el atributo" in w.banner.text() and state_of(w) == "ready"
-    assert env.summary() == "Filtro activo: 1 grupo"
+    assert env.summary() == "Filtro activo: grupo «Sur»"
 
 
 @pytest.mark.parametrize("kind", ["group", "attribute"])
@@ -265,6 +265,9 @@ def test_renaming_keeps_the_stable_selection_and_removes_nothing(env: Env, kind:
         rename_group(env, env.info.groups["Norte"], "Zona norte")
     else:
         rename_attribute(env, "Ramo")
+    new_name, old_name = ("Zona norte", "Norte") if kind == "group" else ("Ramo", "Sector")
+    assert new_name in env.summary()
+    assert old_name not in w.retrieval_filter_summary.accessibleDescription()
     assert w._retrieval_filter == criteria  # the id is what the filter holds
     assert set(ids_of(w)) == shown and env.counts() == text and state_of(w) == "ready"
     assert "Se quit" not in w.banner.text()  # nothing was removed, so nothing is announced
@@ -307,7 +310,7 @@ def test_a_selected_value_nobody_holds_any_more_stays_selected_and_gives_zero_re
     assert w._retrieval_filter == env.educacion()  # not pruned, not broadened
     assert ids_of(w) == [] and env.counts() == EMPTY_OFF and state_of(w) == "ready"
     assert w.banner_kind != "error" and "Se quit" not in w.banner.text()  # a valid zero result is not an error
-    assert env.summary() == "Filtro activo: 1 atributo"
+    assert env.summary() == "Filtro activo: «Sector» = «Educación»"
     set_sector(env, "Tres", EDUCACION)  # and it counts again as soon as somebody holds it
     assert set(ids_of(w)) == env.shown("e")
 
@@ -779,6 +782,7 @@ def test_a_refresh_reply_of_the_previous_project_never_touches_the_project_opene
     env.wait(lambda: w.documents.count() == 3 and w.codes.code_count() == 3 and len(w._pending) == 1)
     before = shown_state(w)
     w._on_reply(old)
+    assert w.retrieval_filter_summary.accessibleDescription() == "" and w._retrieval_options is None
     assert shown_state(w) == before and w._retrieval_filter.is_empty
     assert [s for i, n, s in w.request_log if i == old.request_id][-1] == "discarded"
     env.settle()
@@ -953,3 +957,39 @@ def test_synchronizing_the_filter_never_changes_the_geometry(
     synchronized = run(groups["Sur"], "Tres")  # the active filter is synchronized after every step
     assert synchronized == control
     assert window._retrieval_filter.is_empty  # the last step ended the filter (its notice is cleared by measure)
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_metadata_change_during_first_filter_dialog(env: Env, accept: bool) -> None:
+    w = env.window
+    env.code("Raiz")
+
+    def choose(_parent: object, _options: object, current: RetrievalFilter) -> RetrievalFilter | None:
+        assert current.is_empty
+        rename_group(env, env.info.groups["Norte"], "Zona norte")
+        return env.norte() if accept else None
+
+    env.prompts.choose_retrieval_filter = choose
+    before = env.requested("LoadRetrievalFilterOptions")
+    w.action_filter_retrieval.trigger()
+    env.settle()
+    assert env.requested("LoadRetrievalFilterOptions") - before == (2 if accept else 1)
+    assert env.summary() == ("Filtro activo: grupo «Zona norte»" if accept else "")
+    assert "Norte" not in w.retrieval_filter_summary.accessibleDescription()
+
+
+def test_first_options_reply_superseded_by_metadata_edit_never_opens_chooser(env: Env) -> None:
+    w = env.window
+    with Held(w) as held:
+        w.action_filter_retrieval.trigger()
+        env.wait(lambda: len(held.of("LoadRetrievalFilterOptions")) == 1)
+        w._retrieval_inputs_changed()
+        env.wait(lambda: len(held.of("LoadRetrievalFilterOptions")) == 2)
+        old, fresh = held.of("LoadRetrievalFilterOptions")
+        w._on_reply(old)
+        assert not env.prompts.retrieval_filter_offered and env.summary() == ""
+        env.prompts.retrieval_filter_choices.append(env.sur())
+        w._on_reply(fresh)
+    env.settle()
+    assert len(env.prompts.retrieval_filter_offered) == 1
+    assert env.summary() == "Filtro activo: grupo «Sur»"

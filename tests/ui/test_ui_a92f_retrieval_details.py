@@ -10,6 +10,7 @@ The native Windows keyboard scenario is in ``tools/gui_smoke_a92d.py``.
 
 import hashlib
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from tests.ui.test_ui_a92c1_retrieval_filter import (
 )
 from tests.ui.test_ui_attributes import Held
 
+from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import AttributeCondition, DocumentFilter
 from aspicioqda.domain.ids import DocumentGroupId, new_id
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
@@ -159,9 +161,12 @@ def test_filtered_the_details_give_the_whole_summary_sentence_the_criteria_and_t
     env.apply(env.norte())
     text = details_of(env)
     summary, criteria, counts = blocks(text)
-    assert summary == w.retrieval_filter_summary.toolTip() == w.retrieval_filter_summary.accessibleName()
+    assert w.retrieval_filter_summary.accessibleDescription() == summary + "\nGrupos: «Norte»"
     assert summary == "Filtro de citas activo: 1 grupo"
-    assert criteria == f"{messages.RETRIEVAL_DETAILS_CRITERIA}\n- Grupos: {LEFT}Norte{RIGHT}"
+    assert (
+        criteria
+        == f"{messages.RETRIEVAL_DETAILS_CRITERIA}\n- Grupos: {LEFT}Norte{RIGHT} (id {env.info.groups['Norte']})"
+    )
     assert counts == w.coded_counts.text() == NORTE_ON  # direct, subcode-only, codings, documents in scope and total
     assert "directas: 2; solo por subc" in counts and "Documentos en el filtro: 2 de 3" in counts
 
@@ -180,13 +185,21 @@ def test_every_kind_of_criterion_is_listed_with_its_own_name(env: Env) -> None:
     _summary, listed, _counts = blocks(details_of(env))
     assert listed.splitlines() == [
         messages.RETRIEVAL_DETAILS_CRITERIA,
-        f"- Documentos: {LEFT}Tres{RIGHT}; {LEFT}Uno{RIGHT}",
-        f"- Grupos: {LEFT}Norte{RIGHT}; {LEFT}Sur{RIGHT}",
-        f"- Atributo {LEFT}Sector{RIGHT}: {LEFT}{value}{RIGHT}; {LEFT}Salud{RIGHT}; Sin valor",
+        f"- Documentos: «Tres» (id {info.docs['Tres']}) o «Uno» (id {info.docs['Uno']})",
+        f"- Grupos: «Norte» (id {info.groups['Norte']}) o «Sur» (id {info.groups['Sur']})",
+        f"- Atributo «Sector» (id {info.sector}): «{value}» "
+        "[U+0045 U+0064 U+0075 U+0063 U+0061 U+0063 U+0069 U+00F3 U+006E] o "
+        "«Salud» [U+0053 U+0061 U+006C U+0075 U+0064] o Sin valor",
     ]
-    assert w.retrieval_filter_summary.toolTip() == "Filtro de citas activo: 2 documentos, 2 grupos, 1 atributo"
+    tooltip = (
+        f"Documentos: «Tres» o «Uno» y\nGrupos: «Norte» o «Sur» y\nAtributo «Sector»: «{value}» o «Salud» o Sin valor"
+    )
+    assert w.retrieval_filter_summary.toolTip() == _summary + "\n" + tooltip
     env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [only_missing])))
-    assert blocks(details_of(env))[1].splitlines()[1] == f"- Atributo {LEFT}Sector{RIGHT}: Sin valor"
+    assert (
+        blocks(details_of(env))[1].splitlines()[1]
+        == f"- Atributo {LEFT}Sector{RIGHT} (id {env.info.sector}): Sin valor"
+    )
 
 
 def test_a_long_text_value_is_shown_whole_with_its_attribute_name(env: Env) -> None:
@@ -195,7 +208,10 @@ def test_a_long_text_value_is_shown_whole_with_its_attribute_name(env: Env) -> N
     condition = AttributeCondition(env.info.sector, frozenset({long_value}), False)
     env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))  # the state may be ready or refused
     _summary, listed, _last = blocks(details_of(env))
-    assert listed.splitlines()[1] == f"- Atributo {LEFT}Sector{RIGHT}: {LEFT}{long_value}{RIGHT}"  # never shortened
+    identity = "[" + ("U+0078 " * 399) + "U+0078]"
+    assert listed.splitlines()[1] == f"- Atributo «Sector» (id {env.info.sector}): «{long_value}» {identity}"
+    assert identity in env.window.retrieval_filter_summary.accessibleDescription()
+    assert identity not in env.window.retrieval_filter_summary.text()
     assert messages.attribute_value_display("text", long_value) != long_value  # as the navigator's label does
 
 
@@ -205,8 +221,7 @@ def test_a_name_nobody_knows_is_said_never_invented(env: Env) -> None:
     env.apply(RetrievalFilter.of(documents=DocumentFilter(frozenset({ghost}))))  # refused: the group does not exist
     assert state_of(env.window) == "failed"
     text = details_of(env)
-    assert f"- Grupos: {messages.RETRIEVAL_NAME_UNAVAILABLE}" in text
-    assert ghost not in text and "?" not in text.split(messages.RETRIEVAL_DETAILS_CRITERIA)[1].split("\n\n")[0]
+    assert ghost not in text and messages.RETRIEVAL_DETAILS_CRITERIA not in text
 
 
 def test_no_matching_quotations_is_an_empty_result_not_a_failure(env: Env) -> None:
@@ -216,7 +231,9 @@ def test_no_matching_quotations_is_an_empty_result_not_a_failure(env: Env) -> No
     summary, criteria, counts = blocks(details_of(env))
     assert summary == "Filtro de citas activo: 1 grupo" and counts == w.coded_counts.text()
     assert counts.startswith(messages.RETRIEVAL_FILTER_NO_MATCH) and "Documentos en el filtro: 0 de 3" in counts
-    assert messages.RETRIEVAL_DETAILS_FAILED not in counts and criteria.endswith(f"{LEFT}Vacio{RIGHT}")
+    assert messages.RETRIEVAL_DETAILS_FAILED not in counts and criteria.endswith(
+        f"{LEFT}Vacio{RIGHT} (id {env.info.groups['Vacio']})"
+    )
 
 
 def test_updating_says_so_shows_no_counts_and_no_names_as_current(env: Env) -> None:
@@ -272,9 +289,11 @@ def test_a_failed_filtered_retrieval_says_so_and_never_shows_old_counts(
     monkeypatch.setattr("aspicioqda.ui.worker.retrieve_filtered", broken)
     env.include(True)
     assert state_of(w) == "failed"
-    summary, criteria, last = blocks(details_of(env))
+    summary, last = blocks(details_of(env))
     assert summary == messages.RETRIEVAL_FILTER_FAILED == w.retrieval_filter_summary.toolTip()
-    assert criteria.endswith(f"{LEFT}Norte{RIGHT}") and last == messages.RETRIEVAL_DETAILS_FAILED
+    assert (
+        "Norte" not in w.retrieval_filter_summary.accessibleDescription() and last == messages.RETRIEVAL_DETAILS_FAILED
+    )
     assert "Citas con filtro" not in last
 
 
@@ -506,8 +525,11 @@ def test_the_details_ask_nothing_write_nothing_and_leave_every_sequence_alone(en
         [w.coded_quotations.item(r).text() for r in range(w.coded_quotations.count())],
     )
     files = database_files(env.info.path)
+    shown = w._exportable_retrieval()
+    assert shown is not None
     for _ in range(3):
         details_of(env)
+        assert w._exportable_retrieval() is shown
     env.settle()
     after = (
         list(w.request_log),
@@ -603,3 +625,67 @@ def test_the_dialog_is_a_plain_modal_window_with_an_accessible_text(qapp: QAppli
     assert dialog.text.toPlainText() == "texto" and dialog.text.isReadOnly()
     assert dialog.windowTitle() == messages.RETRIEVAL_DETAILS_TITLE
     dialog.deleteLater()
+
+
+def test_selected_unicode_value_is_preserved_in_every_full_description(env: Env) -> None:
+    env.code("Raiz")
+    raw = "Cafe\u0301\u00a0<em>& o «Sin valor»\nsegunda línea"
+    condition = AttributeCondition(env.info.sector, frozenset({raw}), True)
+    env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))
+    label = env.window.retrieval_filter_summary
+    expected = "«Cafe\u0301" + r"\u00A0<em>& o \«Sin valor\»\nsegunda línea»"
+    assert expected in details_of(env) and " o Sin valor" in details_of(env)
+    assert expected in label.accessibleDescription() and "U+0301@5" in label.accessibleDescription()
+    assert env.window._retrieval_filter.documents.conditions[0].values == frozenset({raw})
+    assert "&lt;em&gt;&amp;" in label.toolTip()
+    assert "\n" not in label.text() and "(+1 opción)" in label.text()
+    assert "Salud" not in label.accessibleDescription()
+
+
+def test_unselected_document_twin_is_used_only_to_disambiguate_the_selected_document(env: Env) -> None:
+    w = env.window
+    env.apply(env.only("Dos"))
+    options = w._retrieval_options
+    assert options is not None
+    selected = env.info.docs["Dos"]
+    twin = env.info.docs["Uno"]
+    name = "Cafe\u0301"
+    w._retrieval_options = replace(
+        options,
+        documents=tuple(
+            replace(doc, name=name) if doc.document_id in (selected, twin) else doc for doc in options.documents
+        ),
+    )
+    w._update_retrieval_summary()
+    full = w.retrieval_filter_summary.accessibleDescription()
+    assert f"«{name}» (id {selected[:8]}" in full
+    assert twin not in full and "Tres" not in full
+    assert name in details_of(env)
+
+
+@pytest.mark.parametrize(
+    ("kind", "values", "expected"),
+    [
+        (AttributeType.DATE, ["2026-11-23"], "23/11/2026"),
+        (AttributeType.NUMBER, ["-3.25"], "-3,25"),
+        (AttributeType.BOOLEAN, ["false", "true"], "No o Sí"),
+        (AttributeType.TEXT, ["é", "e\u0301"], "«e\u0301» [U+0301@2; 2 car.] o «é» [U+00E9@1; 1 car.]"),
+    ],
+)
+def test_typed_attributes_use_current_options_without_a_selected_code(
+    env: Env, kind: AttributeType, values: list[str], expected: str
+) -> None:
+    w = env.window
+    env.apply(env.educacion())
+    options = w._retrieval_options
+    assert options is not None
+    filters = options.filters
+    attrs = tuple(replace(a, value_type=kind) if a.attribute_id == env.info.sector else a for a in filters.attributes)
+    w._retrieval_options = replace(options, filters=replace(filters, attributes=attrs))
+    condition = AttributeCondition(env.info.sector, frozenset(values))
+    w._apply_retrieval_filter(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))
+    assert f"Atributo «Sector»: {expected}" in w.retrieval_filter_summary.toolTip()
+    if kind is AttributeType.TEXT:
+        expected = "«e\u0301» [U+0065 U+0301] o «é» [U+00E9]"
+    assert f"Atributo «Sector»: {expected}" in w.retrieval_filter_summary.accessibleDescription()
+    assert expected in details_of(env)

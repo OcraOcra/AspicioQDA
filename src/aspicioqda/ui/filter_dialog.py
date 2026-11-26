@@ -38,7 +38,8 @@ from PySide6.QtWidgets import (
 
 from aspicioqda.app.document_filters import DocumentFilterOptions, ambiguous_values, include_selected
 from aspicioqda.app.retrieval import DocumentChoice, RetrievalFilterOptions
-from aspicioqda.domain.document_filter import AttributeCondition, DocumentFilter
+from aspicioqda.domain.document_filter import AttributeCondition, DocumentFilter, check_condition_values
+from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, DocumentGroupId, DocumentId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.ui import messages
@@ -319,6 +320,16 @@ def shortest_unique_prefixes(ids: Iterable[str], minimum: int = 8) -> int:
     return length
 
 
+def retrieval_document_disambiguation(documents: Sequence[DocumentChoice]) -> tuple[frozenset[str], dict[str, int]]:
+    """Find look-alike names and the unique ID prefix length for each exactly repeated name."""
+    by_name: dict[str, list[DocumentId]] = {}
+    for document in documents:
+        by_name.setdefault(document.name, []).append(document.document_id)
+    look_alike = ambiguous_values(by_name)
+    prefixes = {name: shortest_unique_prefixes(ids) for name, ids in by_name.items() if len(ids) > 1}
+    return look_alike, prefixes
+
+
 class RetrievalFilterDialog(DocumentFilterDialog):
     """The retrieval filter as checkable choices: **Documentos** in front of the A7.6 groups and attributes.
 
@@ -331,16 +342,24 @@ class RetrievalFilterDialog(DocumentFilterDialog):
     everything; the criteria passed in are never modified."""
 
     def __init__(self, parent: QWidget | None, options: RetrievalFilterOptions, selected: RetrievalFilter) -> None:
-        super().__init__(parent, include_selected(options.filters, selected.documents), selected.documents)
+        types = {attribute.attribute_id: attribute.value_type for attribute in options.filters.attributes}
+        valid: list[AttributeCondition] = []
+        self._stale_conditions: dict[AttributeId, AttributeCondition] = {}
+        for condition in selected.documents.conditions:
+            try:
+                check_condition_values(DocumentFilter.of([], [condition]), types)
+            except ValidationError:
+                self._stale_conditions[condition.attribute_id] = condition
+            else:
+                valid.append(condition)
+        available_selection = DocumentFilter.of(selected.documents.group_ids, valid)
+        super().__init__(parent, include_selected(options.filters, available_selection), available_selection)
         self.retrieval_options = options
         self.setWindowTitle(RETRIEVAL_TITLE)
         self.setObjectName("retrievalFilter")
         self.explanation.setText(RETRIEVAL_EXPLANATION)
         self.tree.setAccessibleName(RETRIEVAL_CHOICES_ACCESSIBLE)
-        known_groups, known_attributes = self.options.group_ids, self.options.attribute_ids
-        self._stale_conditions = {
-            c.attribute_id: c for c in selected.documents.conditions if c.attribute_id not in known_attributes
-        }
+        known_groups = self.options.group_ids
         self._add_documents(options.documents, selected.document_ids)
         self._add_stale(
             sorted(d for d in selected.document_ids if d not in options.document_ids),
@@ -350,6 +369,28 @@ class RetrievalFilterDialog(DocumentFilterDialog):
         first = self._first_choice()
         if first is not None:
             self.tree.setCurrentItem(first)
+        if self._stale_conditions:
+            self.tree.itemChanged.connect(self._update_incompatible_selection)
+
+    def _has_incompatible_selection(self) -> bool:
+        selected = self.criteria().attribute_ids
+        return any(
+            data[0] == "stale_attribute" and data[1] in selected and item.checkState(0) == Qt.CheckState.Checked
+            for item, data in self._choices()
+        )
+
+    def _update_incompatible_selection(self) -> None:
+        conflict = self._has_incompatible_selection()
+        self.apply_button.setEnabled(not conflict)
+        self.explanation.setText(
+            "Desmarque la condición incompatible o las opciones nuevas de ese atributo para poder aplicar."
+            if conflict
+            else RETRIEVAL_EXPLANATION
+        )
+
+    def accept(self) -> None:
+        if not self._has_incompatible_selection():
+            super().accept()
 
     @classmethod
     def ask(
@@ -369,20 +410,13 @@ class RetrievalFilterDialog(DocumentFilterDialog):
         section = self._section(RETRIEVAL_DOCUMENTS_SECTION)
         if not documents:
             self._choice_hint(section, RETRIEVAL_NO_DOCUMENTS)
-        names = [document.name for document in documents]
-        look_alike = ambiguous_values(names)
-        by_name: dict[str, list[DocumentId]] = {}
-        for document in documents:
-            by_name.setdefault(document.name, []).append(document.document_id)
+        look_alike, prefixes = retrieval_document_disambiguation(documents)
         for document in sorted_by_name(documents, lambda d: d.name, lambda d: d.document_id):
-            twins = by_name[document.name]
+            prefix = prefixes.get(document.name, 0)
             label = retrieval_document_label(
-                document.name,
-                document.document_id,
-                look_alike=document.name in look_alike,
-                id_prefix=shortest_unique_prefixes(twins) if len(twins) > 1 else 0,
+                document.name, document.document_id, look_alike=document.name in look_alike, id_prefix=prefix
             )
-            tip = f"{document.name} \u2014 id {document.document_id}" if len(twins) > 1 else document.name
+            tip = f"{document.name} \u2014 id {document.document_id}" if prefix else document.name
             self._choice(section, label, ("document", document.document_id), document.document_id in selected, tip)
         self._to_front(section)
 
@@ -397,7 +431,12 @@ class RetrievalFilterDialog(DocumentFilterDialog):
             text = f"{RETRIEVAL_STALE_GROUP} ({group_id})"
             self._choice(section, text, ("stale_group", group_id), True, f"{text}. {RETRIEVAL_STALE_TIP}")
         for attribute_id in sorted(self._stale_conditions):
-            text = f"{RETRIEVAL_STALE_ATTRIBUTE} ({attribute_id})"
+            title = (
+                "Condición incompatible con el tipo actual"
+                if attribute_id in self.options.attribute_ids
+                else RETRIEVAL_STALE_ATTRIBUTE
+            )
+            text = f"{title} ({attribute_id})"
             self._choice(section, text, ("stale_attribute", attribute_id), True, f"{text}. {RETRIEVAL_STALE_TIP}")
         self._to_front(section)
 
@@ -406,9 +445,12 @@ class RetrievalFilterDialog(DocumentFilterDialog):
     def retrieval_filter(self) -> RetrievalFilter:
         """The filter the checked choices describe: a new ``RetrievalFilter`` (ids and exact stored values; never a name
         or a label). Checked references that no longer exist are part of it, as they were given."""
+        if self._has_incompatible_selection():
+            raise ValueError("incompatible attribute selections")
         documents: set[DocumentId] = set()
-        groups = set(self.criteria().group_ids)
-        conditions = list(self.criteria().conditions)
+        selected = self.criteria()
+        groups = set(selected.group_ids)
+        conditions = {condition.attribute_id: condition for condition in selected.conditions}
         for item, data in self._choices():
             if item.checkState(0) != Qt.CheckState.Checked:
                 continue
@@ -417,5 +459,6 @@ class RetrievalFilterDialog(DocumentFilterDialog):
             elif data[0] == "stale_group":
                 groups.add(DocumentGroupId(data[1]))
             elif data[0] == "stale_attribute":
-                conditions.append(self._stale_conditions[AttributeId(data[1])])
-        return RetrievalFilter.of(documents, DocumentFilter.of(groups, conditions))
+                attribute_id = AttributeId(data[1])
+                conditions[attribute_id] = self._stale_conditions[attribute_id]
+        return RetrievalFilter.of(documents, DocumentFilter.of(groups, conditions.values()))

@@ -54,7 +54,19 @@ Precedence among the project's own rules is defined by `CLAUDE.md` and is not ch
 
 Evidence is not a requirement, and source behaviour is not a requirement either: a requirement is changed only through the documents in the second row, with the user's approval where `CLAUDE.md` demands it. If any two of these disagree (for example a topic document and the source, or a topic document and accepted evidence), **report the contradiction to the human; do not pick the convenient reading.** Section 9 lists the known ones.
 
-## 3. Verified baseline (snapshot)
+## 3. Verified baselines
+
+### Historical A9.5 acceptance snapshot (2026-11-25, before the local closure commit)
+
+| Item | Value |
+|---|---|
+| Branch | `m1/a9` |
+| Committed HEAD | `3c5f3123aa60dac9b192d11a00ed708a3827f531` ("docs: add cross-agent project handoff and reconcile A9 status"). This commit predates the A9.5 implementation. |
+| Latest formally owner-accepted functional increment | A9.5, **ACCEPT WITH EXPLICIT LIMITATIONS**. [Formal owner acceptance](../evidence/a9-5/A95_EVIDENCE.md#formal-owner-acceptance-2026-11-25) |
+| Working tree and staging | At acceptance, the A9.5 implementation, tests and documentation were in the working tree and the index was empty. The repository-state note in the acceptance evidence records this same pre-commit snapshot. |
+| Wider milestone | **A9 remains open.** No subsequent development increment has been authorized through this acceptance. |
+
+### Original handoff snapshot (2026-11-23)
 
 | Item | Value (verified when this file was written) |
 |---|---|
@@ -66,7 +78,7 @@ Evidence is not a requirement, and source behaviour is not a requirement either:
 | Pushed? | **No evidence of a push.** Local remote-tracking refs exist only for `origin/main`, `origin/m1/stage-1`, `origin/m1/stage-2`, `origin/m1/stage-2a`; `m1/a9` has none. Checked with `git branch -r` only; no network contact was made, so the remote itself was not queried |
 | Last complete green full gate | `4cbe833` (A9.3c3.4): 3030 passed, 5 skipped, 85 `large` passed, 8 import contracts kept (`docs/evidence/a9-3c3-4/A93C34_EVIDENCE.md` section 12). **Not re-run since**; A9.3e and A9.4 have no clean single-process full-gate run (section 8) |
 
-The recorded commit is a **point-in-time reference**: the latest accepted functional baseline when this handoff was written. It is not a promise about the current HEAD, and this handoff does not predict the hash of the commit that will add it. This document will itself be committed, and later authorised commits (including documentation-only ones) will move HEAD; **that is not an error, and the handoff does not need to be changed merely because a documentation commit changed HEAD.** The accepted-increment row changes only under the maintenance policy (section 11). A new agent must always inspect the actual current state: run `git branch --show-current`, `git rev-parse HEAD` and `git status --porcelain=v1` and compare. A HEAD that has moved forward through commits the human authorised is expected; read `git log` from the recorded commit to see what changed. **Unexpected** differences (a dirty tree nobody explains, another branch, commits not accounted for, rewritten or missing history) are reported to the human before work continues. Branches `m1/stage-*`, `m1/a7`, `m1/highlight-experiment` are earlier lines of work; `m1/a9` descends from `m1/a7` (`ab8bc04`).
+Both recorded commits are **point-in-time references**. The original snapshot preserves the committed A9.4 functional baseline. The A9.5 snapshot records the committed baseline and separate working-tree acceptance at closure. The accepted-increment record changes under the maintenance policy (section 11). A new agent must always inspect the actual current state using `git branch --show-current`, `git rev-parse HEAD` and `git status --porcelain=v1`. Use `git log` from the relevant snapshot to identify authorised commits that have advanced HEAD. Report **unexpected** differences (an unexplained dirty tree, another branch, unaccounted-for commits, rewritten or missing history) to the human before work continues. Branches `m1/stage-*`, `m1/a7`, `m1/highlight-experiment` are earlier lines of work. `m1/a9` descends from `m1/a7` (`ab8bc04`).
 
 ## 4. Accepted development history
 
@@ -79,6 +91,7 @@ The recorded commit is a **point-in-time reference**: the latest accepted functi
 | A9.3 (a to c3.4, closed by d) | closure `56b1322` | **ACCEPT WITH EXPLICIT LIMITATIONS** (A9.3 only); 12 human-reported functional items passed | `docs/evidence/a9-3d/A93D_ACCEPTANCE.md` | Section 7 of this file (decisions A to E; NOT VERIFIED list) |
 | A9.3e Exact Unicode clipboard copy | `e5a4004` | Independent audit: **ACCEPT WITH EXPLICIT LIMITATIONS**. The file itself says final acceptance rests with the audit and the user and records no separate human acceptance statement | `docs/evidence/a9-3e/A93E_EVIDENCE.md` | Native Win32 state after a refused copy and the `mime.clear()` fallback not measured; no clean full gate; human key presses not run |
 | A9.4 Export of the shown (optionally filtered) retrieval | `78e26e1` | First audit REJECT (A94-01 to A94-05); remediated; second audit **ACCEPT WITH EXPLICIT LIMITATIONS**; owner authorised acceptance and one local commit | `docs/evidence/a9-4/A94_EVIDENCE.md` sections J, K | A94-05 wording (K.3); K.5 gaps; no XLSX |
+| A9.5 Named retrieval-filter summary and details | Local A9.5 closure (see Git history) | Six independent REJECT verdicts and six remediations, followed by the seventh independent audit's **ACCEPT WITH EXPLICIT LIMITATIONS**. The owner formally accepted A9.5 with explicit limitations on 2026-11-25 after seven native Windows manual passes, including a successful Narrator check | [A9.5 evidence](../evidence/a9-5/A95_EVIDENCE.md#formal-owner-acceptance-2026-11-25) | A95-04, verification gaps and the single-submitter, single-FIFO-worker ordering assumption |
 
 ### 4.2 Implemented and verified (stage-level evidence; no separate acceptance verdict found in the evidence)
 
@@ -102,7 +115,7 @@ The high-level plan is `docs/roadmap/ROADMAP.md` (milestones M0 to M7, no dates)
 
 | Item | Status from source and documents |
 |---|---|
-| **A9 remainder** | A9 is **not complete and not accepted**. Documented open parts: (a) retrieval (and search) opening **as tabs over the centre area** (`docs/product/UX_WORKFLOWS.md` section 1; today the panel is the right-hand column); (b) **human-readable names in the filter summary** (the summary only counts criteria; `docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 12 items 1 and 2); (c) "the rest of the A9 acceptance" (see 5.5, it is not enumerated anywhere) |
+| **A9 remainder** | A9 is **not complete and not accepted**. Documented open parts: (a) retrieval (and search) opening **as tabs over the centre area** (`docs/product/UX_WORKFLOWS.md` section 1; today the panel is the right-hand column); (b) "the rest of the A9 acceptance" (see 5.5, it is not enumerated anywhere) |
 | A8 Memos | Not implemented in `src/`; ROADMAP M4 |
 | A10 Search (case- and accent-insensitive, KWIC) | Not implemented; ROADMAP M5. Search is also named in the centre-tab requirement |
 | A11 Comparative retrieval | Not implemented. It belongs to A11 / ROADMAP M5, **not to A9** (`docs/product/MVP_SCOPE.md` A9 status note) |
@@ -130,9 +143,11 @@ Visible "Ampliar" label (needs authorisation to revise the A9.3c2a width-allowan
 - Minimum supported display (572 px minimum window height versus 544 px usable at 1024 x 576); 1280 x 720 at 100 % is only a provisional recommendation.
 - Path from a historical-revision range to the document view; behaviour on Enter for a historical-revision row is documented from source, not tested (`A93D` section 7).
 
-### 5.6 Recommendation (not an approved decision)
+### 5.6 Next development decision
 
-Human-readable names in the filter summary are a small, schema-free candidate for a future increment (no increment identifier is assigned), because the requirement is explicit, it needs no new dependency or migration, and it removes a recorded limitation. It stays a **proposal until the human authorises an increment**. The centre-area tab restructure is larger and carries layout risk (`docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 13); defining the A9 closing checklist (5.5) is a documentation decision that precedes any claim that A9 is complete.
+A9.5 has formal owner acceptance with explicit limitations. A9 remains open, and the owner has yet to authorize the next development increment. [A9.5 evidence](../evidence/a9-5/A95_EVIDENCE.md#formal-owner-acceptance-2026-11-25)
+
+The centre-area tab restructure is larger and carries layout risk (`docs/evidence/a9-2d/A92D_CLOSEOUT.md` section 13); defining the A9 closing checklist (5.5) is a documentation decision that precedes any claim that A9 is complete.
 
 ## 6. Known limitations and unresolved issues
 
@@ -140,6 +155,9 @@ Classes: **CB** confirmed bug, **AL** accepted limitation, **IU** intermittent, 
 
 | Class | Item | Evidence |
 |---|---|---|
+| AL (UI tooltip) | **A95-04.** A visible Qt tooltip belonging to another widget can be transiently affected if its text is byte-identical to the previous summary tooltip. Prior independent audits classified this as nonblocking. | [A9.5 acceptance limitations](../evidence/a9-5/A95_EVIDENCE.md#accepted-limitations-and-verification-gaps) |
+| VG | A9.5's owner checked native resizing and legibility and confirmed Narrator reading in the retrieval details. NVDA, broader assistive technology, real-monitor mixed-DPI, multi-monitor placement and independent large-project performance remain unverified. The unrestricted full quality gate was outside the acceptance sequence. | [A9.5 acceptance limitations](../evidence/a9-5/A95_EVIDENCE.md#accepted-limitations-and-verification-gaps) |
+| AL | A9.5 retrieval-display provenance assumes a single GUI submitter and one FIFO worker. Revisit the ordering proof if future changes introduce concurrent execution. | [A9.5 acceptance limitations](../evidence/a9-5/A95_EVIDENCE.md#accepted-limitations-and-verification-gaps) |
 | AL (UI wording) | **A94-05 residual:** after a stale-result refusal the message "se están buscando de nuevo" may stay on screen after the refresh succeeded. Export eligibility is decided by the predicate, not the message. Deliberately not fixed | `docs/evidence/a9-4/A94_EVIDENCE.md` K.3 |
 | VG | A9.4: no native Windows run, no real `QFileDialog`, no physical keyboard or screen reader pass; no large-project timing or memory measurement of the export and its full-result comparison; no project-wide gate run on the final tree | `docs/evidence/a9-4/A94_EVIDENCE.md` K.5 |
 | VG | A9.3e: native Win32 clipboard state after a **refused** copy not read; `mime.clear()` fallback (`mime_not_exact`) has no native transfer check; human key presses and a larger native loop not run. Native fidelity of successful copies (12/12 trials) is verified for the synthetic corpus | `docs/evidence/a9-3e/A93E_EVIDENCE.md` header, E.2, G |
@@ -149,7 +167,7 @@ Classes: **CB** confirmed bug, **AL** accepted limitation, **IU** intermittent, 
 | AL | A9.3 product limitations: icon-only **Ampliar contexto** (poor discoverability); overview shows about one line of text at 1024 x 576; minimum window height 572 px | `A93D` decisions A to C; `docs/product/UX_WORKFLOWS.md` section 2 |
 | IU/AL | Realised window geometry 1278 x 714 for a 1280 x 720 request at 125 %: unexplained, non-blocking | `A93D` decision D; `A93C34` section 8 |
 | VG | **Not verified (A9.3):** screen readers (Narrator/NVDA), high-contrast, 200 % scaling, real small displays, mixed-DPI by a human, physical keypad Enter, immediate Escape after the window opens, byte-integrity of the human walkthrough project (no SHA-256 baseline), whole-directory native `tests/ui` run after A9.3c3.4 | `A93D` section 6 |
-| VG | ADR-001 Narrator readability gate for the document view and carried-forward accessibility items: pending, no accessibility acceptance is claimed anywhere | ADR-001; `docs/product/UX_WORKFLOWS.md` section 6 |
+| VG | ADR-001's Narrator readability gate for the document view and the carried-forward accessibility items remain pending. The owner's A9.5 Narrator check covered the retrieval details. | ADR-001, `docs/product/UX_WORKFLOWS.md` section 6, [A9.5 owner checks](../evidence/a9-5/A95_EVIDENCE.md#owner-executed-native-windows-checks) |
 | AL (UX) | A filtered retrieval that meets `REFERENCE_NOT_FOUND` fails closed and does not refresh the filter options (the navigator filter does); filter summary and counts line are cut or wrap at default widths | `docs/evidence/a9-2d/A92D_CLOSEOUT.md` sections 8, 12 |
 | AL | A9 retrieval loads every candidate quotation of the code before filtering (cost follows the unfiltered result); not optimised | `docs/architecture/ARCHITECTURE.md` section 3 (A9.1), `docs/evidence/a9-1d/A91D_CLOSEOUT.md` |
 | AL | Grapheme segmentation follows the pinned `regex` library (Unicode 18 data with GB9c in its Unicode 17 form); conformance to Unicode 18 UAX #29 is not claimed | `docs/architecture/UNICODE_CONTRACT.md` section 5, `docs/evidence/a9-3a/A93A_EVIDENCE.md` |
@@ -199,7 +217,7 @@ The workflow is human-controlled, incremental and provider-independent. Any capa
 
 ## 9. Documentation discrepancies register
 
-D1 to D3 were confirmed stale and **corrected in the same uncommitted documentation change that finalises this handoff** (minimal status edits, no change of requirements or scope; ADR-001 and every evidence file untouched). Their original description is kept so the reason for the edit stays visible. Once that change is committed, a reader should confirm with `git log -- docs/architecture/ARCHITECTURE.md docs/product/UX_WORKFLOWS.md`. D4 and D5 are **unresolved** and need a human decision; D6 and D7 are historical evidence and are not to be edited.
+D1 to D3 were confirmed stale and **corrected in the original handoff commit** (`3c5f312`), with minimal status edits and no change to requirements, scope, ADR-001 or evidence files. Their original description records the reason for the edit. See `git log -- docs/architecture/ARCHITECTURE.md docs/product/UX_WORKFLOWS.md`. D4 and D5 are **unresolved** and need a human decision. D6 and D7 are historical evidence and are not to be edited.
 
 | # | Where | Discrepancy | Authority to follow |
 |---|---|---|---|
@@ -219,8 +237,8 @@ Possible further contradictions were checked only by targeted reading (statuses 
 2. Read this handoff.
 3. Verify branch, HEAD and status (`git branch --show-current`, `git rev-parse HEAD`, `git status --porcelain=v1`, `git log --oneline -10`). Compare with section 3 and report differences before anything else.
 4. Read `docs/roadmap/ROADMAP.md`, `docs/product/MVP_SCOPE.md` and the contracts relevant to the task (`docs/architecture/UNICODE_CONTRACT.md`, `docs/architecture/DATA_MODEL.md`, `docs/architecture/PRIVACY_SECURITY.md`, `docs/architecture/ARCHITECTURE.md`; the unresolved items D4 and D5 in section 9 affect the roadmap and the shortcut list).
-5. Read the evidence of the last accepted increment (`docs/evidence/a9-4/A94_EVIDENCE.md`, bottom first) and of the area you will touch.
-6. Identify the next **authorised** task. If none is stated, ask; section 5.6 is a recommendation, not authorisation.
+5. Read the [latest owner-accepted increment's evidence](../evidence/a9-5/A95_EVIDENCE.md#formal-owner-acceptance-2026-11-25) and the evidence for the area you will touch. The A9.4 export acceptance remains in section K of [its evidence](../evidence/a9-4/A94_EVIDENCE.md#k-acceptance-closure).
+6. Identify the next **authorised** task. If none is stated, ask. Section 5.6 records the pending development decision.
 7. Confirm the scope and acceptance criteria with the human before editing.
 8. Touch only files the task needs; do not change unrelated files, ADRs, scope, schemas or dependencies.
 9. Never modify, open or migrate real user project data; use synthetic projects under a scratch folder. Back up and consent rules for migrations apply (`docs/architecture/ARCHITECTURE.md` section 3).

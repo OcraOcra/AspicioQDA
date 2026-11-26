@@ -84,13 +84,14 @@ The title is never cut (its width is rounded up). While a filter is active the h
 each **one line**: when the whole sentence does not fit, the painted text is a short abridgement (``Filtro activo``;
 the quotations and the documents as ``Citas: 2 de 14``, ``Documentos: 1 de 6``), while ``text()``, the tooltip and the
 accessible name stay the whole sentence, so every figure remains available to assistive technology and tests.
+The named heading previews one criterion; its accessible description and tooltip contain the full criteria.
 Without a filter the counts are the Stage 6b wrapped text, exactly as before.
 
 **Retrieval details (Stage A9.2f).** "Detalles de la recuperaci\u00f3n\u2026" (in the **Filtros** menu and in the menu
 of the coded quotations, so also from the keyboard Menu key) opens a read-only window with the whole summary sentence,
 the selected criteria by name and the whole counts sentence, so a keyboard-only person never depends on a tooltip. It
-reads the window's own state (the labels' whole sentences and the lists already loaded): it asks for nothing, counts
-nothing and changes nothing. A name nobody knows is said as such, never invented. It shows updating, failed, empty and
+reads the window's current retrieval-filter options and labels. It asks for nothing, counts
+nothing and changes nothing. Unavailable or stale names are withheld. It shows updating, failed, empty and
 unfiltered retrievals as what they are; and it closes itself when the retrieval changes under it (it never shows an
 obsolete result). Escape closes it and the focus returns to where it was.
 
@@ -109,6 +110,7 @@ window keeps repainting and says it is closing.
 """
 
 import contextlib
+import html
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -121,6 +123,7 @@ from PySide6.QtGui import (
     QAction,
     QCloseEvent,
     QColor,
+    QCursor,
     QFocusEvent,
     QFontMetrics,
     QFontMetricsF,
@@ -158,6 +161,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTextEdit,
     QToolButton,
+    QToolTip,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -173,16 +177,17 @@ from aspicioqda.app.attributes import (
 )
 from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
 from aspicioqda.app.context import QuotationContext
-from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, include_selected
+from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, ambiguous_values, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCoding, MatchKind, RetrievalFilterOptions
 from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
+from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
-from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter
+from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter, check_retrieval_values
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.interchange.retrieval_export import NothingRetrieved, RetrievalExportSummary
@@ -193,7 +198,13 @@ from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.context_dialog import ContextDialog
 from aspicioqda.ui.context_preview import ContextPreview, ContextPreviewState
 from aspicioqda.ui.document_list import DocumentList
-from aspicioqda.ui.filter_dialog import DocumentFilterDialog, ElidedLabel, RetrievalFilterDialog
+from aspicioqda.ui.filter_dialog import (
+    DocumentFilterDialog,
+    ElidedLabel,
+    RetrievalFilterDialog,
+    retrieval_document_disambiguation,
+    sorted_by_name,
+)
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
@@ -252,7 +263,7 @@ type RequestState = Literal["queued", "running", "completed", "failed", "discard
 type FilterState = Literal["none", "pending", "ready", "failed"]
 #: The state of the retrieval filter of "Citas codificadas" (Stage A9.2c1); it only matters while criteria are set:
 #: ``ready`` (nothing is pending and nothing failed), ``pending`` (the filtered retrieval is on its way) or ``failed``.
-type RetrievalFilterState = Literal["ready", "pending", "failed"]
+type RetrievalFilterState = Literal["ready", "pending", "failed", "unavailable"]
 #: A success handler; returning ``False`` means the reply was stale and not applied (logged as discarded).
 type SuccessHandler = Callable[[object], bool | None]
 
@@ -712,6 +723,14 @@ class Pending:
 
 
 @dataclass(frozen=True, slots=True)
+class _RetrievalDisplay:
+    """The read that produced the visible rows and counts, even during a refresh."""
+
+    seq: int
+    documents_in_scope: int | None = None  # only filtered retrievals report document scope
+
+
+@dataclass(frozen=True, slots=True)
 class _ContextWanted:
     """The one replaceable desired context request (Stage A9.3c2b2): the newest selection's quotation and full typed
     anchor, with the sequence number and project generation it was wanted under."""
@@ -780,10 +799,13 @@ class MainWindow(QMainWindow):
         self._coded_matches: dict[str, tuple[MatchedCoding, ...]] = {}
         #: The panel's retrieval sequence (Stage 6b.2): advanced by every request and every clearing of the panel.
         self._retrieval_seq = 0
+        self._retrieval_pending_seq: int | None = None
+        self._retrieval_display: _RetrievalDisplay | None = None
         #: The retrieval filter of the panel (Stage A9.2c1): session state only, independent of the navigator's filter.
         #: ``_retrieval_options_seq`` numbers the requests for the dialog's options (strict latest wins).
         self._retrieval_filter: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
         self._retrieval_filter_state: RetrievalFilterState = "ready"
+        self._retrieval_filter_invalid = False
         self._retrieval_options_seq = 0
         #: Stage A9.2c2. ``_retrieval_stale``: a metadata change happened and the criteria were not yet reconciled
         #: with options read after it. ``_retrieval_syncing``: the panel is held back (nothing is asked) until those
@@ -794,6 +816,7 @@ class MainWindow(QMainWindow):
         self._retrieval_syncing = False
         self._retrieval_dialog_wanted = False
         self._retrieval_dialog_open = False
+        self._retrieval_options: RetrievalFilterOptions | None = None
         self._retrieval_names: dict[str, str] = {}
         #: Stage A9.2f. ``_retrieval_unfiltered_failed``: the unfiltered retrieval was refused (set after the panel is
         #: cleared, so the details can tell a failure from a load in progress; the filtered failure is its own state).
@@ -1934,10 +1957,17 @@ class MainWindow(QMainWindow):
         criteria = self._retrieval_filter  # immutable: the request keeps the criteria it was made for
         self._retrieval_seq += 1
         seq = self._retrieval_seq  # this request's identity
+        self._retrieval_pending_seq = None
+        if self._closing:
+            return
         if self._retrieval_syncing and not criteria.is_empty:
             # the criteria are being reconciled with fresh options; the reconciliation asks once for the accepted ones
             self._set_retrieval_filter_state("pending")
             return
+        if self._retrieval_filter_invalid:
+            self._set_retrieval_filter_state("failed")
+            return
+        self._retrieval_pending_seq = seq
         if criteria.is_empty:  # no filter: the unfiltered retrieval, exactly as before the filter existed
             self._submit(
                 LoadCodeRetrieval(code_id, include),
@@ -1946,10 +1976,11 @@ class MainWindow(QMainWindow):
             )
             return
         self._set_retrieval_filter_state("pending")
+        options_seq = self._retrieval_options_seq
         self._submit(
             LoadFilteredCodeRetrieval(code_id, include, criteria),
             lambda value: self._filtered_loaded(code_id, include, criteria, seq, value),
-            lambda error: self._filtered_failed(code_id, include, criteria, seq, error),
+            lambda error: self._filtered_failed(code_id, include, criteria, seq, options_seq, error),
         )
 
     def _retrieval_is_current(
@@ -1965,18 +1996,25 @@ class MainWindow(QMainWindow):
             and self._retrieval_filter == criteria
         )
 
-    def _clear_coded(self) -> None:
-        self._retrieval_seq += 1  # a reply to any earlier request must not repopulate the cleared panel
+    def _clear_coded(self, *, keep_pending_retrieval: bool = False) -> None:
+        if not keep_pending_retrieval:
+            self._retrieval_seq += 1  # a reply to any earlier request must not repopulate the cleared panel
+            self._retrieval_pending_seq = None
         self.coded_quotations.blockSignals(True)
         self.coded_quotations.clear()
         self.coded_quotations.blockSignals(False)
         self._coded = {}
         self._coded_matches = {}
+        self._retrieval_display = None
         self._retrieval_shown = None  # Stage A9.4: nothing valid is shown until a reply is applied
         self.coded_counts.show_counts("")
         self._retrieval_unfiltered_failed = False
-        # nothing is pending any more and nothing has failed (yet), unless the criteria still await their options
-        self._set_retrieval_filter_state("pending" if self._retrieval_syncing else "ready")
+        state: RetrievalFilterState = "ready"
+        if self._retrieval_syncing or keep_pending_retrieval:
+            state = "pending"
+        elif self._retrieval_filter_invalid:
+            state = "failed"
+        self._set_retrieval_filter_state(state)
         self._invalidate_context()  # the signals were blocked: there is no selection, so no context (Stage A9.3c2b2)
 
     def _coded_loaded(self, code_id: CodeId, include: bool, seq: int, value: object) -> bool:
@@ -1984,6 +2022,8 @@ class MainWindow(QMainWindow):
             return False  # a newer request exists, or the selection or the toggle changed: this reply is obsolete
         assert isinstance(value, CodeRetrieval)
         self._fill_coded(value, include)
+        self._retrieval_pending_seq = None
+        self._retrieval_display = _RetrievalDisplay(seq)
         self._retrieval_shown = shown_retrieval(value, EMPTY_RETRIEVAL_FILTER, include)
         self.coded_counts.show_counts(
             messages.retrieval_counts_text(
@@ -2050,6 +2090,7 @@ class MainWindow(QMainWindow):
         self.action_retrieval_details = self._plain_action(messages.RETRIEVAL_DETAILS, self.show_retrieval_details)
         self.action_export_retrieval = self._plain_action(messages.EXPORT_RETRIEVAL, self.export_shown_retrieval)
         self.retrieval_filter_summary = _AbridgedLabel("")
+        self.retrieval_filter_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.retrieval_filter_summary.setObjectName("retrievalFilterSummary")
         self.retrieval_filter_button = QToolButton()
         self.retrieval_filter_button.setObjectName("retrievalFilterButton")
@@ -2084,13 +2125,17 @@ class MainWindow(QMainWindow):
         invalidated by the caller's own clearing of the panel)."""
         self._retrieval_filter = EMPTY_RETRIEVAL_FILTER
         self._retrieval_filter_state = "ready"
+        self._retrieval_filter_invalid = False
         self._retrieval_options_seq += 1
         self._retrieval_stale = False
         self._retrieval_syncing = False
         self._retrieval_dialog_wanted = False
         self._retrieval_dialog_open = False
+        self._retrieval_options = None
         self._retrieval_names = {}
         self._retrieval_unfiltered_failed = False
+        self._retrieval_pending_seq = None
+        self._retrieval_display = None
         self._retrieval_shown = None
         self._update_retrieval_summary()
 
@@ -2100,17 +2145,37 @@ class MainWindow(QMainWindow):
 
     def _update_retrieval_summary(self) -> None:
         self._close_retrieval_details()  # the state or the criteria changed: open details would describe the old ones
+        label = self.retrieval_filter_summary
+        previous_tooltip = label.toolTip()
         criteria = self._retrieval_filter
         if not self._project_open or criteria.is_empty:
-            self.retrieval_filter_summary.set_abridged("", "", "")
-            return
-        counts = (len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions))
-        state = self._retrieval_filter_state
-        self.retrieval_filter_summary.set_abridged(
-            messages.retrieval_filter_summary_text(state, *counts),
-            messages.retrieval_filter_summary_abridged(state, *counts),
-            messages.retrieval_filter_summary_tooltip(state, *counts),
-        )
+            label.set_abridged("", "", "")
+            label.setAccessibleDescription("")
+        else:
+            counts = (len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions))
+            state = self._retrieval_filter_state
+            preview, lines = self._retrieval_criteria_presentation()
+            short = messages.retrieval_filter_summary_abridged(state, *counts)
+            text = messages.retrieval_filter_summary_text(state, *counts)
+            count_sentence = messages.retrieval_filter_summary_tooltip(state, *counts)
+            label.set_abridged(f"{short}: {preview}" if state == "ready" and preview else text, short, count_sentence)
+            description = ""
+            if lines:
+                description = count_sentence + "\n" + " y\n".join(lines)
+                tooltip = (
+                    f"<pre>{html.escape(description)}</pre>"
+                    if "<" in description or "&" in description
+                    else description
+                )
+                label.setToolTip(tooltip)
+                if any(condition.values for condition in criteria.documents.conditions):
+                    _, exact_lines = self._retrieval_criteria_presentation(include_value_identity=True)
+                    description = count_sentence + "\n" + " y\n".join(exact_lines)
+            label.setAccessibleDescription(description)
+        if previous_tooltip != label.toolTip() and QToolTip.isVisible() and QToolTip.text() == previous_tooltip:
+            # Qt delays hideText(). Replace the obsolete text immediately, then let Qt dismiss the popup.
+            QToolTip.showText(QCursor.pos(), label.toolTip() or messages.RETRIEVAL_DETAILS_UNFILTERED, label)
+            QToolTip.hideText()
 
     # --- keyboard-accessible details of the retrieval (Stage A9.2f) -------------------------------------------------
 
@@ -2146,12 +2211,13 @@ class MainWindow(QMainWindow):
             summary = messages.retrieval_filter_summary_tooltip(
                 state, len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions)
             )
-            if state != "pending":  # while it updates, the names are being read again: none is said as current
-                lines = self._retrieval_criteria_lines()
+            _, lines = self._retrieval_criteria_presentation(include_ids=True, include_value_identity=True)
         if not criteria.is_empty and state == "pending":
             outcome = "updating"
         elif not criteria.is_empty and state == "failed":
             outcome = "failed"
+        elif state == "unavailable":
+            outcome = "unavailable"
         elif self.codes.current_code_id() is None:
             outcome = "no_code"
         elif counts:
@@ -2162,28 +2228,82 @@ class MainWindow(QMainWindow):
             outcome = "loading"
         return messages.retrieval_details_text(summary=summary, criteria=lines, outcome=outcome, counts=counts)
 
-    def _retrieval_criteria_lines(self) -> list[str]:
-        """The criteria with the names the window holds now (the document, group and attribute lists); an id nobody in
-        those lists has is shown as unknown, never guessed. Text values are shown whole, between quotation marks."""
+    def _retrieval_criteria_match_options(self, options: RetrievalFilterOptions) -> bool:
+        """Check the complete reference catalogs and canonical types, regardless of value occurrence."""
         criteria = self._retrieval_filter
-        groups = {group.group_id: group.name for group in self._groups}
-        attributes = {attribute.attribute_id: attribute for attribute in self._attributes}
+        if (
+            criteria.restricted_to(options.document_ids, options.filters.group_ids, options.filters.attribute_ids)
+            != criteria
+        ):
+            return False
+        try:
+            check_retrieval_values(criteria, {a.attribute_id: a.value_type for a in options.filters.attributes})
+        except ValidationError:
+            return False
+        return True
 
-        def ordered(names: list[str | None]) -> list[str | None]:
-            return sorted(names, key=lambda name: (name is None, name or ""))
+    def _retrieval_criteria_presentation(
+        self, *, include_ids: bool = False, include_value_identity: bool = False
+    ) -> tuple[str, list[str]]:
+        """Describe verified references. The details include stable IDs even for undetected look-alikes."""
+        criteria = self._retrieval_filter
+        options = self._retrieval_options
+        if self._retrieval_filter_state not in ("ready", "unavailable") or self._retrieval_stale or options is None:
+            return "", []
+        if not self._retrieval_criteria_match_options(options):
+            return "", []
+        documents: list[str] = []
+        if criteria.document_ids:
+            look_alike, prefixes = retrieval_document_disambiguation(options.documents)
+            selected = (d for d in options.documents if d.document_id in criteria.document_ids)
+            for document in sorted_by_name(selected, lambda d: d.name, lambda d: d.document_id):
+                name = document.name
+                prefix = prefixes.get(name, 0)
+                identifier = document.document_id if include_ids else document.document_id[:prefix]
+                documents.append(messages.retrieval_text_choice(name, name in look_alike, identifier=identifier))
 
-        documents = ordered([self._document_names.get(document_id) for document_id in criteria.document_ids])
-        group_names = ordered([groups.get(group_id) for group_id in criteria.documents.group_ids])
-        conditions: list[tuple[str | None, list[str], bool]] = []
-        for condition in criteria.documents.conditions:
-            attribute = attributes.get(condition.attribute_id)
-            kind = str(attribute.value_type) if attribute is not None else "text"
-            values = [
-                f"\u00ab{value}\u00bb" if kind == "text" else messages.attribute_value_display(kind, value)
-                for value in sorted(condition.values)
+        groups: list[str] = []
+        if criteria.documents.group_ids:
+            look_alike = ambiguous_values(g.name for g in options.filters.groups)
+            selected_groups = (g for g in options.filters.groups if g.group_id in criteria.documents.group_ids)
+            groups = [
+                messages.retrieval_text_choice(
+                    g.name, g.name in look_alike, identifier=g.group_id if include_ids else ""
+                )
+                for g in sorted_by_name(selected_groups, lambda g: g.name, lambda g: g.group_id)
             ]
-            conditions.append((attribute.name if attribute is not None else None, values, condition.include_missing))
-        return messages.retrieval_criteria_lines(documents, group_names, conditions)
+
+        conditions: list[tuple[str, list[str], bool]] = []
+        if criteria.documents.conditions:
+            attributes = {a.attribute_id: a for a in options.filters.attributes}
+            by_id = {c.attribute_id: c for c in criteria.documents.conditions}
+            look_alike = ambiguous_values(a.name for a in attributes.values())
+            selected_attributes = (attributes[key] for key in by_id)
+            for attr in sorted_by_name(selected_attributes, lambda a: a.name, lambda a: a.attribute_id):
+                condition = by_id[attr.attribute_id]
+                if attr.value_type == "text":
+                    ordered = sorted_by_name(condition.values, lambda v: v, lambda _: "")
+                    if include_value_identity:
+                        values = [
+                            f"{messages.retrieval_text_choice(value, False)} {messages.retrieval_value_identity(value)}"
+                            for value in ordered
+                        ]
+                    else:
+                        catalog = {choice.value for choice in attr.values} | condition.values
+                        flagged = ambiguous_values(catalog, lambda v: messages.attribute_value_display("text", v))
+                        values = [messages.retrieval_text_choice(value, value in flagged) for value in ordered]
+                else:
+                    values = [messages.attribute_value_display(attr.value_type, v) for v in sorted(condition.values)]
+                conditions.append(
+                    (
+                        messages.retrieval_text_choice(
+                            attr.name, attr.name in look_alike, identifier=attr.attribute_id if include_ids else ""
+                        ),
+                        values,
+                        condition.include_missing,
+                    )
+                )
+        return messages.named_retrieval_criteria(documents, groups, conditions)
 
     def open_retrieval_filter_dialog(self) -> None:
         """Ask for the options as they are stored now, then let the person choose. A read: allowed while a change is
@@ -2197,9 +2317,10 @@ class MainWindow(QMainWindow):
         self._retrieval_options_seq += 1
         seq = self._retrieval_options_seq  # this request's identity
         generation = self._generation  # the project it was asked for
+        retrieval_cutoff = self._retrieval_seq  # the worker executes requests in submission order
         self._submit(
             LoadRetrievalFilterOptions(),
-            lambda value: self._retrieval_options_loaded(seq, generation, value),
+            lambda value: self._retrieval_options_loaded(seq, generation, retrieval_cutoff, value),
             lambda error: self._retrieval_options_failed(seq, generation, error),
         )
 
@@ -2211,17 +2332,44 @@ class MainWindow(QMainWindow):
             and self._project_open
         )
 
-    def _retrieval_options_loaded(self, seq: int, generation: int, value: object) -> bool:
+    def _retrieval_options_loaded(self, seq: int, generation: int, retrieval_cutoff: int, value: object) -> bool:
         if not self._retrieval_options_current(seq, generation):
             return False  # a newer request exists, or the project is gone or another one: nothing for this reply
         assert isinstance(value, RetrievalFilterOptions)
+        self._retrieval_options = value
         if self._retrieval_stale:  # something changed after the criteria were last checked: reconcile, ask once
             self._reconcile_retrieval_filter(value)
+        elif not self._retrieval_filter.is_empty:
+            self._check_retrieval_against_options(value, retrieval_cutoff)
         self._remember_retrieval_names(value)
         if self._retrieval_dialog_wanted:
             self._retrieval_dialog_wanted = False
             self._choose_retrieval_filter(value)
         return True
+
+    def _check_retrieval_against_options(self, options: RetrievalFilterOptions, cutoff: int) -> None:
+        """Apply catalog proof to earlier reads in the worker queue, regardless of callback delivery order."""
+        display = self._retrieval_display
+        pending = self._retrieval_pending_seq
+        covers_display = display is not None and display.seq <= cutoff
+        covers_pending = pending is not None and pending <= cutoff
+        covers_current = (display is None or covers_display) and (pending is None or covers_pending)
+        invalid = not self._retrieval_criteria_match_options(options)
+        if covers_current:
+            self._retrieval_filter_invalid = invalid
+
+        zero_scope = not invalid and options.filters.rules_out_documents(self._retrieval_filter.documents)
+        positive_scope = display is not None and (display.documents_in_scope or 0) > 0
+        retire_display = covers_display and (invalid or (zero_scope and positive_scope))
+        supersede_pending = covers_pending and (invalid or zero_scope)
+        if retire_display or supersede_pending or (covers_current and invalid):
+            keep_pending = pending is not None and not supersede_pending
+            self._clear_coded(keep_pending_retrieval=keep_pending)
+            if zero_scope and not keep_pending:
+                self._set_retrieval_filter_state("unavailable")
+            self._update_actions()
+        else:
+            self._update_retrieval_summary()
 
     def _choose_retrieval_filter(self, options: RetrievalFilterOptions) -> None:
         """Show the dialog (modal) for these options and the criteria of now. A change that succeeds while it is open
@@ -2239,10 +2387,13 @@ class MainWindow(QMainWindow):
             if self._retrieval_stale:
                 self._begin_retrieval_sync()
             return
-        if self._retrieval_stale and not chosen.is_empty:
+        if (self._retrieval_stale or self._retrieval_options is not options) and not chosen.is_empty:
             self._retrieval_filter = chosen  # what was accepted is reconciled with fresh options before it is asked
             self._begin_retrieval_sync()
-        elif chosen != self._retrieval_filter or self._retrieval_filter_state == "failed":  # the same again retries
+        elif chosen != self._retrieval_filter or self._retrieval_filter_state in (
+            "failed",
+            "unavailable",
+        ):  # the same again retries
             self._apply_retrieval_filter(chosen)
 
     def _retrieval_options_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
@@ -2267,10 +2418,14 @@ class MainWindow(QMainWindow):
 
     def _retrieval_inputs_changed(self) -> None:
         """A successful change to documents, groups, memberships, attributes or values: with an active retrieval filter
-        the shown results are no longer authoritative. Nothing is asked while no filter is active (the unfiltered
-        retrieval depends on none of this). Called only by the success handlers, never for a failed or cancelled
-        change."""
-        if self._retrieval_filter.is_empty or not self._project_open or self._closing:
+        the shown results are no longer authoritative. With no active filter, an outstanding first chooser gets fresh
+        options. An open first chooser refreshes only if its stale selection is applied. Called by success handlers."""
+        self._retrieval_options = None
+        if not self._project_open or self._closing:
+            return
+        if self._retrieval_filter.is_empty:
+            if self._retrieval_dialog_wanted:
+                self._request_retrieval_options()
             return
         self._begin_retrieval_sync()
 
@@ -2330,12 +2485,15 @@ class MainWindow(QMainWindow):
     def _apply_retrieval_filter(self, criteria: RetrievalFilter) -> None:
         """Set the criteria (session state), drop what the panel shows and ask again for the selected code. Anything
         still on its way for the old criteria is obsolete (``_clear_coded`` advances the sequence)."""
+        self._retrieval_filter_invalid = self._retrieval_filter_invalid and criteria == self._retrieval_filter
         self._retrieval_filter = criteria
+        code = self.codes.current_code_id()
+        if code is None and self._retrieval_options is not None:
+            self._retrieval_filter_invalid = not self._retrieval_criteria_match_options(self._retrieval_options)
         self._retrieval_stale = False  # these criteria are decided; nothing is held back any more
         self._retrieval_syncing = False
         self._clear_coded()
         self._update_actions()
-        code = self.codes.current_code_id()
         if code is not None and self._project_open and not self._closing:
             self._reload_coded(CodeId(code))
 
@@ -2353,6 +2511,8 @@ class MainWindow(QMainWindow):
             self._show("error", messages.RETRIEVAL_FILTER_MISMATCH)
             return True
         self._fill_coded(retrieval, include)
+        self._retrieval_pending_seq = None
+        self._retrieval_display = _RetrievalDisplay(seq, value.documents_in_scope)
         self._retrieval_shown = shown_retrieval(value, criteria, include)
         self.coded_counts.show_counts(  # the whole detail is the text, tooltip and accessible name; one line is painted
             messages.filtered_retrieval_counts_text(
@@ -2380,13 +2540,22 @@ class MainWindow(QMainWindow):
         return True
 
     def _filtered_failed(
-        self, code_id: CodeId, include: bool, criteria: RetrievalFilter, seq: int, error: ErrorInfo
+        self, code_id: CodeId, include: bool, criteria: RetrievalFilter, seq: int, options_seq: int, error: ErrorInfo
     ) -> bool:
         """A refused or failed filtered retrieval (a document, group or attribute that is gone, a damaged hierarchy...):
         the list is cleared and the filter stays shown as active with an error; unfiltered results are never shown in
         its place. An error of an obsolete request is discarded exactly like an obsolete success."""
         if not self._retrieval_is_current(code_id, include, seq, criteria):
             return False
+        if error.code == "REFERENCE_NOT_FOUND":
+            # The current read contradicted earlier options. Keep criteria for correction and discard older options.
+            self._retrieval_options = None
+            if error.reason == "unknown" and not error.integrity:  # filter references, rather than an unknown code
+                self._retrieval_filter_invalid = True
+            if self._retrieval_options_seq == options_seq:
+                self._retrieval_options_seq += 1
+                if self._retrieval_dialog_wanted:
+                    self._request_retrieval_options()  # fulfill the explicit chooser request with current options
         self._clear_coded()
         self._set_retrieval_filter_state("failed")
         self._update_actions()

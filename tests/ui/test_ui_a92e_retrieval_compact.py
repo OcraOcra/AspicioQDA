@@ -126,7 +126,7 @@ def test_an_empty_result_and_a_failed_retrieval_stay_distinguishable_in_the_comp
     assert state_of(w) == "ready" and ids_of(w) == [] and (w.banner_kind, w.banner.text()) == banner
     assert w.coded_counts.text().startswith("Ninguna cita cumple el filtro.")
     assert w.coded_counts.shown_text().startswith("Ninguna cita cumple el filtro")
-    assert w.retrieval_filter_summary.text() == "Filtro activo: 1 grupo"
+    assert w.retrieval_filter_summary.text() == "Filtro activo: grupo «Vacio»"
     env.apply(env.unknown_group())  # a failure
     assert state_of(w) == "failed" and ids_of(w) == []
     assert w.coded_counts.text() == "" and w.coded_counts.toolTip() == "" and w.coded_counts.accessibleName() == ""
@@ -200,7 +200,7 @@ def test_the_summary_in_the_window_keeps_its_whole_sentence_for_every_state(env:
     env.code("Raiz")
     env.apply(env.sur())
     label = w.retrieval_filter_summary
-    assert label.text() == "Filtro activo: 1 grupo" and label.accessibleName() == "Filtro de citas activo: 1 grupo"
+    assert label.text() == "Filtro activo: grupo «Sur»" and label.accessibleName() == "Filtro de citas activo: 1 grupo"
     env.apply(env.unknown_group())
     assert label.text() == messages.RETRIEVAL_FILTER_FAILED_SHORT and label.accessibleName() == (
         messages.RETRIEVAL_FILTER_FAILED

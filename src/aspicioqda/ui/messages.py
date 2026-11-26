@@ -555,7 +555,11 @@ RETRIEVAL_FILTERS_BUTTON: Final = "Filtros"
 RETRIEVAL_FILTERS_ACCESSIBLE: Final = "Filtros de citas"
 RETRIEVAL_FILTERS_BUTTON_HINT: Final = (
     "Filtrar las citas codificadas por documento, grupo o atributo. "
-    "Es independiente del filtro de la lista de documentos."
+    "Para leer los criterios completos, abra Detalles de la recuperación desde este menú."
+)
+RETRIEVAL_RESULTS_UNAVAILABLE: Final = "Citas no disponibles"
+RETRIEVAL_RESULTS_UNAVAILABLE_DETAIL: Final = (
+    "Los resultados anteriores ya no están vigentes. Vuelva a aplicar el filtro para recuperar las citas."
 )
 RETRIEVAL_FILTER_UPDATING: Final = "Filtro activo: actualizando\u2026"
 RETRIEVAL_FILTER_FAILED_SHORT: Final = "Filtro activo: error"
@@ -587,6 +591,8 @@ def retrieval_filter_summary_text(state: str, documents: int, groups: int, attri
     ``Filtro activo: 2 documentos, 1 grupo``, ``Filtro activo: actualizando...`` or ``Filtro activo: error``."""
     if not (documents or groups or attributes):
         return ""
+    if state == "unavailable":
+        return RETRIEVAL_RESULTS_UNAVAILABLE
     if state == "pending":
         return RETRIEVAL_FILTER_UPDATING
     if state == "failed":
@@ -603,6 +609,8 @@ def retrieval_filter_summary_tooltip(state: str, documents: int, groups: int, at
     shown = retrieval_filter_description(documents, groups, attributes)
     if state == "pending":
         return f"{RETRIEVAL_FILTER_UPDATING} ({shown})"
+    if state == "unavailable":
+        return f"{RETRIEVAL_RESULTS_UNAVAILABLE} ({shown})"
     return f"Filtro de citas activo: {shown}"
 
 
@@ -645,6 +653,8 @@ def retrieval_filter_summary_abridged(state: str, documents: int, groups: int, a
     alone (the counts of criteria are in the tooltip and the accessible name, the dialog lists the criteria)."""
     if not (documents or groups or attributes):
         return ""
+    if state == "unavailable":
+        return RETRIEVAL_RESULTS_UNAVAILABLE
     if state == "pending":
         return RETRIEVAL_FILTER_UPDATING_SHORT
     if state == "failed":
@@ -679,8 +689,7 @@ RETRIEVAL_DETAILS: Final = "Detalles de la recuperaci\u00f3n\u2026"
 RETRIEVAL_DETAILS_TITLE: Final = "Detalles de la recuperaci\u00f3n"
 RETRIEVAL_DETAILS_CLOSE: Final = "Cerrar"
 RETRIEVAL_DETAILS_UNFILTERED: Final = "Las citas se muestran sin filtro de citas."
-RETRIEVAL_DETAILS_CRITERIA: Final = "Criterios del filtro:"
-RETRIEVAL_NAME_UNAVAILABLE: Final = "(nombre no disponible)"
+RETRIEVAL_DETAILS_CRITERIA: Final = "Se cumplen todos estos criterios:"
 RETRIEVAL_DETAILS_NO_CODE: Final = (
     "No hay ning\u00fan c\u00f3digo seleccionado: seleccione uno para ver sus citas y su recuento."
 )
@@ -692,26 +701,68 @@ RETRIEVAL_DETAILS_LOADING: Final = "Las citas del c\u00f3digo se est\u00e1n carg
 RETRIEVAL_DETAILS_FAILED: Final = "La recuperaci\u00f3n no se complet\u00f3: no se muestran citas ni recuento."
 
 
-def _quoted_name(name: str | None) -> str:
-    return RETRIEVAL_NAME_UNAVAILABLE if name is None else f"\u00ab{name}\u00bb"
+def _escape_retrieval_character(char: str) -> bool:
+    """Escape Qt text markers, invisible selectors and letters outside the Latin script."""
+    point = ord(char)
+    category = unicodedata.category(char)
+    return (
+        category in {"Cc", "Cf", "Zl", "Zp"}
+        or char in "\u00a0\ufffc"
+        # QTextDocument uses U+FDD0/U+FDD1 as frame boundaries.
+        or 0xFDD0 <= point <= 0xFDEF
+        or (point & 0xFFFF) >= 0xFFFE
+        or 0xFE00 <= point <= 0xFE0F
+        or 0xE0100 <= point <= 0xE01EF
+        or 0x180B <= point <= 0x180D
+        or point == 0x180F
+        or (point > 127 and category.startswith("L") and not unicodedata.name(char, "").startswith("LATIN "))
+    )
 
 
-def retrieval_criteria_lines(
-    documents: Sequence[str | None],
-    groups: Sequence[str | None],
-    attributes: Sequence[tuple[str | None, Sequence[str], bool]],
-) -> list[str]:
-    """The selected criteria, one line per kind (``None`` is a name nobody knows: it is said, never invented).
-    ``attributes`` are ``(name, shown values, with "Sin valor")``."""
+def retrieval_text_choice(value: str, ambiguous: bool, *, identifier: str = "") -> str:
+    """Quote one exact criterion, with reversible escapes and the chooser's Unicode cues."""
+    escapes = {"\\": "\\\\", "«": "\\«", "»": "\\»", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    parts: list[str] = []
+    for char in value:
+        if char in escapes:
+            parts.append(escapes[char])
+        elif _escape_retrieval_character(char):
+            digits = 4 if ord(char) <= 0xFFFF else 8
+            parts.append(f"\\{'u' if digits == 4 else 'U'}{ord(char):0{digits}X}")
+        else:
+            parts.append(char)
+    shown = "«" + "".join(parts) + "»"
+    if ambiguous or has_invisible_text(value):
+        shown += f" [{codepoints_text(value, limit=len(value) if ambiguous else 6)}]"
+    return f"{shown} (id {identifier})" if identifier else shown
+
+
+def retrieval_value_identity(value: str) -> str:
+    """Every original code point, in order, with no visual-ambiguity heuristic or truncation."""
+    return "[" + " ".join(f"U+{ord(char):04X}" for char in value) + "]"
+
+
+def named_retrieval_criteria(
+    documents: Sequence[str], groups: Sequence[str], attributes: Sequence[tuple[str, list[str], bool]]
+) -> tuple[str, list[str]]:
+    """First criterion for the heading and all alternatives for the accessible details."""
+    items: list[str] = []
     lines: list[str] = []
-    if documents:
-        lines.append("Documentos: " + "; ".join(_quoted_name(name) for name in documents))
-    if groups:
-        lines.append("Grupos: " + "; ".join(_quoted_name(name) for name in groups))
+    for singular, plural, names in (("documento", "Documentos", documents), ("grupo", "Grupos", groups)):
+        if names:
+            items.extend(f"{singular} {name}" for name in names)
+            lines.append(f"{plural}: " + " o ".join(names))
     for name, values, missing in attributes:
-        shown = [*values, NO_VALUE_CHECK] if missing else list(values)
-        lines.append(f"Atributo {_quoted_name(name)}: " + "; ".join(shown))
-    return lines
+        alternatives = [*values, NO_VALUE_CHECK] if missing else values
+        first = alternatives[0]
+        if len(alternatives) > 1:
+            first += f" (+{_count(len(alternatives) - 1, 'opción', 'opciones')})"
+        items.append(f"{name} = {first}")
+        lines.append(f"Atributo {name}: " + " o ".join(alternatives))
+    preview = items[0] if items else ""
+    if len(items) > 1:
+        preview += f" (+{len(items) - 1})"
+    return preview, lines
 
 
 def retrieval_details_text(*, summary: str, criteria: Sequence[str], outcome: str, counts: str) -> str:
@@ -727,6 +778,7 @@ def retrieval_details_text(*, summary: str, criteria: Sequence[str], outcome: st
             "updating": RETRIEVAL_DETAILS_UPDATING,
             "loading": RETRIEVAL_DETAILS_LOADING,
             "failed": RETRIEVAL_DETAILS_FAILED,
+            "unavailable": RETRIEVAL_RESULTS_UNAVAILABLE_DETAIL,
             "no_code": RETRIEVAL_DETAILS_NO_CODE,
         }[outcome]
     )

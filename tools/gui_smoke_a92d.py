@@ -766,8 +766,8 @@ def run_scenarios(run: Run, defect: str | None) -> None:
     run.apply(docs_only, "03-dialog-documents-selected")
     run.matches_oracle("documents only", E, include, docs_only)
     run.check(
-        "the summary counts the documents",
-        w.retrieval_filter_summary.text() == "Filtro activo: 4 documentos",
+        "the summary names the first selected document and counts the rest",
+        w.retrieval_filter_summary.text() == "Filtro activo: documento «Entrevista 01» (+3)",
         w.retrieval_filter_summary.text(),
     )
     run.shot("03-documents-only-active")
@@ -791,8 +791,8 @@ def run_scenarios(run: Run, defect: str | None) -> None:
             len(run.expected(include, E, part).quotations) > len(got.quotations),
         )
     run.check(
-        "the summary counts documents, groups and attributes",
-        w.retrieval_filter_summary.text() == "Filtro activo: 4 documentos, 2 grupos, 2 atributos",
+        "the summary preview accounts for every selected criterion",
+        w.retrieval_filter_summary.text() == "Filtro activo: documento «Entrevista 01» (+7)",
         w.retrieval_filter_summary.text(),
     )
     run.check(
@@ -969,7 +969,7 @@ def run_scenarios(run: Run, defect: str | None) -> None:
     run.matches_oracle("after the group was deleted", E, include, after_group)
     run.check(
         "the summary follows",
-        w.retrieval_filter_summary.text() == "Filtro activo: 4 documentos, 1 grupo, 2 atributos",
+        w.retrieval_filter_summary.text() == "Filtro activo: documento «Entrevista 01» (+6)",
         w.retrieval_filter_summary.text(),
     )
     run.shot("17-after-group-deleted")
@@ -1353,10 +1353,11 @@ def run_compact(run: Run) -> None:
         label.text() == label.toolTip() == label.accessibleName() and "Documentos en el filtro" in label.text(),
     )
     run.check(
-        "filtered: the heading's state word is painted whole; the criteria are the accessible name",
+        "filtered: the heading's state word is painted whole; the accessible description holds the criteria",
         summary.shown_text() == messages.RETRIEVAL_FILTER_ACTIVE_SHORT
         and summary.text().startswith("Filtro activo: ")
-        and summary.accessibleName() == summary.toolTip().strip() != "",
+        and summary.accessibleName() == "Filtro de citas activo: 1 grupo"
+        and summary.accessibleDescription() == summary.toolTip().strip() != "",
         summary.shown_text(),
     )
     run.check(
@@ -1440,7 +1441,7 @@ def run_details(run: Run) -> None:
     summary_full = messages.retrieval_filter_summary_tooltip("ready", 0, 1, 0)
     expected_text = messages.retrieval_details_text(
         summary=summary_full,
-        criteria=messages.retrieval_criteria_lines([], ["Norte"], []),
+        criteria=[f"Grupos: «Norte» (id {run.world.groups['Norte']})"],
         outcome="counts",
         counts=counts_full,
     )
@@ -1584,10 +1585,10 @@ def run_details(run: Run) -> None:
         f"{seen_a.get('text')!r} != {expected_text!r}",
     )
     run.check(
-        "the whole text equals the existing complete labels exactly",
+        "the accessible description and details identify the same group and retrieval counts",
         seen_a.get("text") is not None
-        and summary.toolTip() in seen_a["text"]
-        and summary.accessibleName() in seen_a["text"]
+        and summary.accessibleDescription() == summary_full + "\nGrupos: «Norte»"
+        and "Grupos: «Norte»" in seen_a["text"]
         and label.text() in seen_a["text"],
     )
     run.check("Escape closed the details and the focus is back on the list", back_to(w.coded_quotations))
