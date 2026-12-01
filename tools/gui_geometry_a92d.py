@@ -110,7 +110,7 @@ def measure(window: MainWindow, spy: WidthSpy) -> dict[str, Any]:
     assert central is not None
     outer, inner = central.findChildren(QSplitter)[0], central.findChildren(QSplitter)[1]
     left = window.documents.parentWidget()
-    right = window.coded_quotations.parentWidget()
+    right = window.codes.parentWidget()
     assert left is not None and right is not None
     row = window.retrieval_filter_summary.parentWidget()
     assert row is not None and row.layout() is not None

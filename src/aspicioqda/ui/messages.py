@@ -468,6 +468,10 @@ def busy_text(running: str | None, first_queued: str | None, queued: int) -> str
 
 # --- retrieval by code, optionally with subcodes (Stage 6b) ---------------------------------------------------------
 
+DOCUMENT_TAB_TITLE: Final = "Documento"
+RETRIEVAL_TAB_TITLE: Final = "Citas codificadas"
+CENTER_TABS_ACCESSIBLE: Final = "\u00c1rea central"
+SHOW_RETRIEVAL_TAB: Final = "Ver citas codificadas"
 INCLUDE_SUBCODES: Final = "Incluir subc\u00f3digos"
 RETRIEVAL_HIERARCHY_DAMAGED: Final = (
     "La jerarqu\u00eda de c\u00f3digos del proyecto est\u00e1 da\u00f1ada (un c\u00f3digo sin superior o un ciclo). "

@@ -100,6 +100,7 @@ def click_row(env: Env, key: str, *, double: bool = False) -> None:
     """Click (or double-click) the row of ``key`` with the left mouse button on the list's viewport. A double-click is
     what Windows sends: a click (press, release) and then the double-click event (``QTest.mouseDClick`` alone does not
     activate a row that was not already the current one)."""
+    env.window.show_retrieval_tab()
     item = env.coded.item(env.row(key))
     env.coded.scrollToItem(item)  # a row outside the viewport cannot be clicked
     env.settle()
@@ -352,6 +353,7 @@ def test_the_complete_keyboard_journey_in_one_session(env: Env) -> None:
     assert len(probe.requests) == asked_before_enter and env.on_context_page()
 
     # 12. Leave the overview; the list's keyboard menu (what the Menu key delivers) opens it again.
+    w.show_retrieval_tab(focus_list=True)
     QTest.keyClick(coded, Qt.Key.Key_Tab)
     env.settle()
     QTest.keyClick(preview.body, Qt.Key.Key_Escape)
@@ -433,6 +435,7 @@ def test_the_same_journey_with_the_mouse(env: Env) -> None:
     settle_navigation(env, "a", "e")
     env.idle()
     env.expect_shown("e")
+    w.show_retrieval_tab()
     ensure_active(env)
     click_button(preview.back_button)
     env.idle()

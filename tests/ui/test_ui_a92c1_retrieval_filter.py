@@ -1040,14 +1040,16 @@ def test_the_retrieval_heading_adds_no_minimum_or_preferred_width_and_no_height(
     taller than the plain title label it replaced."""
     window.resize(*size)
     window.show()
+    window.show_retrieval_tab()
     pump(qapp, lambda: window.isVisible())
-    right = window.coded_quotations.parentWidget()
-    assert right is not None
+    right = window.codes.parentWidget()
+    retrieval = window.coded_quotations.parentWidget()
+    assert right is not None and retrieval is not None
     splitter = window.centralWidget().findChildren(QSplitter)[1]  # type: ignore[union-attr]
-    with_row, preferred, sizes = hint_set(window), right.sizeHint().width(), splitter.sizes()
+    with_row, preferred, sizes = hint_set(window), retrieval.sizeHint().width(), splitter.sizes()
     for widget in retrieval_row_widgets(window):
         widget.hide()
-    without_row, without_preferred = hint_set(window), right.sizeHint().width()
+    without_row, without_preferred = hint_set(window), retrieval.sizeHint().width()
     for widget in retrieval_row_widgets(window):
         widget.show()
     assert hint_set(window) == with_row and splitter.sizes() == sizes

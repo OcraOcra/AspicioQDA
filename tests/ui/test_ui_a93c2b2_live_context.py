@@ -259,6 +259,7 @@ class Env:
         self.wait(lambda: w.idle and w.documents.count() == 3)
         assert w.codes.select_code(built.code)
         self.wait(lambda: w.idle and self.coded.count() == len(built.ids))
+        w.show_retrieval_tab()
         w.activateWindow()  # the keyboard tests need the window active (native Windows does not always grant it)
         self.wait(lambda: QApplication.activeWindow() is w)
         self.settle()
@@ -277,6 +278,7 @@ class Env:
         return None if item is None else self.built.key_of(str(item.data(ID_ROLE)))
 
     def focus_list(self) -> None:
+        self.window.show_retrieval_tab()
         for _ in range(40):  # native Windows may take a moment to (re)grant the window its activation
             self.window.activateWindow()
             self.coded.setFocus(Qt.FocusReason.OtherFocusReason)

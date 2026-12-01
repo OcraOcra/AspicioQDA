@@ -93,7 +93,7 @@ def geometry(window: MainWindow) -> dict[str, Any]:
     central = window.centralWidget()
     assert central is not None
     inner = central.findChildren(QSplitter)[1]
-    right = window.coded_quotations.parentWidget()
+    right = window.codes.parentWidget()
     assert right is not None
     bottom = window.bottom_stack
     return {

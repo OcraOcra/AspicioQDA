@@ -230,6 +230,7 @@ def test_a_filter_takes_no_more_height_than_the_unfiltered_counts_and_never_chan
     window.show()
     env = Env(window, prompts, wait, info)
     env.open()
+    window.show_retrieval_tab()
     pump(qapp, lambda: window.isVisible())
     env.code("Raiz")
     env.include(True)  # the wrapped state: the panel of A9.2d, and the most the unfiltered counts ever take
@@ -263,6 +264,7 @@ def test_the_one_line_counts_never_ask_for_width_whatever_they_say(
     window.show()
     env = Env(window, prompts, wait, info)
     env.open()
+    window.show_retrieval_tab()
     pump(qapp, lambda: window.isVisible())
     env.code("Raiz")
     env.apply(env.norte())

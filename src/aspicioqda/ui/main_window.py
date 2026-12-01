@@ -104,6 +104,13 @@ reads the retrieval again in one transaction and refuses the export unless it eq
 written, the panel is asked for again). An empty shown result says so and asks for no destination; cancelling the
 destination dialog submits nothing.
 
+**Retrieval in the centre tab (Stage A9.6).** The "Citas codificadas" panel lives in a single non-closable tab in the
+centre ``QTabWidget`` (``centerTabs``) alongside the "Documento" viewer tab, so the document context stays one click
+away and the single-submitter, single-FIFO-worker ordering assumption (A9.5) remains intact. Selecting a code loads its
+coded quotations in the background without leaving the document tab; activating a code (Enter, double-click or "Ver
+citas codificadas") or clicking the tab shows the retrieval tab, while selecting a document or navigating to a quotation
+(Enter, double-click or "Ir a la cita") switches back to the document tab.
+
 **Closing.** Once the window starts closing, no new request is accepted. The worker finishes the operation in progress
 (never interrupted or terminated), closes the project on its own thread (releasing the lock) and ends; meanwhile the
 window keeps repainting and says it is closing.
@@ -159,6 +166,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTextEdit,
     QToolButton,
     QToolTip,
@@ -894,6 +902,7 @@ class MainWindow(QMainWindow):
         self.text_view = QPlainTextEdit()
         self.text_view.setObjectName("documentText")
         self.text_view.setReadOnly(True)
+        self.text_view.setTabChangesFocus(True)
         # Keep the viewport width constant across document switches (Stage 6a). With the default "as needed" policy
         # the bar appears only after a long document is laid out, which narrows the viewport, re-wraps the text and
         # clamps the scroll position that navigation had just computed, leaving a late target outside the view.
@@ -930,20 +939,33 @@ class MainWindow(QMainWindow):
         self.doc_attribute_hint.setObjectName("documentAttributeHint")
         self._fixed_hint(self.doc_attribute_hint)
 
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
+        self.right_panel = QWidget()
+        self.right_panel.setObjectName("rightPanel")
+        right_layout = QVBoxLayout(self.right_panel)
         for title, widget in (
             ("Citas del documento", self.document_quotations),
             ("C\u00f3digos", self.codes),
-            ("Citas codificadas", self.coded_quotations),
         ):
-            if widget is not self.coded_quotations:
-                right_layout.addWidget(QLabel(title))
-            else:
-                right_layout.addWidget(self._build_retrieval_heading(title))
-                right_layout.addWidget(self.include_subcodes)
-                right_layout.addWidget(self.coded_counts)
+            right_layout.addWidget(QLabel(title))
             right_layout.addWidget(widget)
+
+        self.retrieval_panel = QWidget()
+        self.retrieval_panel.setObjectName("retrievalPanel")
+        retrieval_layout = QVBoxLayout(self.retrieval_panel)
+        retrieval_layout.addWidget(self._build_retrieval_heading(messages.RETRIEVAL_TAB_TITLE))
+        retrieval_layout.addWidget(self.include_subcodes)
+        retrieval_layout.addWidget(self.coded_counts)
+        retrieval_layout.addWidget(self.coded_quotations)
+
+        self.center_tabs = QTabWidget()
+        self.center_tabs.setObjectName("centerTabs")
+        self.center_tabs.setAccessibleName(messages.CENTER_TABS_ACCESSIBLE)
+        self.center_tabs.setTabsClosable(False)
+        self.center_tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.center_tabs.tabBar().setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.center_tabs.addTab(self.text_view, messages.DOCUMENT_TAB_TITLE)
+        self.center_tabs.addTab(self.retrieval_panel, messages.RETRIEVAL_TAB_TITLE)
+
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.addLayout(self._build_documents_heading())
@@ -955,8 +977,8 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.group_members)
         splitter = QSplitter()
         splitter.addWidget(left)
-        splitter.addWidget(self.text_view)
-        splitter.addWidget(right)
+        splitter.addWidget(self.center_tabs)
+        splitter.addWidget(self.right_panel)
         splitter.setStretchFactor(1, 3)
         header = QHBoxLayout()
         header.addWidget(self.status_label, 1)
@@ -977,9 +999,18 @@ class MainWindow(QMainWindow):
         layout.addWidget(rows)
         self.setCentralWidget(central)
         # The preview's own tab order (text, "Ir a la cita", "Volver a atributos") is set inside the widget before it
-        # joins the window, and joining puts its buttons ahead of its text. Restore it here (Stage A9.3c2b2): then
-        # Shift+Tab from the text goes straight back to the preceding control, the coded quotations.
+        # joins the window, and joining puts its buttons ahead of its text. Restore it here (Stage A9.3c2b2), and keep
+        # the centre tabs and retrieval controls in a deterministic keyboard chain (Stage A9.6): Shift+Tab from the
+        # preview's text goes straight back to the coded quotations.
         preview = self.context_preview
+        QWidget.setTabOrder(self.group_members, self.document_quotations)
+        QWidget.setTabOrder(self.document_quotations, self.codes)
+        QWidget.setTabOrder(self.codes, self.center_tabs.tabBar())
+        QWidget.setTabOrder(self.center_tabs.tabBar(), self.text_view)
+        QWidget.setTabOrder(self.text_view, self.retrieval_filter_button)
+        QWidget.setTabOrder(self.retrieval_filter_button, self.include_subcodes)
+        QWidget.setTabOrder(self.include_subcodes, self.coded_quotations)
+        QWidget.setTabOrder(self.coded_quotations, preview.body)
         QWidget.setTabOrder(preview.body, preview.go_button)
         QWidget.setTabOrder(preview.go_button, preview.back_button)
         QWidget.setTabOrder(preview.back_button, preview.expand_button)
@@ -1004,6 +1035,9 @@ class MainWindow(QMainWindow):
         self.action_edit_code = self._action(codebook, messages.EDIT_CODE, self.edit_code)
         self.action_move_code = self._action(codebook, messages.MOVE_CODE, self.move_code)
         self.action_export_codebook = self._action(codebook, messages.EXPORT_CODEBOOK, self.export_codebook)
+        self.action_show_retrieval_tab = self._plain_action(
+            messages.SHOW_RETRIEVAL_TAB, lambda: self.show_retrieval_tab(focus_list=True)
+        )
         self.codes.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also from the keyboard menu key
         for action in (
             self.action_new_code,
@@ -1011,6 +1045,7 @@ class MainWindow(QMainWindow):
             self.action_edit_code,
             self.action_move_code,
             self.action_apply,
+            self.action_show_retrieval_tab,
         ):
             self.codes.addAction(action)
 
@@ -1055,6 +1090,7 @@ class MainWindow(QMainWindow):
         self.group_members.itemActivated.connect(lambda _item: self.open_group_document())  # double-click or Enter
         self.document_quotations.currentItemChanged.connect(self._quotation_selected)
         self.codes.currentItemChanged.connect(self._code_selected)
+        self.codes.itemActivated.connect(lambda _item, _col: self.show_retrieval_tab(focus_list=True))
         self.coded_quotations.currentItemChanged.connect(lambda *_args: self._update_actions())
         self.coded_quotations.currentItemChanged.connect(lambda *_args: self._refresh_context())
         self.coded_quotations.itemActivated.connect(self._coded_activated)  # double-click or Enter
@@ -1236,6 +1272,7 @@ class MainWindow(QMainWindow):
         self.action_quote.setEnabled(free and is_open and faithful)
         self.action_quote_code.setEnabled(free and is_open and faithful and code is not None and code.is_codable)
         self.author_combo.setEnabled(free and is_open and self.author_combo.count() > 0)
+        self.action_show_retrieval_tab.setEnabled(not self._closing and is_open and code is not None)  # a read
         self.include_subcodes.setEnabled(not self._closing and is_open and code is not None)  # a read
         readable = not self._closing and is_open  # the filter only reads: allowed while a change is pending
         self.action_filter_documents.setEnabled(readable)
@@ -1246,6 +1283,25 @@ class MainWindow(QMainWindow):
         self.action_retrieval_details.setEnabled(readable)  # reads the window's own state only
         self.action_export_retrieval.setEnabled(self._exportable_retrieval() is not None)  # Stage A9.4
         self.retrieval_filter_button.setEnabled(readable)
+
+    def show_document_tab(self) -> None:
+        """Activate the document viewer tab in the centre tab host (Stage A9.6)."""
+        self.center_tabs.setCurrentWidget(self.text_view)
+
+    def show_retrieval_tab(self, *, focus_list: bool = False) -> None:
+        """Activate the single coded-quotation retrieval tab (Stage A9.6).
+
+        Never creates a second retrieval tab, preserving the single-submitter, single-FIFO-worker ordering assumption
+        accepted in A9.5.
+        """
+        assert self.center_tabs.indexOf(self.retrieval_panel) == 1
+        self.center_tabs.setCurrentWidget(self.retrieval_panel)
+        if focus_list and self.coded_quotations.isVisible() and self.coded_quotations.isEnabled():
+            self.coded_quotations.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def is_retrieval_tab_active(self) -> bool:
+        """Whether the single coded-quotation retrieval tab is currently active."""
+        return self.center_tabs.currentWidget() is self.retrieval_panel
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -1314,6 +1370,7 @@ class MainWindow(QMainWindow):
     def _project_opened(self, value: object) -> None:
         assert isinstance(value, ProjectOpened)
         self._project_open = True
+        self.show_document_tab()
         self._reset_filter()  # a project always starts unfiltered (the filter is session state)
         self._reset_retrieval_filter()  # and so does the retrieval of coded quotations
         self.status_label.setText(f"Proyecto abierto: {value.project_name}")
@@ -1363,6 +1420,7 @@ class MainWindow(QMainWindow):
         self.author_combo.blockSignals(False)
         self.text_view.setExtraSelections([])
         self.text_view.clear()
+        self.show_document_tab()
         self.context_preview.show_empty()  # no quotation context outlives its project (Stage A9.3c2b1)
         self._show_attributes_page()  # also invalidates every context request (Stage A9.3c2b2)
         self.status_label.setText("Sin proyecto abierto")
@@ -1429,6 +1487,7 @@ class MainWindow(QMainWindow):
         self._update_actions()
         if current is None:
             return
+        self.show_document_tab()
         token: list[int | None] = []
         token.append(
             self._submit(
@@ -2773,6 +2832,7 @@ class MainWindow(QMainWindow):
             return
         for row in range(self.documents.count()):
             if self.documents.item(row).data(ID_ROLE) == document_id:
+                self.show_document_tab()
                 self.documents.setCurrentRow(row)
                 return
         self._show("refusal", messages.DOCUMENT_NOT_LISTED)
@@ -3241,6 +3301,7 @@ class MainWindow(QMainWindow):
         if row is None:
             self._show("refusal", messages.DOCUMENT_NOT_LISTED)
             return
+        self.show_document_tab()
         self._target = (document_id, quotation_id)  # replaces any earlier, still unfinished navigation
         if self.documents.currentRow() != row:
             self.documents.setCurrentRow(row)  # loads the document; _document_loaded applies the target
@@ -3300,6 +3361,7 @@ class MainWindow(QMainWindow):
         without a valid selection or an open project; the selection itself is never changed."""
         if self._context_target() is None:
             return
+        self.show_retrieval_tab()
         self._context_origin = self.coded_quotations
         self._show_context_page()
         self._request_context()

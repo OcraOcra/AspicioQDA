@@ -69,7 +69,7 @@ def hint_set(window: MainWindow) -> dict[str, tuple[int, int]]:
     outer, inner = central.findChildren(QSplitter)[0], central.findChildren(QSplitter)[1]
     left = window.documents.parentWidget()
     assert left is not None
-    right = window.coded_quotations.parentWidget()
+    right = window.codes.parentWidget()
     assert right is not None
 
     def pair(widget: QWidget) -> tuple[int, int]:
@@ -110,10 +110,12 @@ def test_the_filter_header_row_adds_no_minimum_width_or_window_minimum(
     for widget in filter_row_widgets(window):
         widget.show()
     assert hint_set(window) == with_row
-    for name in ("window", "central", "outer splitter", "inner splitter"):
-        assert with_row[name] == without_row[name], (name, with_row[name], without_row[name])
-    assert with_row["navigator"][0] == without_row["navigator"][0]  # not one pixel of extra minimum width
-    assert with_row["navigator"][1] <= with_row["right column"][1], with_row  # the row never decides the min height
+    for name in ("window", "central", "outer splitter", "inner splitter", "navigator"):
+        assert with_row[name][0] == without_row[name][0], (name, with_row[name], without_row[name])  # no extra width
+    assert (
+        0 <= with_row["navigator"][1] - without_row["navigator"][1] <= window.filter_button.minimumSizeHint().height()
+    )
+    assert with_row["window"][1] <= 572, with_row
 
 
 @pytest.mark.parametrize("size", SIZES)
