@@ -310,15 +310,17 @@ def test_accepting_applies_the_criteria_and_shows_the_filtered_results(env: Env)
     env.apply(env.norte())
     assert w._retrieval_filter == env.norte()
     assert set(ids_of(w)) == env.shown("a", "c") and env.counts() == NORTE_OFF
-    assert env.summary() == "Filtro activo: grupo «Norte»" and state_of(w) == "ready"
+    assert env.summary() == "Filtro activo: grupo \u00abNorte\u00bb" and state_of(w) == "ready"
     assert env.requested("LoadFilteredCodeRetrieval") == 1
     env.apply(env.only("Dos"))  # the dialog is offered the criteria that are current now
     assert env.prompts.retrieval_filter_offered[-1][1] == env.norte()
-    assert set(ids_of(w)) == env.shown("c") and env.summary() == "Filtro activo: documento «Dos»"
+    assert set(ids_of(w)) == env.shown("c") and env.summary() == "Filtro activo: documento \u00abDos\u00bb"
     env.apply(RetrievalFilter.of([env.info.docs["Dos"]], env.norte().documents))
-    assert env.summary() == "Filtro activo: documento «Dos» (+1)"
+    assert env.summary() == "Filtro activo: documento \u00abDos\u00bb (+1)"
     env.apply(env.educacion())
-    assert env.summary() == "Filtro activo: «Sector» = «Educación»" and set(ids_of(w)) == env.shown("e")
+    assert env.summary() == "Filtro activo: \u00abSector\u00bb = \u00abEducaci\u00f3n\u00bb" and set(
+        ids_of(w)
+    ) == env.shown("e")
 
 
 def test_cancelling_changes_neither_the_criteria_nor_the_panel_and_asks_nothing(env: Env) -> None:
@@ -366,7 +368,7 @@ def test_the_retrieval_filter_and_the_navigator_filter_never_touch_each_other(en
     assert set(ids_of(w)) == env.shown("a", "c", "e") and env.counts() == UNFILTERED_OFF
     env.apply(env.norte())
     assert w._filter == navigator  # the retrieval dialog left the navigator criteria alone
-    assert w.filter_summary.text() != "" and env.summary() == "Filtro activo: grupo «Norte»"
+    assert w.filter_summary.text() != "" and env.summary() == "Filtro activo: grupo \u00abNorte\u00bb"
     assert env.prompts.retrieval_filter_offered[-1][1] == EMPTY_RETRIEVAL_FILTER  # not pre-filled from the navigator
     visible = [w.documents.item(r).text() for r in range(w.documents.count()) if not w.documents.isRowHidden(r)]
     assert visible == ["Dos", "Tres"]  # the navigator still shows Sur; the panel shows Norte's quotations
@@ -414,7 +416,11 @@ def test_the_criteria_survive_a_change_of_the_selected_code_and_of_the_toggle(en
     env.code("Raiz")
     assert set(ids_of(w)) == env.shown("a", "c") and env.counts() == NORTE_OFF
     env.code("Solo")
-    assert w._retrieval_filter == env.norte() and ids_of(w) == [] and env.summary() == "Filtro activo: grupo «Norte»"
+    assert (
+        w._retrieval_filter == env.norte()
+        and ids_of(w) == []
+        and env.summary() == "Filtro activo: grupo \u00abNorte\u00bb"
+    )
     assert env.counts().startswith(messages.RETRIEVAL_FILTER_NO_MATCH)
     env.code("Raiz")
     env.include(True)
@@ -489,7 +495,7 @@ def test_a_valid_filter_without_results_is_an_empty_state_not_an_error(env: Env)
     env.apply(env.nobody())
     assert ids_of(w) == [] and env.counts() == EMPTY_OFF and state_of(w) == "ready"
     assert (w.banner_kind, w.banner.text()) == banner  # no error banner for a valid empty result
-    assert env.summary() == "Filtro activo: grupo «Vacio»"
+    assert env.summary() == "Filtro activo: grupo \u00abVacio\u00bb"
     env.apply(env.only("Dos"))
     env.code("Solo")  # a code with no codings at all: also empty and valid
     assert ids_of(w) == [] and "Documentos en el filtro: 1 de 3" in env.counts()
@@ -535,9 +541,13 @@ def test_the_summary_is_elided_never_widens_the_window_and_keeps_the_whole_sente
     env.apply(RetrievalFilter.of(env.info.docs.values(), env.norte().documents))
     before = hint_set(w), size_of(w)  # the counts text is the same from here on: only the summary changes
     label = w.retrieval_filter_summary
-    assert label.text() == "Filtro activo: documento «Dos» (+3)"
+    assert label.text() == "Filtro activo: documento \u00abDos\u00bb (+3)"
     assert label.accessibleName() == "Filtro de citas activo: 3 documentos, 1 grupo"
-    assert "Documentos: «Dos» o «Tres» o «Uno»" in label.accessibleDescription() == label.toolTip()
+    assert (
+        "Documentos: \u00abDos\u00bb o \u00abTres\u00bb o \u00abUno\u00bb"
+        in label.accessibleDescription()
+        == label.toolTip()
+    )
     label.set_content("x" * 400, "", "Filtro de citas activo: " + "grupo muy largo; " * 60)
     QApplication.processEvents()
     assert label.shown_text() != label.text() and label.height() == label.minimumHeight() == label.maximumHeight()

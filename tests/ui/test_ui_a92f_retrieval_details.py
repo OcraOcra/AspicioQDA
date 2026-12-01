@@ -161,7 +161,7 @@ def test_filtered_the_details_give_the_whole_summary_sentence_the_criteria_and_t
     env.apply(env.norte())
     text = details_of(env)
     summary, criteria, counts = blocks(text)
-    assert w.retrieval_filter_summary.accessibleDescription() == summary + "\nGrupos: «Norte»"
+    assert w.retrieval_filter_summary.accessibleDescription() == summary + "\nGrupos: \u00abNorte\u00bb"
     assert summary == "Filtro de citas activo: 1 grupo"
     assert (
         criteria
@@ -185,14 +185,16 @@ def test_every_kind_of_criterion_is_listed_with_its_own_name(env: Env) -> None:
     _summary, listed, _counts = blocks(details_of(env))
     assert listed.splitlines() == [
         messages.RETRIEVAL_DETAILS_CRITERIA,
-        f"- Documentos: «Tres» (id {info.docs['Tres']}) o «Uno» (id {info.docs['Uno']})",
-        f"- Grupos: «Norte» (id {info.groups['Norte']}) o «Sur» (id {info.groups['Sur']})",
-        f"- Atributo «Sector» (id {info.sector}): «{value}» "
+        f"- Documentos: \u00abTres\u00bb (id {info.docs['Tres']}) o \u00abUno\u00bb (id {info.docs['Uno']})",
+        f"- Grupos: \u00abNorte\u00bb (id {info.groups['Norte']}) o \u00abSur\u00bb (id {info.groups['Sur']})",
+        f"- Atributo \u00abSector\u00bb (id {info.sector}): \u00ab{value}\u00bb "
         "[U+0045 U+0064 U+0075 U+0063 U+0061 U+0063 U+0069 U+00F3 U+006E] o "
-        "«Salud» [U+0053 U+0061 U+006C U+0075 U+0064] o Sin valor",
+        "\u00abSalud\u00bb [U+0053 U+0061 U+006C U+0075 U+0064] o Sin valor",
     ]
     tooltip = (
-        f"Documentos: «Tres» o «Uno» y\nGrupos: «Norte» o «Sur» y\nAtributo «Sector»: «{value}» o «Salud» o Sin valor"
+        "Documentos: \u00abTres\u00bb o \u00abUno\u00bb y\n"
+        "Grupos: \u00abNorte\u00bb o \u00abSur\u00bb y\n"
+        f"Atributo \u00abSector\u00bb: \u00ab{value}\u00bb o \u00abSalud\u00bb o Sin valor"
     )
     assert w.retrieval_filter_summary.toolTip() == _summary + "\n" + tooltip
     env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [only_missing])))
@@ -209,7 +211,10 @@ def test_a_long_text_value_is_shown_whole_with_its_attribute_name(env: Env) -> N
     env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))  # the state may be ready or refused
     _summary, listed, _last = blocks(details_of(env))
     identity = "[" + ("U+0078 " * 399) + "U+0078]"
-    assert listed.splitlines()[1] == f"- Atributo «Sector» (id {env.info.sector}): «{long_value}» {identity}"
+    assert (
+        listed.splitlines()[1]
+        == f"- Atributo \u00abSector\u00bb (id {env.info.sector}): \u00ab{long_value}\u00bb {identity}"
+    )
     assert identity in env.window.retrieval_filter_summary.accessibleDescription()
     assert identity not in env.window.retrieval_filter_summary.text()
     assert messages.attribute_value_display("text", long_value) != long_value  # as the navigator's label does
@@ -629,16 +634,16 @@ def test_the_dialog_is_a_plain_modal_window_with_an_accessible_text(qapp: QAppli
 
 def test_selected_unicode_value_is_preserved_in_every_full_description(env: Env) -> None:
     env.code("Raiz")
-    raw = "Cafe\u0301\u00a0<em>& o «Sin valor»\nsegunda línea"
+    raw = "Cafe\u0301\u00a0<em>& o \u00abSin valor\u00bb\nsegunda l\u00ednea"
     condition = AttributeCondition(env.info.sector, frozenset({raw}), True)
     env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))
     label = env.window.retrieval_filter_summary
-    expected = "«Cafe\u0301" + r"\u00A0<em>& o \«Sin valor\»\nsegunda línea»"
+    expected = "\u00abCafe\u0301" + "\\u00A0<em>& o \\\u00abSin valor\\\u00bb\\nsegunda l\u00ednea\u00bb"
     assert expected in details_of(env) and " o Sin valor" in details_of(env)
     assert expected in label.accessibleDescription() and "U+0301@5" in label.accessibleDescription()
     assert env.window._retrieval_filter.documents.conditions[0].values == frozenset({raw})
     assert "&lt;em&gt;&amp;" in label.toolTip()
-    assert "\n" not in label.text() and "(+1 opción)" in label.text()
+    assert "\n" not in label.text() and "(+1 opci\u00f3n)" in label.text()
     assert "Salud" not in label.accessibleDescription()
 
 
@@ -658,7 +663,7 @@ def test_unselected_document_twin_is_used_only_to_disambiguate_the_selected_docu
     )
     w._update_retrieval_summary()
     full = w.retrieval_filter_summary.accessibleDescription()
-    assert f"«{name}» (id {selected[:8]}" in full
+    assert f"\u00ab{name}\u00bb (id {selected[:8]}" in full
     assert twin not in full and "Tres" not in full
     assert name in details_of(env)
 
@@ -668,8 +673,12 @@ def test_unselected_document_twin_is_used_only_to_disambiguate_the_selected_docu
     [
         (AttributeType.DATE, ["2026-11-23"], "23/11/2026"),
         (AttributeType.NUMBER, ["-3.25"], "-3,25"),
-        (AttributeType.BOOLEAN, ["false", "true"], "No o Sí"),
-        (AttributeType.TEXT, ["é", "e\u0301"], "«e\u0301» [U+0301@2; 2 car.] o «é» [U+00E9@1; 1 car.]"),
+        (AttributeType.BOOLEAN, ["false", "true"], "No o S\u00ed"),
+        (
+            AttributeType.TEXT,
+            ["\u00e9", "e\u0301"],
+            "\u00abe\u0301\u00bb [U+0301@2; 2 car.] o \u00ab\u00e9\u00bb [U+00E9@1; 1 car.]",
+        ),
     ],
 )
 def test_typed_attributes_use_current_options_without_a_selected_code(
@@ -684,8 +693,8 @@ def test_typed_attributes_use_current_options_without_a_selected_code(
     w._retrieval_options = replace(options, filters=replace(filters, attributes=attrs))
     condition = AttributeCondition(env.info.sector, frozenset(values))
     w._apply_retrieval_filter(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))
-    assert f"Atributo «Sector»: {expected}" in w.retrieval_filter_summary.toolTip()
+    assert f"Atributo \u00abSector\u00bb: {expected}" in w.retrieval_filter_summary.toolTip()
     if kind is AttributeType.TEXT:
-        expected = "«e\u0301» [U+0065 U+0301] o «é» [U+00E9]"
-    assert f"Atributo «Sector»: {expected}" in w.retrieval_filter_summary.accessibleDescription()
+        expected = "\u00abe\u0301\u00bb [U+0065 U+0301] o \u00ab\u00e9\u00bb [U+00E9]"
+    assert f"Atributo \u00abSector\u00bb: {expected}" in w.retrieval_filter_summary.accessibleDescription()
     assert expected in details_of(env)

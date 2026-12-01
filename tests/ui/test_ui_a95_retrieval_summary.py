@@ -131,13 +131,13 @@ def test_legal_group_delimiter_collisions_have_literal_distinct_details(env: Env
     env.apply(env.norte())
     options = w._retrieval_options
     assert options is not None
-    names = ("0", "A", "B» o «C", "A» o «B", "C")
+    names = ("0", "A", "B\u00bb o \u00abC", "A\u00bb o \u00abB", "C")
     groups = tuple(GroupChoice(DocumentGroupId(new_id()), name, 0) for name in names)
     w._retrieval_options = replace(options, filters=replace(options.filters, groups=groups))
     label = w.retrieval_filter_summary
     for indices, expected in (
-        ((0, 1, 2), r"Grupos: «0» o «A» o «B\» o \«C»"),
-        ((0, 3, 4), r"Grupos: «0» o «A\» o \«B» o «C»"),
+        ((0, 1, 2), "Grupos: \u00ab0\u00bb o \u00abA\u00bb o \u00abB\\\u00bb o \\\u00abC\u00bb"),
+        ((0, 3, 4), "Grupos: \u00ab0\u00bb o \u00abA\\\u00bb o \\\u00abB\u00bb o \u00abC\u00bb"),
     ):
         w._apply_retrieval_filter(
             RetrievalFilter.of(documents=DocumentFilter.of([groups[i].group_id for i in indices], []))
@@ -147,7 +147,13 @@ def test_legal_group_delimiter_collisions_have_literal_distinct_details(env: Env
         expected_details = expected
         for index in indices:
             # Exact identity suffixes in the details are tested against the fixture's IDs.
-            label_by_index = ("«0»", "«A»", r"«B\» o \«C»", r"«A\» o \«B»", "«C»")
+            label_by_index = (
+                "\u00ab0\u00bb",
+                "\u00abA\u00bb",
+                "\u00abB\\\u00bb o \\\u00abC\u00bb",
+                "\u00abA\\\u00bb o \\\u00abB\u00bb",
+                "\u00abC\u00bb",
+            )
             token = label_by_index[index]
             expected_details = expected_details.replace(token, f"{token} (id {groups[index].group_id})", 1)
         assert f"- {expected_details}\n" in details(env)
@@ -161,7 +167,7 @@ def test_single_selected_unicode_twin_has_a_catalog_identity_cue(env: Env, kind:
     env.apply(env.norte())
     options = w._retrieval_options
     assert options is not None
-    names = ("Café", "Cafe\u0301")
+    names = ("Caf\u00e9", "Cafe\u0301")
     docs = tuple(replace(doc, name=name) for doc, name in zip(options.documents[:2], names, strict=True))
     groups = tuple(GroupChoice(DocumentGroupId(new_id()), name, 0) for name in names)
     attrs = tuple(AttributeChoices(AttributeId(new_id()), name, AttributeType.TEXT, (), 0) for name in names)
@@ -210,11 +216,14 @@ def test_spanish_order_matches_the_chooser_for_group_preview_and_details(env: En
     env.apply(env.norte())
     options = w._retrieval_options
     assert options is not None
-    groups = tuple(GroupChoice(DocumentGroupId(new_id()), name, 0) for name in ("Zulu", "Ábaco"))
+    groups = tuple(GroupChoice(DocumentGroupId(new_id()), name, 0) for name in ("Zulu", "\u00c1baco"))
     w._retrieval_options = replace(options, filters=replace(options.filters, groups=groups))
     w._apply_retrieval_filter(RetrievalFilter.of(documents=DocumentFilter.of([g.group_id for g in groups], [])))
-    assert env.summary() == "Filtro activo: grupo «Ábaco» (+1)"
-    assert f"Grupos: «Ábaco» (id {groups[1].group_id}) o «Zulu» (id {groups[0].group_id})" in details(env)
+    assert env.summary() == "Filtro activo: grupo \u00ab\u00c1baco\u00bb (+1)"
+    assert (
+        f"Grupos: \u00ab\u00c1baco\u00bb (id {groups[1].group_id}) o \u00abZulu\u00bb (id {groups[0].group_id})"
+        in details(env)
+    )
 
 
 def test_visible_tooltip_is_retired_on_metadata_invalidation(env: Env) -> None:
@@ -243,10 +252,10 @@ def test_mixed_user_delimiters_are_quoted_in_every_criteria_kind(env: Env) -> No
     env.apply(env.norte())
     options = w._retrieval_options
     assert options is not None
-    document = replace(options.documents[0], name="D»\\ruta")
-    group = GroupChoice(DocumentGroupId(new_id()), "G« y »", 0)
-    attribute = AttributeChoices(AttributeId(new_id()), "A»: «X", AttributeType.TEXT, (), 0)
-    value = "texto» o «Sin valor\\n"
+    document = replace(options.documents[0], name="D\u00bb\\ruta")
+    group = GroupChoice(DocumentGroupId(new_id()), "G\u00ab y \u00bb", 0)
+    attribute = AttributeChoices(AttributeId(new_id()), "A\u00bb: \u00abX", AttributeType.TEXT, (), 0)
+    value = "texto\u00bb o \u00abSin valor\\n"
     w._retrieval_options = replace(
         options, documents=(document,), filters=replace(options.filters, groups=(group,), attributes=(attribute,))
     )
@@ -255,24 +264,24 @@ def test_mixed_user_delimiters_are_quoted_in_every_criteria_kind(env: Env) -> No
         RetrievalFilter.of([document.document_id], DocumentFilter.of([group.group_id], [condition]))
     )
     lines = [
-        r"Documentos: «D\»\\ruta»",
-        r"Grupos: «G\« y \»»",
+        "Documentos: \u00abD\\\u00bb\\\\ruta\u00bb",
+        "Grupos: \u00abG\\\u00ab y \\\u00bb\u00bb",
     ]
     assert w._retrieval_filter.documents.conditions[0].values == frozenset({value})
     for line in lines:
         assert line in w.retrieval_filter_summary.accessibleDescription()
     actual_details = details(env)
-    assert rf"Documentos: «D\»\\ruta» (id {document.document_id})" in actual_details
-    assert rf"Grupos: «G\« y \»» (id {group.group_id})" in actual_details
+    assert f"Documentos: \u00abD\\\u00bb\\\\ruta\u00bb (id {document.document_id})" in actual_details
+    assert f"Grupos: \u00abG\\\u00ab y \\\u00bb\u00bb (id {group.group_id})" in actual_details
     value_witness = (
         "[U+0074 U+0065 U+0078 U+0074 U+006F U+00BB U+0020 U+006F U+0020 U+00AB U+0053 U+0069 "
         "U+006E U+0020 U+0076 U+0061 U+006C U+006F U+0072 U+005C U+006E]"
     )
-    value_text = r"«texto\» o \«Sin valor\\n»"
+    value_text = "\u00abtexto\\\u00bb o \\\u00abSin valor\\\\n\u00bb"
     assert value_text + " " + value_witness + " o Sin valor" in w.retrieval_filter_summary.accessibleDescription()
     assert (
-        rf"Atributo «A\»: \«X» (id {attribute.attribute_id}): {value_text} {value_witness} o Sin valor"
-        in actual_details
+        f"Atributo \u00abA\\\u00bb: \\\u00abX\u00bb (id {attribute.attribute_id}): "
+        f"{value_text} {value_witness} o Sin valor" in actual_details
     )
 
 
@@ -315,7 +324,7 @@ def test_late_options_cannot_replace_names_in_another_project_with_reused_ids(en
     env.wait(lambda: any(g.group_id == group_id and g.name == "Cloned" for g in w._groups))
     env.prompts.retrieval_filter_choices.append(env.norte())
     w.open_retrieval_filter_dialog()
-    env.wait(lambda: env.summary() == "Filtro activo: grupo «Cloned»")
+    env.wait(lambda: env.summary() == "Filtro activo: grupo \u00abCloned\u00bb")
     w._on_reply(old)
     env.settle()
     for surface in (
@@ -329,9 +338,9 @@ def test_late_options_cannot_replace_names_in_another_project_with_reused_ids(en
 @pytest.mark.parametrize(
     ("names", "quoted"),
     [
-        (("A\ufdd0B", "A\ufdd1B"), (r"«A\uFDD0B»", r"«A\uFDD1B»")),
-        (("Paz", "\u0420az"), ("«Paz»", r"«\u0420az»")),
-        (("Area", "A\ufe0frea"), ("«Area»", r"«A\uFE0Frea»")),
+        (("A\ufdd0B", "A\ufdd1B"), ("\u00abA\\uFDD0B\u00bb", "\u00abA\\uFDD1B\u00bb")),
+        (("Paz", "\u0420az"), ("\u00abPaz\u00bb", "\u00ab\\u0420az\u00bb")),
+        (("Area", "A\ufe0frea"), ("\u00abArea\u00bb", "\u00abA\\uFE0Frea\u00bb")),
     ],
 )
 def test_real_groups_keep_distinct_visible_identities(
@@ -377,14 +386,14 @@ def test_real_groups_keep_distinct_visible_identities(
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("A\ufdd0B", r"«A\uFDD0B»"),
-        ("A\ufdd1B", r"«A\uFDD1B»"),
-        (r"A\uFDD0B", r"«A\\uFDD0B»"),
-        ("A\rB\nC", r"«A\rB\nC»"),
-        ("A\u2028B\u2029C", r"«A\u2028B\u2029C»"),
-        ("A\ufffeB\U0010ffffC", r"«A\uFFFEB\U0010FFFFC»"),
-        ("A\u0085B\u00a0C", r"«A\u0085B\u00A0C»"),
-        ("«A» o «B»", r"«\«A\» o \«B\»»"),
+        ("A\ufdd0B", "\u00abA\\uFDD0B\u00bb"),
+        ("A\ufdd1B", "\u00abA\\uFDD1B\u00bb"),
+        (r"A\uFDD0B", "\u00abA\\\\uFDD0B\u00bb"),
+        ("A\rB\nC", "\u00abA\\rB\\nC\u00bb"),
+        ("A\u2028B\u2029C", "\u00abA\\u2028B\\u2029C\u00bb"),
+        ("A\ufffeB\U0010ffffC", "\u00abA\\uFFFEB\\U0010FFFFC\u00bb"),
+        ("A\u0085B\u00a0C", "\u00abA\\u0085B\\u00A0C\u00bb"),
+        ("\u00abA\u00bb o \u00abB\u00bb", "\u00ab\\\u00abA\\\u00bb o \\\u00abB\\\u00bb\u00bb"),
     ],
 )
 def test_qt_details_keep_display_escapes_distinct(window: MainWindow, raw: str, expected: str) -> None:
@@ -544,7 +553,7 @@ def test_same_attribute_values_have_exact_identity_in_complete_qt_details(
     monkeypatch.setattr(worker, "retrieval_filter_options", retrieval_filter_options)
     options = w._retrieval_options
     assert options is not None
-    assert {v.value for v in options.filters.attributes[0].values} == {*values, "Educación"}
+    assert {v.value for v in options.filters.attributes[0].values} == {*values, "Educaci\u00f3n"}
     for value, expected, row in zip(
         values, ("U+0050 U+0061 U+007A", "U+0050 U+0061 U+034F U+007A"), ("a", "c"), strict=True
     ):
@@ -575,7 +584,7 @@ def test_authoritative_options_only_retire_positive_rows_when_no_alternative_can
     w = env.window
     env.code("Raiz")
     groups = [env.info.groups["Norte"]]
-    alternatives = {"Educación"}
+    alternatives = {"Educaci\u00f3n"}
     if kind == "other_group":
         groups.append(env.info.groups["Sur"])
     if kind == "other_value":
@@ -602,7 +611,7 @@ def test_authoritative_options_only_retire_positive_rows_when_no_alternative_can
             set_document_attributes(
                 session,
                 env.info.docs["Tres"],
-                expected_values={env.info.sector: "Educación"},
+                expected_values={env.info.sector: "Educaci\u00f3n"},
                 changes={env.info.sector: None},
             )
         return retrieval_filter_options(session)
@@ -702,7 +711,7 @@ def test_exact_value_identity_includes_every_alternative_and_distinguishes_missi
     condition = AttributeCondition(env.info.sector, frozenset({value, "Sin valor"}), True)
     env.apply(RetrievalFilter.of(documents=DocumentFilter.of([], [condition])))
     label = env.window.retrieval_filter_summary
-    literal_missing = "«Sin valor» [U+0053 U+0069 U+006E U+0020 U+0076 U+0061 U+006C U+006F U+0072]"
+    literal_missing = "\u00abSin valor\u00bb [U+0053 U+0069 U+006E U+0020 U+0076 U+0061 U+006C U+006F U+0072]"
     for surface in (details(env), label.accessibleDescription()):
         assert f"[{witness}]" in surface
         assert literal_missing in surface
@@ -740,7 +749,7 @@ def test_authoritative_zero_scope_retires_empty_quotations_with_positive_scope(
     uno, dos = info.docs["Uno"], info.docs["Dos"]
     with opened.session as session:
         extra = tmp_path / "extra.txt"
-        extra.write_text("Documento sintético", encoding="utf8")
+        extra.write_text("Documento sint\u00e9tico", encoding="utf8")
         for index in range(13):
             import_text_document(session, extra, name=f"Extra {index}")
         set_group_members(session, group, expected_members=[uno, dos], members=[uno])
@@ -777,7 +786,7 @@ def test_authoritative_zero_scope_retires_empty_quotations_with_positive_scope(
     request = (
         SetGroupMembers(group, (uno,), ())
         if kind == "group"
-        else SetDocumentAttributes(info.docs["Tres"], {info.sector: "Educación"}, {info.sector: None})
+        else SetDocumentAttributes(info.docs["Tres"], {info.sector: "Educaci\u00f3n"}, {info.sector: None})
     )
     changed: list[object] = []
     window._submit(request, changed.append)

@@ -383,7 +383,7 @@ class RetrievalFilterDialog(DocumentFilterDialog):
         conflict = self._has_incompatible_selection()
         self.apply_button.setEnabled(not conflict)
         self.explanation.setText(
-            "Desmarque la condición incompatible o las opciones nuevas de ese atributo para poder aplicar."
+            "Desmarque la condici\u00f3n incompatible o las opciones nuevas de ese atributo para poder aplicar."
             if conflict
             else RETRIEVAL_EXPLANATION
         )
@@ -432,7 +432,7 @@ class RetrievalFilterDialog(DocumentFilterDialog):
             self._choice(section, text, ("stale_group", group_id), True, f"{text}. {RETRIEVAL_STALE_TIP}")
         for attribute_id in sorted(self._stale_conditions):
             title = (
-                "Condición incompatible con el tipo actual"
+                "Condici\u00f3n incompatible con el tipo actual"
                 if attribute_id in self.options.attribute_ids
                 else RETRIEVAL_STALE_ATTRIBUTE
             )

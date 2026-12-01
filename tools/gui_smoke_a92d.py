@@ -767,7 +767,7 @@ def run_scenarios(run: Run, defect: str | None) -> None:
     run.matches_oracle("documents only", E, include, docs_only)
     run.check(
         "the summary names the first selected document and counts the rest",
-        w.retrieval_filter_summary.text() == "Filtro activo: documento «Entrevista 01» (+3)",
+        w.retrieval_filter_summary.text() == "Filtro activo: documento \u00abEntrevista 01\u00bb (+3)",
         w.retrieval_filter_summary.text(),
     )
     run.shot("03-documents-only-active")
@@ -792,7 +792,7 @@ def run_scenarios(run: Run, defect: str | None) -> None:
         )
     run.check(
         "the summary preview accounts for every selected criterion",
-        w.retrieval_filter_summary.text() == "Filtro activo: documento «Entrevista 01» (+7)",
+        w.retrieval_filter_summary.text() == "Filtro activo: documento \u00abEntrevista 01\u00bb (+7)",
         w.retrieval_filter_summary.text(),
     )
     run.check(
@@ -969,7 +969,7 @@ def run_scenarios(run: Run, defect: str | None) -> None:
     run.matches_oracle("after the group was deleted", E, include, after_group)
     run.check(
         "the summary follows",
-        w.retrieval_filter_summary.text() == "Filtro activo: documento «Entrevista 01» (+6)",
+        w.retrieval_filter_summary.text() == "Filtro activo: documento \u00abEntrevista 01\u00bb (+6)",
         w.retrieval_filter_summary.text(),
     )
     run.shot("17-after-group-deleted")
@@ -1441,7 +1441,7 @@ def run_details(run: Run) -> None:
     summary_full = messages.retrieval_filter_summary_tooltip("ready", 0, 1, 0)
     expected_text = messages.retrieval_details_text(
         summary=summary_full,
-        criteria=[f"Grupos: «Norte» (id {run.world.groups['Norte']})"],
+        criteria=[f"Grupos: \u00abNorte\u00bb (id {run.world.groups['Norte']})"],
         outcome="counts",
         counts=counts_full,
     )
@@ -1587,8 +1587,8 @@ def run_details(run: Run) -> None:
     run.check(
         "the accessible description and details identify the same group and retrieval counts",
         seen_a.get("text") is not None
-        and summary.accessibleDescription() == summary_full + "\nGrupos: «Norte»"
-        and "Grupos: «Norte»" in seen_a["text"]
+        and summary.accessibleDescription() == summary_full + "\nGrupos: \u00abNorte\u00bb"
+        and "Grupos: \u00abNorte\u00bb" in seen_a["text"]
         and label.text() in seen_a["text"],
     )
     run.check("Escape closed the details and the focus is back on the list", back_to(w.coded_quotations))

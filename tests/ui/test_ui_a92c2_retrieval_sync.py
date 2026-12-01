@@ -184,7 +184,7 @@ def test_deleting_a_referenced_group_removes_only_that_condition_says_so_and_ask
     assert set(ids_of(w)) == env.shown("a", "c") and env.counts() == counts_of(2, 3, 2)
     assert w.banner_kind == "info" and "\u00abSur\u00bb" in w.banner.text()
     assert "Se quit\u00f3 del filtro de citas el grupo" in w.banner.text()
-    assert env.summary() == "Filtro activo: «Sector» = «Salud»" and state_of(w) == "ready"
+    assert env.summary() == "Filtro activo: \u00abSector\u00bb = \u00abSalud\u00bb" and state_of(w) == "ready"
     assert env.requested("LoadRetrievalFilterOptions") - options == 1  # one refresh of the options ...
     assert env.requested("LoadFilteredCodeRetrieval") - filtered == 1  # ... and one retrieval for the accepted state
     for _ in range(5):
@@ -203,7 +203,7 @@ def test_deleting_a_referenced_attribute_removes_it_with_its_conditions_and_says
     assert w._retrieval_filter == RetrievalFilter.of(documents=DocumentFilter(frozenset({env.info.groups["Sur"]})))
     assert set(ids_of(w)) == env.shown("c", "e") and "\u00abSector\u00bb" in w.banner.text()
     assert "el atributo" in w.banner.text() and state_of(w) == "ready"
-    assert env.summary() == "Filtro activo: grupo «Sur»"
+    assert env.summary() == "Filtro activo: grupo \u00abSur\u00bb"
 
 
 @pytest.mark.parametrize("kind", ["group", "attribute"])
@@ -310,7 +310,7 @@ def test_a_selected_value_nobody_holds_any_more_stays_selected_and_gives_zero_re
     assert w._retrieval_filter == env.educacion()  # not pruned, not broadened
     assert ids_of(w) == [] and env.counts() == EMPTY_OFF and state_of(w) == "ready"
     assert w.banner_kind != "error" and "Se quit" not in w.banner.text()  # a valid zero result is not an error
-    assert env.summary() == "Filtro activo: «Sector» = «Educación»"
+    assert env.summary() == "Filtro activo: \u00abSector\u00bb = \u00abEducaci\u00f3n\u00bb"
     set_sector(env, "Tres", EDUCACION)  # and it counts again as soon as somebody holds it
     assert set(ids_of(w)) == env.shown("e")
 
@@ -974,7 +974,7 @@ def test_metadata_change_during_first_filter_dialog(env: Env, accept: bool) -> N
     w.action_filter_retrieval.trigger()
     env.settle()
     assert env.requested("LoadRetrievalFilterOptions") - before == (2 if accept else 1)
-    assert env.summary() == ("Filtro activo: grupo «Zona norte»" if accept else "")
+    assert env.summary() == ("Filtro activo: grupo \u00abZona norte\u00bb" if accept else "")
     assert "Norte" not in w.retrieval_filter_summary.accessibleDescription()
 
 
@@ -992,4 +992,4 @@ def test_first_options_reply_superseded_by_metadata_edit_never_opens_chooser(env
         w._on_reply(fresh)
     env.settle()
     assert len(env.prompts.retrieval_filter_offered) == 1
-    assert env.summary() == "Filtro activo: grupo «Sur»"
+    assert env.summary() == "Filtro activo: grupo \u00abSur\u00bb"

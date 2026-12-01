@@ -555,11 +555,11 @@ RETRIEVAL_FILTERS_BUTTON: Final = "Filtros"
 RETRIEVAL_FILTERS_ACCESSIBLE: Final = "Filtros de citas"
 RETRIEVAL_FILTERS_BUTTON_HINT: Final = (
     "Filtrar las citas codificadas por documento, grupo o atributo. "
-    "Para leer los criterios completos, abra Detalles de la recuperación desde este menú."
+    "Para leer los criterios completos, abra Detalles de la recuperaci\u00f3n desde este men\u00fa."
 )
 RETRIEVAL_RESULTS_UNAVAILABLE: Final = "Citas no disponibles"
 RETRIEVAL_RESULTS_UNAVAILABLE_DETAIL: Final = (
-    "Los resultados anteriores ya no están vigentes. Vuelva a aplicar el filtro para recuperar las citas."
+    "Los resultados anteriores ya no est\u00e1n vigentes. Vuelva a aplicar el filtro para recuperar las citas."
 )
 RETRIEVAL_FILTER_UPDATING: Final = "Filtro activo: actualizando\u2026"
 RETRIEVAL_FILTER_FAILED_SHORT: Final = "Filtro activo: error"
@@ -721,7 +721,7 @@ def _escape_retrieval_character(char: str) -> bool:
 
 def retrieval_text_choice(value: str, ambiguous: bool, *, identifier: str = "") -> str:
     """Quote one exact criterion, with reversible escapes and the chooser's Unicode cues."""
-    escapes = {"\\": "\\\\", "«": "\\«", "»": "\\»", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    escapes = {"\\": "\\\\", "\u00ab": "\\\u00ab", "\u00bb": "\\\u00bb", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
     parts: list[str] = []
     for char in value:
         if char in escapes:
@@ -731,7 +731,7 @@ def retrieval_text_choice(value: str, ambiguous: bool, *, identifier: str = "") 
             parts.append(f"\\{'u' if digits == 4 else 'U'}{ord(char):0{digits}X}")
         else:
             parts.append(char)
-    shown = "«" + "".join(parts) + "»"
+    shown = "\u00ab" + "".join(parts) + "\u00bb"
     if ambiguous or has_invisible_text(value):
         shown += f" [{codepoints_text(value, limit=len(value) if ambiguous else 6)}]"
     return f"{shown} (id {identifier})" if identifier else shown
@@ -756,7 +756,7 @@ def named_retrieval_criteria(
         alternatives = [*values, NO_VALUE_CHECK] if missing else values
         first = alternatives[0]
         if len(alternatives) > 1:
-            first += f" (+{_count(len(alternatives) - 1, 'opción', 'opciones')})"
+            first += f" (+{_count(len(alternatives) - 1, 'opci\u00f3n', 'opciones')})"
         items.append(f"{name} = {first}")
         lines.append(f"Atributo {name}: " + " o ".join(alternatives))
     preview = items[0] if items else ""
