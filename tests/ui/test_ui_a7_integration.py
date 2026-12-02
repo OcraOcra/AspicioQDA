@@ -113,7 +113,7 @@ def test_a_v1_project_is_declined_then_migrated_and_organized_through_the_window
     window.action_open.trigger()
     wait(lambda: window.idle)
     assert window.status_label.text().startswith("Proyecto abierto")
-    assert "-migration-v1-" in window.banner.text() and read_header(migrated).user_version == 2
+    assert "-migration-v1-" in window.banner.text() and read_header(migrated).user_version == 3
     assert preserved(migrated) == base
     names = [window.documents.item(r).text() for r in range(window.documents.count())]
     assert sorted(names) == sorted(CORPUS)
@@ -621,7 +621,7 @@ def test_during_a_migration_no_group_or_attribute_action_can_start_and_the_panel
     assert window.groups.count() == 0 and window.attributes.rowCount() == 0
     gate.release.set()
     wait(lambda: window.idle)
-    assert window.status_label.text().startswith("Proyecto abierto") and read_header(path).user_version == 2
+    assert window.status_label.text().startswith("Proyecto abierto") and read_header(path).user_version == 3
     assert window.action_new_group.isEnabled() and window.action_new_attribute.isEnabled()
     assert window.attribute_hint.text().endswith(messages.NO_ATTRIBUTES)  # a normal, empty v2 project
     assert window.group_hint.text() == messages.NO_GROUPS

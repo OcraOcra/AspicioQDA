@@ -192,29 +192,33 @@ def migrate(project: Path, variant: str) -> None:
 
 
 def migrate_production(project: Path, variant: str) -> None:
-    """The real production migration 1 -> 2 through ``ProjectSession.migrate_and_open`` (Stage A7.2c).
+    """The real production migration to ``CURRENT_SCHEMA_VERSION`` through ``ProjectSession.migrate_and_open``.
 
-    Variants: ``before_commit`` / ``after_commit`` (checkpoints around the COMMIT of the migration step),
-    ``after_migration`` (the migration returned; the session has not yet opened or verified the project),
-    ``failed_step`` (an I/O error inside the step), ``uncertain_commit`` (the step really commits, then the commit is
-    reported as unknown: the worst ambiguity), and ``backup_failed`` / ``invalid_source`` (set up by the harness).
-    A refusal is reported as ``DONE <kind>:<code>``, a success as ``DONE migrated``."""
-    step = {"active": False}
+    Variants: ``before_commit`` (checkpoint before COMMIT of the first step), ``after_commit`` (checkpoint after COMMIT
+    of the final step), ``after_migration`` (the migration returned; the session has not yet opened or verified the
+    project), ``failed_step`` (an I/O error inside the first step), ``uncertain_commit`` (the final step really commits,
+    then the commit is reported as unknown: the worst ambiguity), and ``backup_failed`` / ``invalid_source`` (set up by
+    the harness). A refusal is reported as ``DONE <kind>:<code>``, a success as ``DONE migrated``."""
+    step_state = {"active": False}
 
-    def entering_step(*args: Any, **kwargs: Any) -> bool:
-        step["active"] = True
+    def entering_step(_store: Any, _registry: Any, step: Migration, *args: Any, **kwargs: Any) -> bool:
+        step_state["active"] = True
+        return True
+
+    def entering_final_step(_store: Any, _registry: Any, step: Migration, *args: Any, **kwargs: Any) -> bool:
+        step_state["active"] = step.to_version == schema.CURRENT_SCHEMA_VERSION
         return True
 
     def in_step(manager: Any, *args: Any, **kwargs: Any) -> bool:
         """The COMMIT of the migration step on the *project file*. Building the expected schema in a private in-memory
         database (``schema.build_schema``) commits too, inside the step; that is not the step's commit."""
-        return bool(step["active"] and manager._conn.execute("PRAGMA database_list").fetchone()[2])
+        return bool(step_state["active"] and manager._conn.execute("PRAGMA database_list").fetchone()[2])
 
     if variant == "before_commit":
         wrap(migrations, "_apply_step", when=entering_step)
         wrap(TransactionManager, "_commit", before="before_commit", when=in_step)
     elif variant == "after_commit":
-        wrap(migrations, "_apply_step", when=entering_step)
+        wrap(migrations, "_apply_step", when=entering_final_step)
         wrap(TransactionManager, "_commit", after="after_commit", when=in_step)
     elif variant == "after_migration":
         wrap(migrations, "migrate_project", after="after_migration")
@@ -222,13 +226,13 @@ def migrate_production(project: Path, variant: str) -> None:
         real_execute = WriteTransaction.execute
 
         def failing(self: Any, sql: str, parameters: tuple[Any, ...] = ()) -> int:
-            if sql.startswith("CREATE TABLE attribute "):
+            if sql.startswith(("CREATE TABLE attribute ", "CREATE TABLE memo ")):
                 raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
             return real_execute(self, sql, parameters)
 
         WriteTransaction.execute = failing  # type: ignore[method-assign]
     elif variant == "uncertain_commit":
-        wrap(migrations, "_apply_step", when=entering_step)
+        wrap(migrations, "_apply_step", when=entering_final_step)
         real_commit = TransactionManager._commit
 
         def commit_then_unknown(self: Any) -> None:

@@ -19,6 +19,7 @@ CodeId = NewType("CodeId", str)
 CodingId = NewType("CodingId", str)
 DocumentGroupId = NewType("DocumentGroupId", str)
 AttributeId = NewType("AttributeId", str)
+MemoId = NewType("MemoId", str)
 
 _CANONICAL = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 

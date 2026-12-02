@@ -1062,42 +1062,60 @@ def scenario_migrate(run: ScratchRun, rep: int, variant: str) -> Result:
     return result
 
 
-# --- the production migration 1 -> 2 (Stage A7.2c) ---------------------------------------------------------------
+# --- the production migration (1 -> 2 -> 3 / 2 -> 3) -------------------------------------------------------------
 
 _V1_STATE: Final = {
     "header_version": 1,
     "schema_v1_exact": True,
     "schema_v2_exact": False,
+    "schema_v3_exact": False,
     "v2_tables": 0,
+    "v3_tables": 0,
     "integrity": True,
 }
 _V2_STATE: Final = {
     "header_version": 2,
     "schema_v1_exact": False,
     "schema_v2_exact": True,
+    "schema_v3_exact": False,
     "v2_tables": 4,
+    "v3_tables": 0,
+    "integrity": True,
+}
+_V3_STATE: Final = {
+    "header_version": 3,
+    "schema_v1_exact": False,
+    "schema_v2_exact": False,
+    "schema_v3_exact": True,
+    "v2_tables": 4,
+    "v3_tables": 2,
     "integrity": True,
 }
 
 
 def migration_state(path: Path) -> dict[str, Any]:
     """The committed schema state of a project without a journal, read safely: header version, whether the schema is
-    exactly v1 or exactly v2, how many of the four v2 tables exist, and ``integrity_check``."""
+    exactly v1, v2 or v3, how many of the v2 and v3 tables exist, and ``integrity_check``."""
     from aspicioqda.storage import schema
     from aspicioqda.storage.connection import open_existing
     from aspicioqda.storage.header import read_header
     from aspicioqda.storage.locking import acquire_project_lock
 
     header_version = read_header(path).user_version
-    names = ("document_group", "document_group_member", "attribute", "document_attribute_value")
+    v2_names = ("document_group", "document_group_member", "attribute", "document_attribute_value")
+    v3_names = ("memo", "memo_link")
     with acquire_project_lock(path, retry_seconds=0) as lock:
-        store = open_existing(path, lock=lock, max_user_version=2)
+        store = open_existing(path, lock=lock, max_user_version=schema.CURRENT_SCHEMA_VERSION)
         try:
             with store.read() as read:
                 v1 = schema.compare_schema(read, schema.expected_schema(1))
                 v2 = schema.compare_schema(read, schema.expected_schema(2))
-                present = read.query(
-                    "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN (?, ?, ?, ?)", names
+                v3 = schema.compare_schema(read, schema.expected_schema(3))
+                v2_present = read.query(
+                    "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN (?, ?, ?, ?)", v2_names
+                )[0][0]
+                v3_present = read.query(
+                    "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN (?, ?)", v3_names
                 )[0][0]
                 ok = read.query("SELECT * FROM pragma_integrity_check") == [("ok",)]
         finally:
@@ -1106,7 +1124,9 @@ def migration_state(path: Path) -> dict[str, Any]:
         "header_version": header_version,
         "schema_v1_exact": not any(v1),
         "schema_v2_exact": not any(v2),
-        "v2_tables": present,
+        "schema_v3_exact": not any(v3),
+        "v2_tables": v2_present,
+        "v3_tables": v3_present,
         "integrity": ok,
     }
 
@@ -1123,12 +1143,12 @@ def rerun_migration(path: Path) -> dict[str, Any]:
 
 PROD_EXPECTED: Final = {
     "before_commit": "v1_unchanged_recoverable_then_migrates",
-    "after_commit": "v2_committed_opens_no_replay",
-    "after_migration": "v2_committed_opens_no_replay",
+    "after_commit": "v3_committed_opens_no_replay",
+    "after_migration": "v3_committed_opens_no_replay",
     "failed_step": "refused_rolled_back_v1_unchanged",
     "backup_failed": "refused_v1_unchanged",
     "invalid_source": "refused_v1_unchanged",
-    "uncertain_commit": "reported_uncertain_actually_v2",
+    "uncertain_commit": "reported_uncertain_actually_v3",
 }
 
 
@@ -1183,7 +1203,7 @@ def scenario_migrate_production(run: ScratchRun, rep: int, variant: str) -> Resu
         result.check(opened == ("MIGRATION_REQUIRED", "-"), "open_not_migration_required")
     if variant in {"before_commit", "failed_step", "backup_failed", "invalid_source"}:
         result.observed["state"] = now = migration_state(project)
-        result.check(now == _V1_STATE, "not_the_v1_project")  # no partially committed v2 table, ever
+        result.check(now == _V1_STATE, "not_the_v1_project")  # no partially committed v2/v3 table, ever
         if variant != "before_commit":  # no process was killed: the file is exactly the source, byte for byte
             result.check(_sha(project.read_bytes()) == source_digest, "project_file_changed")
         result.check(content(project, max_user_version=1)["quotations"] == before["quotations"], "quotation_changed")
@@ -1203,22 +1223,22 @@ def scenario_migrate_production(run: ScratchRun, rep: int, variant: str) -> Resu
     if variant == "before_commit":
         again = rerun_migration(project)  # the interrupted migration can simply be run again
         result.observed["rerun"] = again
-        result.check(again == {"from": 1, "to": 2, "steps": 1}, "rerun_failed")
-        result.check(migration_state(project) == _V2_STATE, "rerun_not_v2")
-        result.check(content(project, max_user_version=2)["quotations"] == before["quotations"], "quotation_changed")
+        result.check(again == {"from": 1, "to": 3, "steps": 2}, "rerun_failed")
+        result.check(migration_state(project) == _V3_STATE, "rerun_not_v3")
+        result.check(content(project, max_user_version=3)["quotations"] == before["quotations"], "quotation_changed")
     if variant in {"after_commit", "after_migration", "uncertain_commit"}:
         result.check(not state["journal"] and not state["marker"], "journal_or_marker_after_commit")
         result.check(opened == ("opened", "full_check_sound"), "committed_project_not_openable")
         result.observed["state"] = now = migration_state(project)
-        result.check(now == _V2_STATE, "not_the_v2_project")
-        result.check(content(project, max_user_version=2)["quotations"] == before["quotations"], "quotation_changed")
+        result.check(now == _V3_STATE, "not_the_v3_project")
+        result.check(content(project, max_user_version=3)["quotations"] == before["quotations"], "quotation_changed")
         inventory = backups(project)
         result.observed["backups"] = inventory
         result.check(inventory["statuses"] == ["recorded"] and inventory["purposes"] == ["migration"], "backup_missing")
         digest = _sha(project.read_bytes())
         again = rerun_migration(project)  # nothing replays the migration: it is a no-op now
         result.observed["rerun"] = again
-        result.check(again == {"from": 2, "to": 2, "steps": 0}, "migration_replayed")
+        result.check(again == {"from": 3, "to": 3, "steps": 0}, "migration_replayed")
         result.check(_sha(project.read_bytes()) == digest and backups(project) == inventory, "no_op_changed_files")
         if variant == "uncertain_commit":
             result.check(

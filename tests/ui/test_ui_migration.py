@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.storage.migration_support import create_v1_project
-from tests.storage.test_schema_v2 import fill_documents
+from tests.storage.migration_support import create_v1_project, create_v2_project
+from tests.storage.test_schema_v2 import fill_documents, fill_groups_and_values
 
 from aspicioqda.domain.errors import ErrorCode, StorageError
 from aspicioqda.domain.ids import AuthorId, ProjectId
@@ -44,6 +44,21 @@ def make_v1(path: Path) -> Path:
         fill_documents(path, lock, 1)
     finally:
         lock.release()
+    return path
+
+
+def make_v2(path: Path) -> Path:
+    """A synthetic schema-v2 project with documents, groups, attributes and values."""
+    info = ProjectInfo(
+        ProjectId("6b0f2c7e-8d9a-4b12-a354-6f708192a3b4"), "Proyecto sintetico", "", STAMP, AUTHOR, STAMP, AUTHOR
+    )
+    lock = acquire_project_lock(path, retry_seconds=0)
+    try:
+        create_v2_project(path, info, Author(AUTHOR, "Autoria sintetica"), lock=lock).close()
+        fill_documents(path, lock, 2)
+    finally:
+        lock.release()
+    fill_groups_and_values(path)
     return path
 
 
@@ -95,17 +110,18 @@ class Gate:
 
 
 def test_the_consent_text_says_what_will_happen() -> None:
-    text = messages.migration_consent_text(1, 2)
-    for part in (
-        "formato de archivo anterior (formato 1)",
-        "migrarlo al formato 2",
-        "copia de seguridad del formato original",
-        "no se modifican",  # documents, revisions, quotations and codings
-        "versiones anteriores de AspicioQDA",
-        "restaurar",  # no automatic restoration
-        "no se modifica y no se abre",  # what declining does
-    ):
-        assert part in text
+    for from_v, to_v in ((1, 3), (2, 3)):
+        text = messages.migration_consent_text(from_v, to_v)
+        for part in (
+            f"formato de archivo anterior (formato {from_v})",
+            f"migrarlo al formato {to_v}",
+            "copia de seguridad del formato original",
+            "no se modifican",
+            "versiones anteriores de AspicioQDA",
+            "restaurar",  # no automatic restoration
+            "no se modifica y no se abre",  # what declining does
+        ):
+            assert part in text
     assert len({messages.MIGRATION_ACCEPT, messages.MIGRATION_DECLINE}) == 2
 
 
@@ -134,7 +150,7 @@ def test_accepting_migrates_verifies_and_opens_the_project(
     open_path(window, prompts, wait, path)
     assert window.status_label.text().startswith("Proyecto abierto") and window.documents.count() == 2
     assert window.banner_kind == "info" and "migr" in window.banner.text() and "-migration-v1-" in window.banner.text()
-    assert read_header(path).user_version == 2
+    assert read_header(path).user_version == 3
     lifecycle = [(n, s) for n, s in log_names(window) if n in {"OpenProject", "MigrateAndOpenProject"}]
     assert lifecycle == [("OpenProject", "completed"), ("MigrateAndOpenProject", "completed")]
     window.action_close.trigger()
@@ -142,7 +158,21 @@ def test_accepting_migrates_verifies_and_opens_the_project(
     assert window.status_label.text() == "Sin proyecto abierto"
     with acquire_project_lock(path, retry_seconds=0) as lock:  # also proves the lock was released on closing
         records = [e.record for e in inspect_backups(path, lock=lock).backups if e.record is not None]
-    assert {r.purpose for r in records} == {BackupPurpose.MIGRATION, BackupPurpose.OPEN}  # v1 original, then v2
+    assert {r.purpose for r in records} == {BackupPurpose.MIGRATION, BackupPurpose.OPEN}  # v1 original, then v3
+
+
+def test_accepting_migrates_a_v2_project_to_v3(window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path) -> None:
+    path = make_v2(tmp_path / "antiguo_v2.aspicio")
+    prompts.migration_answers = [True]
+    open_path(window, prompts, wait, path)
+    assert len(prompts.migration_texts) == 1
+    assert "formato 2" in prompts.migration_texts[0] and "formato 3" in prompts.migration_texts[0]
+    assert window.status_label.text().startswith("Proyecto abierto") and window.documents.count() == 2
+    assert window.banner_kind == "info" and "-migration-v2-" in window.banner.text()
+    assert read_header(path).user_version == 3
+    window.action_close.trigger()
+    settle(window, wait)
+    assert lock_is_free(path)
 
 
 def test_reopening_the_migrated_project_and_opening_a_v2_project_never_prompt(
@@ -188,7 +218,7 @@ def test_a_newer_version_is_refused_without_asking(
     window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path
 ) -> None:
     path = make_v1(tmp_path / "futuro.aspicio")
-    sql(path, "PRAGMA user_version = 3")
+    sql(path, "PRAGMA user_version = 4")
     before = path.read_bytes()
     prompts.migration_answers = [True]
     open_path(window, prompts, wait, path)
@@ -233,17 +263,18 @@ def test_a_failed_check_after_the_commit_is_reported_as_migrated(
         )
 
     registry = migrations.PRODUCTION_MIGRATIONS
+    checks = dict(registry.source_checks)
     monkeypatch.setattr(
         migrations,
         "PRODUCTION_MIGRATIONS",
-        MigrationRegistry(registry.migrations, source_checks=((1, dict(registry.source_checks)[1]), (2, unsound))),
+        MigrationRegistry(registry.migrations, source_checks=((1, checks[1]), (2, checks[2]), (3, unsound))),
     )
     path = make_v1(tmp_path / "antiguo.aspicio")
     prompts.migration_answers = [True]
     open_path(window, prompts, wait, path)
     assert window.banner_kind == "refusal" and messages.REFUSALS["migrated_unverified"] in window.banner.text()
     assert "no se restaur" in window.banner.text() and window.status_label.text() == "Sin proyecto abierto"
-    assert read_header(path).user_version == 2  # the migration committed; the window never claims otherwise
+    assert read_header(path).user_version == 3  # the migration committed; the window never claims otherwise
     assert lock_is_free(path) and window.documents.count() == 0
     assert any("-migration-v1-" in p.name for p in Path(f"{path}.backups").iterdir())  # the original is kept
 
@@ -264,6 +295,109 @@ def test_an_uncertain_commit_is_never_retried(
     assert calls == [1]
     assert window.banner_kind == "refusal" and messages.REFUSALS["migration_uncertain"] in window.banner.text()
     assert window.status_label.text() == "Sin proyecto abierto" and lock_is_free(path)
+
+
+def test_step_one_failure_before_commit_keeps_unchanged_wording(
+    window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aspicioqda.storage.transaction import WriteTransaction
+
+    real_execute = WriteTransaction.execute
+
+    def fail_step_one(self: WriteTransaction, text: str, parameters: tuple[Any, ...] = ()) -> int:
+        if text.startswith("CREATE TABLE attribute "):
+            raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
+        return real_execute(self, text, parameters)
+
+    errors: list[ErrorInfo] = []
+    window.worker.replied.connect(lambda reply: errors.append(reply.error) if reply.error is not None else None)
+    monkeypatch.setattr(WriteTransaction, "execute", fail_step_one)
+    path = make_v1(tmp_path / "secreto_paso1.aspicio")
+    before = path.read_bytes()
+    prompts.migration_answers = [True]
+    open_path(window, prompts, wait, path)
+    monkeypatch.undo()
+    assert len(errors) == 1 and errors[0].reached_version is None
+    assert window.banner_kind == "refusal" and messages.REFUSALS["migration_failed"] in window.banner.text()
+    assert "no se modific\u00f3" in window.banner.text()
+    assert path.read_bytes() == before and read_header(path).user_version == 1 and lock_is_free(path)
+    rendered = f"{errors[0]!r} {window.banner.text()}"
+    for secret in (str(tmp_path), "secreto_paso1", "Proyecto sintetico", "Autoria sintetica"):
+        assert secret not in rendered
+
+
+def test_step_two_failure_after_v1_to_v2_commit_reports_reached_format_2_truthfully(
+    window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aspicioqda.storage.transaction import WriteTransaction
+
+    real_execute = WriteTransaction.execute
+
+    def fail_step_two(self: WriteTransaction, text: str, parameters: tuple[Any, ...] = ()) -> int:
+        if text.startswith("CREATE TABLE memo "):
+            raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "injected"})
+        return real_execute(self, text, parameters)
+
+    errors: list[ErrorInfo] = []
+    window.worker.replied.connect(lambda reply: errors.append(reply.error) if reply.error is not None else None)
+    monkeypatch.setattr(WriteTransaction, "execute", fail_step_two)
+    path = make_v1(tmp_path / "secreto_paso2.aspicio")
+    prompts.migration_answers = [True]
+    open_path(window, prompts, wait, path)
+    monkeypatch.undo()
+    assert len(errors) == 1 and errors[0].refusal_kind == "migration_failed" and errors[0].reached_version == 2
+    assert window.banner_kind == "refusal"
+    banner = window.banner.text()
+    assert "formato 2" in banner and "no se modific\u00f3" not in banner and "copias de seguridad" in banner
+    assert "(IO_FAILURE)" in banner
+    assert window.status_label.text() == "Sin proyecto abierto"
+    assert read_header(path).user_version == 2 and lock_is_free(path)
+    rendered = f"{errors[0]!r} {banner}"
+    for secret in (str(tmp_path), "secreto_paso2", "Proyecto sintetico", "Autoria sintetica"):
+        assert secret not in rendered
+
+
+def test_step_two_uncertain_commit_after_v1_to_v2_reports_format_2_and_next_format(
+    window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aspicioqda.storage.transaction import TransactionManager
+
+    real_apply = migrations._apply_step
+    real_commit = TransactionManager._commit
+    in_step_two = {"active": False}
+    uncertain_hits: list[int] = []
+
+    def track_step(store: Any, registry: Any, step: Any, *args: Any, **kwargs: Any) -> Any:
+        in_step_two["active"] = step.from_version == 2 and step.to_version == 3
+        try:
+            return real_apply(store, registry, step, *args, **kwargs)
+        finally:
+            in_step_two["active"] = False
+
+    def uncertain_on_step_two(self: Any) -> None:
+        real_commit(self)
+        if in_step_two["active"] and self._conn.execute("PRAGMA database_list").fetchone()[2]:
+            uncertain_hits.append(1)
+            raise StorageError(ErrorCode.COMMIT_OUTCOME_UNKNOWN, detail={"cause": "injected"})
+
+    errors: list[ErrorInfo] = []
+    window.worker.replied.connect(lambda reply: errors.append(reply.error) if reply.error is not None else None)
+    monkeypatch.setattr(migrations, "_apply_step", track_step)
+    monkeypatch.setattr(TransactionManager, "_commit", uncertain_on_step_two)
+    path = make_v1(tmp_path / "secreto_incierto.aspicio")
+    prompts.migration_answers = [True]
+    open_path(window, prompts, wait, path)
+    monkeypatch.undo()
+    assert uncertain_hits == [1]
+    assert len(errors) == 1 and errors[0].refusal_kind == "migration_uncertain" and errors[0].reached_version == 2
+    assert window.banner_kind == "refusal"
+    banner = window.banner.text()
+    assert "formato 2" in banner and "formato siguiente" in banner and "no se reintent\u00f3" in banner
+    assert "(COMMIT_OUTCOME_UNKNOWN)" in banner
+    assert window.status_label.text() == "Sin proyecto abierto" and lock_is_free(path)
+    rendered = f"{errors[0]!r} {banner}"
+    for secret in (str(tmp_path), "secreto_incierto", "Proyecto sintetico", "Autoria sintetica"):
+        assert secret not in rendered
 
 
 # --- lifecycle, exclusivity and stale replies ----------------------------------------------------------------------
@@ -291,7 +425,7 @@ def test_nothing_else_can_change_the_project_while_it_migrates(
     assert window.status_label.text() == "Sin proyecto abierto"  # nothing is shown as open before it is verified
     gate.release.set()
     settle(window, wait)
-    assert window.status_label.text().startswith("Proyecto abierto") and read_header(path).user_version == 2
+    assert window.status_label.text().startswith("Proyecto abierto") and read_header(path).user_version == 3
 
 
 def test_closing_the_window_during_the_migration_lets_it_finish_and_releases_the_lock(
@@ -306,7 +440,7 @@ def test_closing_the_window_during_the_migration_lets_it_finish_and_releases_the
     threading.Timer(0.3, gate.release.set).start()  # lets the migration finish while the window waits to close
     window.close()
     assert window.worker.isFinished()
-    assert read_header(path).user_version == 2  # a running migration is never interrupted
+    assert read_header(path).user_version == 3  # a running migration is never interrupted
     assert lock_is_free(path)  # the worker closed the session it had opened, and with it the lock
     assert ("MigrateAndOpenProject", "discarded") in log_names(window)  # the late success reply was not applied
     assert window.status_label.text() == "Sin proyecto abierto"  # ... so no half-open project is shown

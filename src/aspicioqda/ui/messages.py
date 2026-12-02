@@ -171,7 +171,8 @@ def migration_consent_text(from_version: int, to_version: int) -> str:
         f"Para abrirlo, AspicioQDA necesita migrarlo al formato {to_version}.\n\n"
         "- Antes de cambiar nada se crea y verifica una copia de seguridad del formato original, en la carpeta "
         "de copias de seguridad del proyecto (junto al archivo del proyecto, con el sufijo .backups).\n"
-        "- Los documentos, las revisiones, las citas y las codificaciones existentes no se modifican.\n"
+        "- Los documentos, las revisiones, las citas, las codificaciones y dem\u00e1s datos existentes "
+        "no se modifican.\n"
         "- Las versiones anteriores de AspicioQDA no podr\u00e1n abrir el proyecto migrado.\n"
         "- La aplicaci\u00f3n todav\u00eda no puede restaurar esa copia por s\u00ed misma: "
         "la restauraci\u00f3n es manual (consulte la documentaci\u00f3n).\n"
@@ -191,9 +192,28 @@ def migration_done_text(backup_file_name: str | None) -> str:
     return text
 
 
-def refusal_text(code: str, reason: str | None, refusal_kind: str | None) -> str:
+def refusal_text(
+    code: str,
+    reason: str | None,
+    refusal_kind: str | None,
+    *,
+    reached_version: int | None = None,
+) -> str:
     """A Spanish sentence for an expected refusal, with the stable code for support."""
-    if refusal_kind is not None and refusal_kind in REFUSALS:
+    if refusal_kind == "migration_failed" and reached_version is not None:
+        text = (
+            f"La migraci\u00f3n se detuvo tras completar el formato {reached_version}: el proyecto qued\u00f3 en el "
+            f"formato {reached_version} y no se abri\u00f3. La copia verificada del formato original se conserva en "
+            "la carpeta de copias de seguridad del proyecto (restauraci\u00f3n manual); tambi\u00e9n puede volver a "
+            "abrir el proyecto para completar la migraci\u00f3n pendiente."
+        )
+    elif refusal_kind == "migration_uncertain" and reached_version is not None:
+        text = (
+            f"La migraci\u00f3n complet\u00f3 hasta el formato {reached_version}, pero no se pudo confirmar si el paso "
+            f"siguiente se complet\u00f3: el proyecto puede estar en el formato {reached_version} o en el formato "
+            "siguiente. No se abri\u00f3 y no se reintent\u00f3 nada. Vuelva a abrirlo para comprobar su estado."
+        )
+    elif refusal_kind is not None and refusal_kind in REFUSALS:
         text = REFUSALS[refusal_kind]
     elif code == "UNSUPPORTED_FILE_FORMAT" and reason in UNSUPPORTED_REASONS:
         text = UNSUPPORTED_REASONS[reason]

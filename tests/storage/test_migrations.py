@@ -246,22 +246,34 @@ def refused(path: Path, action: Callable[[], object], error: type[BaseException]
 # --- registry -------------------------------------------------------------------------------------------------------
 
 
-def test_production_registry_has_the_one_v2_step_and_keeps_schema_v1() -> None:
-    (step,) = PRODUCTION_MIGRATIONS.migrations  # exactly one production migration (Stage A7.2b)
-    assert (step.from_version, step.to_version, step.name) == (1, 2, "document_groups_attributes")
-    assert step.statements == schema.SCHEMA_V2_STEP
-    assert PRODUCTION_MIGRATIONS.latest == schema.CURRENT_SCHEMA_VERSION == 2
-    # version 1 is still exactly the frozen v1 schema; version 2 is v1 plus the step
+def test_production_registry_has_v2_and_v3_steps_and_keeps_schema_v1() -> None:
+    step_v2, step_v3 = PRODUCTION_MIGRATIONS.migrations  # 1 -> 2 (A7.2b) and 2 -> 3 (A8.1)
+    assert (step_v2.from_version, step_v2.to_version, step_v2.name) == (1, 2, "document_groups_attributes")
+    assert step_v2.statements == schema.SCHEMA_V2_STEP
+    assert (step_v3.from_version, step_v3.to_version, step_v3.name) == (2, 3, "memos")
+    assert step_v3.statements == schema.SCHEMA_V3_STEP
+    assert PRODUCTION_MIGRATIONS.latest == schema.CURRENT_SCHEMA_VERSION == 3
+    # version 1 is still exactly the frozen v1 schema; versions 2 and 3 build cumulatively
     assert PRODUCTION_MIGRATIONS.statements_for(1) == schema.SCHEMA_V1 == schema.statements_for(1)
     assert (
         PRODUCTION_MIGRATIONS.statements_for(2) == schema.SCHEMA_V1 + schema.SCHEMA_V2_STEP == schema.statements_for(2)
     )
+    assert (
+        PRODUCTION_MIGRATIONS.statements_for(3)
+        == schema.SCHEMA_V1 + schema.SCHEMA_V2_STEP + schema.SCHEMA_V3_STEP
+        == schema.statements_for(3)
+    )
     assert PRODUCTION_MIGRATIONS.expected_schema(1) == schema.expected_schema(1)
     assert PRODUCTION_MIGRATIONS.expected_schema(2) == schema.expected_schema(2)
+    assert PRODUCTION_MIGRATIONS.expected_schema(3) == schema.expected_schema(3)
     # each version is validated by the checker of its own version
-    assert dict(PRODUCTION_MIGRATIONS.source_checks) == {1: check_full_v1, 2: integrity.check_full_v2}
+    assert dict(PRODUCTION_MIGRATIONS.source_checks) == {
+        1: check_full_v1,
+        2: integrity.check_full_v2,
+        3: integrity.check_full_v3,
+    }
     with pytest.raises(ValueError, match="unknown schema version"):
-        PRODUCTION_MIGRATIONS.statements_for(3)
+        PRODUCTION_MIGRATIONS.statements_for(4)
 
 
 def test_test_chain_keeps_order_and_builds_each_version() -> None:

@@ -464,6 +464,8 @@ class ErrorInfo:
     reason: str | None
     refusal_kind: str | None = None
     integrity: bool = False
+    #: Schema version known to be committed after a partial or unverified migration, or ``None``.
+    reached_version: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -558,7 +560,13 @@ class SessionWorker(QThread):
         except Exception as exc:  # reported content-free; the worker keeps serving
             return Reply(request_id, request, None, ErrorInfo("internal", "UNEXPECTED", type(exc).__name__))
         if isinstance(value, SessionRefusal):
-            error = ErrorInfo("refusal", value.code, value.reason, value.kind.value)
+            error = ErrorInfo(
+                "refusal",
+                value.code,
+                value.reason,
+                value.kind.value,
+                reached_version=value.reached_version,
+            )
             return Reply(request_id, request, None, error)
         return Reply(request_id, request, value, None)
 

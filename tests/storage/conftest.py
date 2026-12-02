@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from tests.storage.migration_support import create_v1_project
+from tests.storage.migration_support import create_v1_project, create_v2_project
 
 from aspicioqda.domain.ids import AuthorId, ProjectId
 from aspicioqda.domain.records import Author, ProjectInfo, Timestamp
@@ -183,6 +183,23 @@ def created_v1_project(tmp_path: Path, lock_for: LockFor) -> Callable[..., Path]
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         create_v1_project(path, make_info(**kwargs), make_author(), lock=lock_for(path)).close()
+        return path
+
+    return factory
+
+
+@pytest.fixture
+def created_v2_project(tmp_path: Path, lock_for: LockFor) -> Callable[..., Path]:
+    """Factory: create a genuine schema-v2 project (``migration_support.create_v2_project``), close it, return its path.
+
+    Use this one for tests that check v2-specific invariants or migrate *from* v2. The project's lock stays held by
+    ``lock_for`` for the rest of the test.
+    """
+
+    def factory(name: str = "proyecto.aspicio", **kwargs: str) -> Path:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        create_v2_project(path, make_info(**kwargs), make_author(), lock=lock_for(path)).close()
         return path
 
     return factory

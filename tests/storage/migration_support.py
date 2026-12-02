@@ -83,7 +83,7 @@ def chain(
     return MigrationRegistry((*below.migrations, *steps), source_checks=checks)
 
 
-# --- genuine v1 projects -------------------------------------------------------------------------------------------
+# --- genuine v1 and v2 projects ------------------------------------------------------------------------------------
 
 
 def create_v1_project(path: Path, info: ProjectInfo, author: Author, *, lock: ProjectLock) -> ProjectStore:
@@ -91,4 +91,12 @@ def create_v1_project(path: Path, info: ProjectInfo, author: Author, *, lock: Pr
     ``create_project``). The version is named by patching ``schema.CURRENT_SCHEMA_VERSION`` for this one call only."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 1)
+        return create_project(path, info, author, lock=lock)
+
+
+def create_v2_project(path: Path, info: ProjectInfo, author: Author, *, lock: ProjectLock) -> ProjectStore:
+    """Create a genuine schema-v2 project with the production creation code and return it opened (like
+    ``create_project``). The version is named by patching ``schema.CURRENT_SCHEMA_VERSION`` for this one call only."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 2)
         return create_project(path, info, author, lock=lock)

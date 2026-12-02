@@ -1311,7 +1311,9 @@ class MainWindow(QMainWindow):
     def _error_text(error: ErrorInfo) -> str:
         if error.category == "internal":
             return messages.internal_text(error.code)
-        return messages.refusal_text(error.code, error.reason, error.refusal_kind)
+        return messages.refusal_text(
+            error.code, error.reason, error.refusal_kind, reached_version=error.reached_version
+        )
 
     def _show_error(self, error: ErrorInfo) -> None:
         self._show("error" if error.category == "internal" else "refusal", self._error_text(error))

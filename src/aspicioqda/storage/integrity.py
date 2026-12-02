@@ -77,6 +77,8 @@ class EntityKind(StrEnum):
     DOCUMENT_GROUP_MEMBER = "document_group_member"
     ATTRIBUTE = "attribute"
     DOCUMENT_ATTRIBUTE_VALUE = "document_attribute_value"
+    MEMO = "memo"
+    MEMO_LINK = "memo_link"
 
 
 class ViolationCode(StrEnum):
@@ -212,9 +214,10 @@ def check_full(store: ProjectStore) -> IntegrityReport:
     return _run(store, "full", skip_open_checks=False, version=schema.CURRENT_SCHEMA_VERSION)
 
 
-#: The schema versions whose invariants ``check_full_v1`` and ``check_full_v2`` check.
+#: The schema versions whose invariants ``check_full_v1``, ``check_full_v2`` and ``check_full_v3`` check.
 V1: Final = 1
 V2: Final = 2
+V3: Final = 3
 
 
 def _require_supported(version: object) -> None:
@@ -242,6 +245,12 @@ def check_full_v2(store: ProjectStore) -> IntegrityReport:
     """The full check of a **schema v2** project, pinned to v2 (Stage A7.2b): the v1 invariants, the four group and
     attribute tables, and every stored attribute value revalidated with ``domain.attribute_values``. Never writes."""
     return _run(store, "full", skip_open_checks=False, version=V2)
+
+
+def check_full_v3(store: ProjectStore) -> IntegrityReport:
+    """The full check of a **schema v3** project, pinned to v3 (Stage A8.1): the v2 invariants plus ``memo`` and
+    ``memo_link`` in the foreign-key, constraint, index and text-encoding checks. Never writes."""
+    return _run(store, "full", skip_open_checks=False, version=V3)
 
 
 # --- the run ------------------------------------------------------------------------------------------------------
@@ -351,12 +360,29 @@ _ASSOCIATION_COLUMNS: Final = {
 }
 
 
+_MEMO_LINK_TARGETS: Final = {"document": 1, "quotation": 2, "code": 3}
+
+
 def _foreign_keys(read: ReadTransaction, found: _Collector) -> None:
-    for table, rowid, _parent, _fkid in read.query("SELECT * FROM pragma_foreign_key_check"):
+    for table, rowid, parent, _fkid in read.query("SELECT * FROM pragma_foreign_key_check"):
         kind = _TABLES.get(table) if isinstance(table, str) else None
         entity_id: object = None
         related_id: object = None
-        if kind is not None and isinstance(rowid, int):
+        if kind is EntityKind.MEMO_LINK and isinstance(rowid, int):
+            rows = read.query(
+                "SELECT CAST(memo_id AS BLOB), CAST(document_id AS BLOB), CAST(quotation_id AS BLOB),"
+                " CAST(code_id AS BLOB) FROM memo_link WHERE rowid = ?",
+                (rowid,),
+            )
+            if rows:
+                row = rows[0]
+                entity_id = row[0]
+                target_index = _MEMO_LINK_TARGETS.get(parent) if isinstance(parent, str) else None
+                if target_index is not None and row[target_index] is not None:
+                    related_id = row[target_index]
+                else:
+                    related_id = next((value for value in row[1:] if value is not None), None)
+        elif kind is not None and isinstance(rowid, int):
             entity_column, related_column = _ASSOCIATION_COLUMNS.get(kind, ("id", None))
             selected = f"CAST({entity_column} AS BLOB)"
             if related_column is not None:
@@ -505,8 +531,15 @@ _TEXT_COLUMNS_V2: Final = {
     EntityKind.DOCUMENT_ATTRIBUTE_VALUE: ("document_id", "attribute_id", "value_type", "value", *_AUDIT),
 }
 
+# Schema v3 adds two tables (memo, memo_link); every column of v1 and v2 stays as it is.
+_TEXT_COLUMNS_V3: Final = {
+    **_TEXT_COLUMNS_V2,
+    EntityKind.MEMO: ("id", "title", "body", *_AUDIT),
+    EntityKind.MEMO_LINK: ("memo_id", "document_id", "quotation_id", "code_id", "created_at", "created_by"),
+}
+
 #: The text columns each supported schema version checks. A version missing here is refused (``_require_supported``).
-_TEXT_COLUMNS_BY_VERSION: Final = {V1: _TEXT_COLUMNS_V1, V2: _TEXT_COLUMNS_V2}
+_TEXT_COLUMNS_BY_VERSION: Final = {V1: _TEXT_COLUMNS_V1, V2: _TEXT_COLUMNS_V2, V3: _TEXT_COLUMNS_V3}
 
 
 def _text_columns(version: int) -> dict[EntityKind, tuple[str, ...]]:

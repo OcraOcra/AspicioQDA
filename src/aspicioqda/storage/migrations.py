@@ -179,11 +179,19 @@ class MigrationRegistry:
         return dict(self.source_checks).get(version)
 
 
-#: The production chain: one step, 1 to 2 (Stage A7.2b). Adding a step needs separate authorization. Each version
-#: is checked by the integrity checker of that version, ``check_full_v1`` and ``check_full_v2``, each pinned.
+#: The production chain: 1 -> 2 (Stage A7.2b) and 2 -> 3 (Stage A8.1). Adding a step needs separate authorization.
+#: Each version is checked by the integrity checker of that version (``check_full_v1``, ``check_full_v2``,
+#: ``check_full_v3``), each pinned.
 PRODUCTION_MIGRATIONS: Final = MigrationRegistry(
-    (Migration(1, 2, "document_groups_attributes", schema.SCHEMA_V2_STEP),),
-    source_checks=((1, integrity.check_full_v1), (2, integrity.check_full_v2)),
+    (
+        Migration(1, 2, "document_groups_attributes", schema.SCHEMA_V2_STEP),
+        Migration(2, 3, "memos", schema.SCHEMA_V3_STEP),
+    ),
+    source_checks=(
+        (1, integrity.check_full_v1),
+        (2, integrity.check_full_v2),
+        (3, integrity.check_full_v3),
+    ),
 )
 
 

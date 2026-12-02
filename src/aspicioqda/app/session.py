@@ -22,9 +22,9 @@ unsupported location, a damaged or foreign file...). Programming errors (``Inter
   schema, integrity, foreign keys), takes the mandatory verified migration backup, runs the source checker of the
   file's own version, applies the registered steps in their transactions and verifies the result before COMMIT;
   3. open the migrated file (``open_project``); 4. run the full integrity check of the version reached (for v2,
-  ``check_full_v2``) and require it to be complete and sound; 5. the protective on-open backup (below). The session is
-  delivered only then, with a content-free ``MigrationOutcome``. A project that is already current is opened without
-  any migration (``migration`` is ``None``).
+  ``check_full_v2``; for v3, ``check_full_v3``) and require it to be complete and sound; 5. the protective on-open
+  backup (below). The session is delivered only then, with a content-free ``MigrationOutcome``. A project that is
+  already current is opened without any migration (``migration`` is ``None``).
 
   Failures are told apart, never blurred (``SessionRefusal.kind``): ``MIGRATION_FAILED`` (refused or rolled back
   before any change: the project is exactly as it was), ``MIGRATION_UNCERTAIN`` (the commit outcome is unknown: the
@@ -206,15 +206,18 @@ def migration_refusal_for(exc: AppError) -> SessionRefusal:
 
     A commit whose outcome is unknown is its own kind. A lock, a pending recovery and a newer version keep their
     ordinary kinds; anything else that stopped the migration (a precondition, a failed or unsupported backup, a failed
-    step) is ``MIGRATION_FAILED``: the engine verifies before COMMIT, so the file is as it was."""
+    step) is ``MIGRATION_FAILED``: the engine verifies before COMMIT, so the file is as it was (or at
+    ``reached_version`` if an earlier step of a multi-step migration committed)."""
     if isinstance(exc, InternalError):
         raise exc
     base = refusal_for(exc)
+    raw_reached = exc.detail.get("reached_version")
+    reached = raw_reached if type(raw_reached) is int else None
     if exc.code is ErrorCode.COMMIT_OUTCOME_UNKNOWN:
-        return SessionRefusal(RefusalKind.MIGRATION_UNCERTAIN, base.code, base.reason)
+        return SessionRefusal(RefusalKind.MIGRATION_UNCERTAIN, base.code, base.reason, reached_version=reached)
     if base.kind in _ORDINARY_MIGRATION_REFUSALS:
-        return base
-    return SessionRefusal(RefusalKind.MIGRATION_FAILED, base.code, base.reason)
+        return base if reached is None else SessionRefusal(base.kind, base.code, base.reason, reached_version=reached)
+    return SessionRefusal(RefusalKind.MIGRATION_FAILED, base.code, base.reason, reached_version=reached)
 
 
 def _migrated_unverified(code: str, reason: str, result: migrations.MigrationResult) -> SessionRefusal:

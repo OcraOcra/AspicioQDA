@@ -27,6 +27,7 @@ from aspicioqda.domain.ids import (
     CodingId,
     DocumentGroupId,
     DocumentId,
+    MemoId,
     ProjectId,
     QuotationId,
     RevisionId,
@@ -39,6 +40,7 @@ Timestamp = NewType("Timestamp", str)
 
 SourceFormat = Literal["txt", "md", "docx"]
 EolStyle = Literal["LF", "CRLF", "CR", "mixed", "none"]
+MemoTargetKind = Literal["document", "quotation", "code"]
 
 _TIMESTAMP: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _SHA256: Final = re.compile(r"[0-9a-f]{64}")
@@ -451,3 +453,80 @@ class DocumentAttributeValue:
         _check_id(self.attribute_id, field="attribute_id")
         check_canonical(self.value_type, self.value)
         _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class Memo:
+    """Analytic writing (schema v3; DATA_MODEL §1 and §2.3).
+
+    The record checks only what the schema checks (non-empty title, text without U+0000 or lone surrogates, canonical
+    UUIDs and UTC millisecond timestamps, stored verbatim with no trimming or Unicode normalization). Application-level
+    title policy (``domain.memos``) belongs to the commands, not to the record.
+    """
+
+    id: MemoId
+    title: str
+    body: str
+    created_at: Timestamp
+    created_by: AuthorId
+    modified_at: Timestamp
+    modified_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.id, field="id")
+        _check_text(self.title, field="title", allow_empty=False)
+        _check_text(self.body, field="body", allow_empty=True)
+        _check_audit(self)
+
+
+@dataclass(frozen=True, slots=True)
+class MemoLink:
+    """An association between one memo and exactly one target entity: document, quotation or code (schema v3)."""
+
+    memo_id: MemoId
+    document_id: DocumentId | None
+    quotation_id: QuotationId | None
+    code_id: CodeId | None
+    created_at: Timestamp
+    created_by: AuthorId
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        _check_id(self.memo_id, field="memo_id")
+        _check_id(self.document_id, field="document_id", optional=True)
+        _check_id(self.quotation_id, field="quotation_id", optional=True)
+        _check_id(self.code_id, field="code_id", optional=True)
+        targets = sum(target is not None for target in (self.document_id, self.quotation_id, self.code_id))
+        if targets == 0:
+            raise _invalid("target", "missing_target")
+        if targets > 1:
+            raise _invalid("target", "multiple_targets")
+        parse_timestamp(self.created_at, field="created_at")
+        _check_id(self.created_by, field="created_by")
+
+    @property
+    def target_kind(self) -> MemoTargetKind:
+        """Which entity kind this link points to."""
+        if self.document_id is not None:
+            return "document"
+        if self.quotation_id is not None:
+            return "quotation"
+        if self.code_id is not None:
+            return "code"
+        raise _invalid("target", "missing_target")  # pragma: no cover - validate() guarantees one target
+
+    @property
+    def target_id(self) -> DocumentId | QuotationId | CodeId:
+        """The canonical identifier of the single linked target."""
+        if self.document_id is not None:
+            return self.document_id
+        if self.quotation_id is not None:
+            return self.quotation_id
+        if self.code_id is not None:
+            return self.code_id
+        raise _invalid("target", "missing_target")  # pragma: no cover - validate() guarantees one target

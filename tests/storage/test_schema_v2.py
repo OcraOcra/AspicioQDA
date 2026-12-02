@@ -163,7 +163,7 @@ def triples(report: IntegrityReport) -> set[tuple[str, str, str | None, str | No
 
 
 def run_check(path: Path, lock_for: LockFor, check: Callable[..., IntegrityReport], **kwargs: Any) -> IntegrityReport:
-    store = open_existing(path, lock=lock_for(path), max_user_version=2)
+    store = open_existing(path, lock=lock_for(path), max_user_version=schema.CURRENT_SCHEMA_VERSION)
     try:
         return check(store, **kwargs)
     finally:
@@ -248,11 +248,12 @@ def fill_groups_and_values(path: Path) -> None:
 
 
 @pytest.fixture
-def v2_project(created_project: ProjectFactory, lock_for: LockFor) -> Path:
-    """A fresh v2 project with documents, groups, attributes and values (all valid)."""
-    path = created_project("v2.aspicio")
+def v2_project(created_v2_project: ProjectFactory, lock_for: LockFor) -> Path:
+    """A genuine schema-v2 project with documents, groups, attributes and values (all valid)."""
+    path = created_v2_project("v2.aspicio")
     fill_documents(path, lock_for(path), 2)
     fill_groups_and_values(path)
+    assert read_header(path).user_version == 2
     return path
 
 
@@ -629,12 +630,12 @@ def test_fresh_v2_and_migrated_v2_are_the_same_schema(
 ) -> None:
     fresh = created_project("fresco.aspicio")
     result = migrate_project(v1_project, lock=lock_for(v1_project))
-    assert result == MigrationResult(1, 2, ("document_groups_attributes",))  # (the backup record does not compare)
+    assert result == MigrationResult(1, 3, ("document_groups_attributes", "memos"))  # (backup does not compare)
     migrated_rows = schema_rows(v1_project)
     assert migrated_rows == schema_rows(fresh)  # every object, SQL text included
-    assert tuple(migrated_rows) == schema.expected_schema(2)
+    assert tuple(migrated_rows) == schema.expected_schema(3)
     assert identity(v1_project) == identity(fresh)
-    assert read_header(v1_project).user_version == read_header(fresh).user_version == 2
+    assert read_header(v1_project).user_version == read_header(fresh).user_version == 3
     for table in V2_TABLES:  # the migrated project's new tables start empty, like a fresh one
         assert table_rows(v1_project, table) == table_rows(fresh, table) == []
 
@@ -644,7 +645,7 @@ def test_migration_preserves_every_v1_row_byte_for_byte(v1_project: Path, lock_f
     originals = [row[3] for row in before["source_revision"]]
     assert CRLF_BOM_BYTES in originals and all(isinstance(original, bytes) for original in originals)
     result = migrate_project(v1_project, lock=lock_for(v1_project))
-    assert (result.from_version, result.to_version, result.steps) == (1, 2, ("document_groups_attributes",))
+    assert (result.from_version, result.to_version, result.steps) == (1, 3, ("document_groups_attributes", "memos"))
     after = {table: table_rows(v1_project, table) for table in V1_TABLES}
     assert after == before  # documents, revisions (original bytes, text, hashes), quotations, codings, authors, codes
     store = open_project(v1_project, lock=lock_for(v1_project))
@@ -682,9 +683,8 @@ def test_migration_takes_a_verified_v1_backup_and_leaves_a_sound_v2_project(
     finally:
         conn.close()
     assert file_digest(v1_project) != source_digest  # the project itself changed
-    report = run_check(v1_project, lock_for, check_full_v2)
+    report = run_check(v1_project, lock_for, check_full)
     assert report.complete and report.is_clean and Check.ATTRIBUTE_VALUES in report.checks
-    assert run_check(v1_project, lock_for, check_full).is_clean  # check_full follows the current version (v2)
     open_project(v1_project, lock=lock_for(v1_project)).close()  # ordinary opening now succeeds
 
 
@@ -692,7 +692,7 @@ def test_a_second_migration_is_a_no_op(v1_project: Path, lock_for: LockFor) -> N
     migrate_project(v1_project, lock=lock_for(v1_project))
     state = folder_state(v1_project)
     backups = sorted(p.name for p in Path(f"{v1_project}.backups").iterdir())
-    assert migrate_project(v1_project, lock=lock_for(v1_project)) == MigrationResult(2, 2, ())
+    assert migrate_project(v1_project, lock=lock_for(v1_project)) == MigrationResult(3, 3, ())
     assert folder_state(v1_project) == state  # no write
     assert sorted(p.name for p in Path(f"{v1_project}.backups").iterdir()) == backups  # and no new backup
 
@@ -710,14 +710,18 @@ def test_migration_selects_the_checker_of_the_source_version(
     monkeypatch.setattr(migrations, "_check_source", spy)
     migrate_project(v1_project, lock=lock_for(v1_project))
     assert seen == [1]  # a v1 source is judged by check_full_v1
-    assert dict(migrations.PRODUCTION_MIGRATIONS.source_checks) == {1: check_full_v1, 2: check_full_v2}
+    assert dict(migrations.PRODUCTION_MIGRATIONS.source_checks) == {
+        1: check_full_v1,
+        2: check_full_v2,
+        3: integrity.check_full_v3,
+    }
 
 
 def test_ordinary_opening_still_refuses_a_v1_project_and_changes_nothing(v1_project: Path, lock_for: LockFor) -> None:
     state = folder_state(v1_project)
     with pytest.raises(UnsupportedContent) as caught:
         open_project(v1_project, lock=lock_for(v1_project))
-    assert caught.value.code is ErrorCode.MIGRATION_REQUIRED and caught.value.detail == {"found": 1, "current": 2}
+    assert caught.value.code is ErrorCode.MIGRATION_REQUIRED and caught.value.detail == {"found": 1, "current": 3}
     assert folder_state(v1_project) == state
     lock_for(v1_project).release()  # the session takes the project lock itself
     # the same through the application's session: a refusal, never a migration
@@ -781,10 +785,10 @@ def test_a_fault_inside_the_migration_step_rolls_back(
     assert file_digest(v1_project) == before  # the document_group tables created before the fault were rolled back
     assert read_header(v1_project).user_version == 1 and tuple(schema_rows(v1_project)) == schema.expected_schema(1)
     assert not Path(f"{v1_project}-journal").exists()
-    assert migrate_project(v1_project, lock=lock_for(v1_project)).to_version == 2  # and a later run succeeds
+    assert migrate_project(v1_project, lock=lock_for(v1_project)).to_version == 3  # and a later run succeeds
 
 
-@pytest.mark.parametrize("claimed", [3, 99])
+@pytest.mark.parametrize("claimed", [4, 99])
 def test_a_future_version_is_refused(v1_project: Path, lock_for: LockFor, claimed: int) -> None:
     conn = plain(v1_project)
     try:
@@ -824,15 +828,13 @@ def test_a_version_number_that_does_not_match_the_schema_is_refused(
 
 
 def test_a_fresh_and_a_populated_v2_project_are_clean(
-    created_project: ProjectFactory, v2_project: Path, lock_for: LockFor
+    created_v2_project: ProjectFactory, v2_project: Path, lock_for: LockFor
 ) -> None:
-    for path in (created_project("vacio.aspicio"), v2_project):
-        fast = run_check(path, lock_for, check_fast)
-        full = run_check(path, lock_for, check_full)
+    for path in (created_v2_project("vacio.aspicio"), v2_project):
+        fast_v2 = run_check(path, lock_for, lambda s: integrity._run(s, "fast", skip_open_checks=False, version=2))
         full_v2 = run_check(path, lock_for, check_full_v2)
-        assert fast.is_clean and fast.complete and Check.ATTRIBUTE_VALUES not in fast.checks  # no content scan in fast
-        assert full.is_clean and full.complete and full.checks[-1] is Check.ATTRIBUTE_VALUES
-        assert (full_v2.checks, full_v2.violations) == (full.checks, full.violations)
+        assert fast_v2.is_clean and fast_v2.complete and Check.ATTRIBUTE_VALUES not in fast_v2.checks
+        assert full_v2.is_clean and full_v2.complete and full_v2.checks[-1] is Check.ATTRIBUTE_VALUES
         assert full_v2.is_sound and not full_v2.needs_review
 
 
@@ -840,7 +842,7 @@ def test_the_v1_and_v2_checkers_refuse_each_others_files(v1_project: Path, v2_pr
     on_v1 = run_check(v1_project, lock_for, check_full_v1)
     assert on_v1.is_clean and Check.ATTRIBUTE_VALUES not in on_v1.checks  # the historic v1 behaviour
     for report in (
-        run_check(v1_project, lock_for, check_full),  # follows the current version (v2): not a v2 schema
+        run_check(v1_project, lock_for, check_full),  # follows the current version (v3): not a v3 schema
         run_check(v1_project, lock_for, check_fast),
         run_check(v1_project, lock_for, check_full_v2),
         run_check(v2_project, lock_for, check_full_v1),  # pinned to v1: a v2 file has extra tables
@@ -901,8 +903,8 @@ def test_a_value_that_is_not_canonical_is_reported_in_the_full_v2_check_only(
         ("STORED_VALUE_CONSTRAINT", "document_attribute_value", None, None),  # the same row breaks the CHECK too
     }
     assert not full.is_sound and full.complete
-    fast = run_check(v2_project, lock_for, check_fast)
-    assert ViolationCode.ATTRIBUTE_VALUE_INVALID not in {v.code for v in fast.violations}  # no content scan in fast
+    fast_v2 = run_check(v2_project, lock_for, lambda s: integrity._run(s, "fast", skip_open_checks=False, version=2))
+    assert ViolationCode.ATTRIBUTE_VALUE_INVALID not in {v.code for v in fast_v2.violations}  # no content scan in fast
 
 
 def test_association_foreign_keys_are_reported_without_sql_errors(v2_project: Path, lock_for: LockFor) -> None:
@@ -914,7 +916,7 @@ def test_association_foreign_keys_are_reported_without_sql_errors(v2_project: Pa
         insert(conn, "document_group_member", **member_row(GRP1, MISSING))  # a membership of an unknown document
     finally:
         conn.close()
-    for check in (check_fast, check_full):
+    for check in (lambda s: integrity._run(s, "fast", skip_open_checks=False, version=2), check_full_v2):
         report = run_check(v2_project, lock_for, check)
         assert triples(report) == {
             ("FOREIGN_KEY_BROKEN", "document_attribute_value", DOC1, ATTR_DATE),  # attribute gone
@@ -942,7 +944,9 @@ def test_text_in_the_new_tables_must_be_strict_utf8_without_nul(v2_project: Path
         ("TEXT_NOT_UTF8", "attribute", ATTR_BOOL, None),
         ("TEXT_NOT_UTF8", "document_attribute_value", DOC1, None),  # reported once; not also "invalid value"
     }
-    assert run_check(v2_project, lock_for, check_fast).is_clean  # the fast check reads no text
+    assert run_check(
+        v2_project, lock_for, lambda s: integrity._run(s, "fast", skip_open_checks=False, version=2)
+    ).is_clean  # the fast check reads no text
     conn = plain(v2_project, foreign_keys=False)
     try:
         conn.execute("PRAGMA ignore_check_constraints = ON")
@@ -994,16 +998,16 @@ def test_reports_hold_no_values_or_names(v2_project: Path, lock_for: LockFor) ->
 
 
 def test_versions_without_checks_are_still_refused() -> None:
-    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {1, 2}
-    for version in (0, 3, -1, True, 2.0, "2", None):
+    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {1, 2, 3}
+    for version in (0, 4, -1, True, 2.0, "2", None):
         with pytest.raises(ValueError):
             integrity._text_columns(version)  # type: ignore[arg-type]
 
 
 def test_fresh_v2_creation_uses_the_complete_production_schema(created_project: ProjectFactory) -> None:
     path = created_project()
-    assert tuple(schema_rows(path)) == schema.expected_schema(2) == schema.expected_schema(V_BASE)
-    assert read_header(path).user_version == 2
+    assert tuple(schema_rows(path)) == schema.expected_schema(V_BASE)
+    assert read_header(path).user_version == V_BASE
     shutil.copyfile(path, path.with_name("copia.aspicio"))  # (a closed project may be copied; same bytes)
     assert file_digest(path) == file_digest(path.with_name("copia.aspicio"))
 
@@ -1062,6 +1066,6 @@ def test_the_documented_manual_recovery_of_the_v1_project_works(
     with pytest.raises(UnsupportedContent) as refused_open:
         open_project(recovered, lock=lock_for(recovered))
     assert refused_open.value.code is ErrorCode.MIGRATION_REQUIRED
-    assert migrate_project(recovered, lock=lock_for(recovered)).to_version == 2
+    assert migrate_project(recovered, lock=lock_for(recovered)).to_version == 3
     assert {table: table_rows(recovered, table) for table in V1_TABLES} == before
     assert file_digest(v1_project) == migrated_digest and file_digest(artifact) == artifact_digest

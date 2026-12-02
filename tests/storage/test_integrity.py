@@ -1128,9 +1128,10 @@ def test_the_current_version_checkers_refuse_a_version_without_checks(
 
 
 def test_text_columns_by_version() -> None:
-    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {integrity.V1, integrity.V2} == {1, 2}
+    assert set(integrity._TEXT_COLUMNS_BY_VERSION) == {integrity.V1, integrity.V2, integrity.V3} == {1, 2, 3}
     assert integrity._text_columns(1) is integrity._TEXT_COLUMNS_V1
     assert integrity._text_columns(2) is integrity._TEXT_COLUMNS_V2
+    assert integrity._text_columns(3) is integrity._TEXT_COLUMNS_V3
     audit = ("created_at", "created_by", "modified_at", "modified_by")
     # The v1 mapping is a frozen contract (check_full_v1 and every v1 golden depend on it): pinned literally.
     assert integrity._text_columns(1) == {
@@ -1166,11 +1167,17 @@ def test_text_columns_by_version() -> None:
         EntityKind.CODING: ("id", "quotation_id", "code_id", "created_at", "created_by"),
     }
     # Version 2 keeps every v1 entry exactly and adds the four new tables.
-    v1, v2 = integrity._text_columns(1), integrity._text_columns(2)
+    v1, v2, v3 = integrity._text_columns(1), integrity._text_columns(2), integrity._text_columns(3)
     assert {kind: columns for kind, columns in v2.items() if kind in v1} == v1
     assert {kind: columns for kind, columns in v2.items() if kind not in v1} == {
         EntityKind.DOCUMENT_GROUP: ("id", "name", "description", *audit),
         EntityKind.DOCUMENT_GROUP_MEMBER: ("document_id", "group_id", "created_at", "created_by"),
         EntityKind.ATTRIBUTE: ("id", "name", "value_type", "description", *audit),
         EntityKind.DOCUMENT_ATTRIBUTE_VALUE: ("document_id", "attribute_id", "value_type", "value", *audit),
+    }
+    # Version 3 keeps every v2 entry exactly and adds memo and memo_link.
+    assert {kind: columns for kind, columns in v3.items() if kind in v2} == v2
+    assert {kind: columns for kind, columns in v3.items() if kind not in v2} == {
+        EntityKind.MEMO: ("id", "title", "body", *audit),
+        EntityKind.MEMO_LINK: ("memo_id", "document_id", "quotation_id", "code_id", "created_at", "created_by"),
     }

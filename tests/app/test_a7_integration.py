@@ -291,7 +291,7 @@ def test_declining_the_migration_changes_nothing_and_an_accepted_one_preserves_t
     refusal = session_module.ProjectSession.open(path)
     assert isinstance(refusal, SessionRefused) and refusal.refusal.kind is RefusalKind.MIGRATION_REQUIRED
     offer = ProjectSession.assess_migration(path)
-    assert isinstance(offer, MigrationOffer) and (offer.from_version, offer.to_version) == (1, 2)
+    assert isinstance(offer, MigrationOffer) and (offer.from_version, offer.to_version) == (1, 3)
     assert sha(path) == original_digest and backup_files(path) == files_before  # no new backup either
     # accepting, on a fresh copy
     copy_folder = tmp_path / "copia"
@@ -301,8 +301,8 @@ def test_declining_the_migration_changes_nothing_and_an_accepted_one_preserves_t
     result = opened(ProjectSession.migrate_and_open(migrated_path))
     session = result.session
     try:
-        assert result.migration is not None and (result.migration.from_version, result.migration.to_version) == (1, 2)
-        assert read_header(migrated_path).user_version == 2
+        assert result.migration is not None and (result.migration.from_version, result.migration.to_version) == (1, 3)
+        assert read_header(migrated_path).user_version == 3
         assert preserved(migrated_path) == base  # nothing the researcher recorded changed
         store, _author = session_store(session)
         report = check_full(store)

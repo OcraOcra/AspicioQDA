@@ -26,7 +26,7 @@ from aspicioqda.storage.connection import open_reference_store
 from aspicioqda.storage.transaction import ReadTransaction, WriteTransaction
 
 #: The schema version this build creates and opens (``PRAGMA user_version``).
-CURRENT_SCHEMA_VERSION: Final = 2
+CURRENT_SCHEMA_VERSION: Final = 3
 
 _HEX: Final = "[0-9a-f]"
 _DIGIT: Final = "[0-9]"
@@ -244,6 +244,38 @@ SCHEMA_V2_STEP: Final[tuple[str, ...]] = (
         f"CHECK ({_VALUE_CHECK})",
     ),
     "CREATE INDEX document_attribute_value_by_attribute ON document_attribute_value (attribute_id, value_type, value)",
+)
+
+# --- schema v3 step (Stage A8.1): analytic memos and memo links -----------------------------------------------------
+# Additive only: two new tables and seven indexes; no existing table, row or object changes. Applied to a v2 project by
+# the production migration 2 -> 3 (and to a v1 project through 1 -> 2 -> 3) in ``storage.migrations``, and after
+# SCHEMA_V2_STEP to every new project. Deleting a memo cascades to its links; deleting a document, quotation or code
+# is RESTRICT (DATA_MODEL §4, matching the v2 precedent).
+
+SCHEMA_V3_STEP: Final[tuple[str, ...]] = (
+    _table(
+        "memo",
+        _text("id", _uuid("id"), extra="PRIMARY KEY"),
+        _non_empty("title"),
+        _description("body"),
+        *_audit(),
+    ),
+    _table(
+        "memo_link",
+        _text("memo_id", extra="REFERENCES memo(id) ON DELETE CASCADE"),
+        _text("document_id", null=True, extra="REFERENCES document(id) ON DELETE RESTRICT"),
+        _text("quotation_id", null=True, extra="REFERENCES quotation(id) ON DELETE RESTRICT"),
+        _text("code_id", null=True, extra="REFERENCES code(id) ON DELETE RESTRICT"),
+        *_audit(modified=False),
+        "CHECK ((document_id IS NOT NULL) + (quotation_id IS NOT NULL) + (code_id IS NOT NULL) = 1)",
+    ),
+    "CREATE UNIQUE INDEX memo_link_doc ON memo_link (memo_id, document_id) WHERE document_id IS NOT NULL",
+    "CREATE UNIQUE INDEX memo_link_quo ON memo_link (memo_id, quotation_id) WHERE quotation_id IS NOT NULL",
+    "CREATE UNIQUE INDEX memo_link_code ON memo_link (memo_id, code_id) WHERE code_id IS NOT NULL",
+    "CREATE INDEX memo_link_by_memo ON memo_link (memo_id)",
+    "CREATE INDEX memo_link_by_document ON memo_link (document_id)",
+    "CREATE INDEX memo_link_by_quotation ON memo_link (quotation_id)",
+    "CREATE INDEX memo_link_by_code ON memo_link (code_id)",
 )
 
 # Tables SQLite itself creates when an external tool runs ANALYZE. They only hold query-planner statistics.
