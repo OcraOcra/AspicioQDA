@@ -69,6 +69,8 @@ class QuotationView:
     comment: str
     created_by: AuthorId
     codings: tuple[CodingView, ...] = ()
+    #: Stage A8.2: last-modified timestamp (the caller's view, checked by ``edit_quotation_comment``).
+    modified_at: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +127,7 @@ def _view(quotation: Quotation, codings: tuple[CodingView, ...] = ()) -> Quotati
         quotation.comment,
         quotation.created_by,
         codings,
+        quotation.modified_at,
     )
 
 

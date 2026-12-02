@@ -36,13 +36,14 @@ from aspicioqda.app.attributes import create_attribute, document_attributes, set
 from aspicioqda.app.commands import apply_code, create_code, create_quotation, import_text_document
 from aspicioqda.app.document_filters import document_filter_options, filter_documents, include_selected
 from aspicioqda.app.groups import create_document_group, set_group_members
-from aspicioqda.app.queries import coded_quotations, list_authors, list_documents
+from aspicioqda.app.queries import QuotationView, coded_quotations, list_authors, list_documents
 from aspicioqda.app.retrieval import retrieve_by_code
 from aspicioqda.app.session import ProjectSession, SessionOpened
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import AttributeCondition, DocumentFilter
 from aspicioqda.domain.errors import AppError
 from aspicioqda.domain.ids import AttributeId, CodeId, DocumentGroupId, DocumentId, QuotationId, new_id
+from aspicioqda.domain.records import parse_timestamp
 
 SCHEMA: Final = "a9-1a-golden/1"
 
@@ -259,6 +260,11 @@ class World:
         if is_dataclass(value) and not isinstance(value, type):
             out: dict[str, Any] = {"__type__": type(value).__name__}
             for item in fields(value):
+                if isinstance(value, QuotationView) and item.name == "modified_at":
+                    # Stage A8.2 added ``modified_at`` to QuotationView for optimistic concurrency in
+                    # ``edit_quotation_comment``; timestamps are never part of the pinned A9.1a golden.
+                    parse_timestamp(value.modified_at, field="modified_at")
+                    continue
                 out[item.name] = self.walk(getattr(value, item.name))
             if isinstance(value, DocumentFilter):
                 # Conditions are ordered by attribute id (a domain rule), and ids are random: the golden lists them

@@ -45,6 +45,7 @@ from aspicioqda.domain.errors import ErrorCode, IntegrityError, InternalError, V
 from aspicioqda.domain.ids import DocumentId, QuotationId, RevisionId
 from aspicioqda.domain.offsets import CpRange
 from aspicioqda.storage import repo
+from aspicioqda.storage.repo import Reader
 from aspicioqda.text.context import CONTEXT_WIDTH, ContextSide, ContextWindow, SplitStatus, context_window
 
 
@@ -87,53 +88,46 @@ class QuotationContext:
         return self.window.end_split
 
 
-def quotation_context(session: ProjectSession, quotation_id: QuotationId, anchor: CpRange) -> QuotationContext:
-    """The verified context of ``quotation_id`` at the fixed width of ``CONTEXT_WIDTH`` code points per side."""
+def quotation_context_in_read(read: Reader, quotation_id: QuotationId, anchor: CpRange) -> QuotationContext:
+    """The verified context of ``quotation_id`` inside a read transaction the caller already holds (Stage A8.2).
+
+    Never opens, commits or ends a transaction and writes nothing, so callers such as memo evidence resolution can
+    validate links and load quotation context from one consistent snapshot. Preserves the exact 9-step validation
+    order and fail-closed errors of ``quotation_context``.
+    """
     if type(anchor) is not CpRange:
         raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_an_anchor"})
-    store, _author = session_store(session)
-    with store.read() as read:
-        quotation = repo.get_quotation(read, quotation_id)
-        if quotation is None:
-            raise ValidationError(
-                ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(quotation_id,), detail={"entity": "quotation"}
-            )
-        stored = quotation.anchor
-        for reason, same in (
-            ("revision_id", anchor.revision_id == stored.revision_id),
-            ("text_sha256", anchor.text_sha256 == stored.text_sha256),
-            ("range", (anchor.start, anchor.end) == (stored.start, stored.end)),
-        ):
-            if not same:
-                raise ValidationError(
-                    ErrorCode.REVISION_MISMATCH, entity_ids=(quotation_id,), detail={"reason": reason}
-                )
-        revision = repo.get_revision(read, stored.revision_id)
-        if revision is None:
-            raise IntegrityError(
-                ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(quotation_id,), detail={"entity": "source_revision"}
-            )
-        if revision.document_id != quotation.document_id:
-            raise IntegrityError(
-                ErrorCode.REVISION_MISMATCH, entity_ids=(quotation_id,), detail={"reason": "document_id"}
-            )
-        if revision.text_sha256 != stored.text_sha256:
-            raise IntegrityError(
-                ErrorCode.REVISION_MISMATCH, entity_ids=(quotation_id,), detail={"reason": "text_sha256"}
-            )
-        if stored.end > revision.cp_length:
-            raise IntegrityError(
-                ErrorCode.RANGE_OUT_OF_BOUNDS,
-                entity_ids=(quotation_id,),
-                detail={"end": stored.end, "cp_length": revision.cp_length},
-            )
-        if revision.text[stored.start : stored.end] != quotation.text_snapshot:
-            raise IntegrityError(ErrorCode.SNAPSHOT_MISMATCH, entity_ids=(quotation_id,))
-        current_seq = repo.get_current_revision_seq(read, quotation.document_id)
-        if current_seq is None or current_seq < revision.seq:  # pragma: no cover - the revision itself is a candidate
-            raise IntegrityError(
-                ErrorCode.INVALID_STORED_RECORD, entity_ids=(quotation_id,), detail={"entity": "document"}
-            )
+    quotation = repo.get_quotation(read, quotation_id)
+    if quotation is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(quotation_id,), detail={"entity": "quotation"})
+    stored = quotation.anchor
+    for reason, same in (
+        ("revision_id", anchor.revision_id == stored.revision_id),
+        ("text_sha256", anchor.text_sha256 == stored.text_sha256),
+        ("range", (anchor.start, anchor.end) == (stored.start, stored.end)),
+    ):
+        if not same:
+            raise ValidationError(ErrorCode.REVISION_MISMATCH, entity_ids=(quotation_id,), detail={"reason": reason})
+    revision = repo.get_revision(read, stored.revision_id)
+    if revision is None:
+        raise IntegrityError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(quotation_id,), detail={"entity": "source_revision"}
+        )
+    if revision.document_id != quotation.document_id:
+        raise IntegrityError(ErrorCode.REVISION_MISMATCH, entity_ids=(quotation_id,), detail={"reason": "document_id"})
+    if revision.text_sha256 != stored.text_sha256:
+        raise IntegrityError(ErrorCode.REVISION_MISMATCH, entity_ids=(quotation_id,), detail={"reason": "text_sha256"})
+    if stored.end > revision.cp_length:
+        raise IntegrityError(
+            ErrorCode.RANGE_OUT_OF_BOUNDS,
+            entity_ids=(quotation_id,),
+            detail={"end": stored.end, "cp_length": revision.cp_length},
+        )
+    if revision.text[stored.start : stored.end] != quotation.text_snapshot:
+        raise IntegrityError(ErrorCode.SNAPSHOT_MISMATCH, entity_ids=(quotation_id,))
+    current_seq = repo.get_current_revision_seq(read, quotation.document_id)
+    if current_seq is None or current_seq < revision.seq:  # pragma: no cover - the revision itself is a candidate
+        raise IntegrityError(ErrorCode.INVALID_STORED_RECORD, entity_ids=(quotation_id,), detail={"entity": "document"})
     window = context_window(revision.text, stored, CONTEXT_WIDTH)
     return QuotationContext(
         quotation.id,
@@ -145,3 +139,12 @@ def quotation_context(session: ProjectSession, quotation_id: QuotationId, anchor
         quotation.text_snapshot,
         window,
     )
+
+
+def quotation_context(session: ProjectSession, quotation_id: QuotationId, anchor: CpRange) -> QuotationContext:
+    """The verified context of ``quotation_id`` at the fixed width of ``CONTEXT_WIDTH`` code points per side."""
+    if type(anchor) is not CpRange:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_an_anchor"})
+    store, _author = session_store(session)
+    with store.read() as read:
+        return quotation_context_in_read(read, quotation_id, anchor)

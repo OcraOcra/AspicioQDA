@@ -50,5 +50,19 @@ def check_memo_body(body: str) -> None:
         raise _invalid("body", "lone_surrogate", ErrorCode.INVALID_TEXT_VALUE)
 
 
+def check_quotation_comment(comment: str) -> None:
+    """Refuse a quotation comment that cannot be stored faithfully (``ValidationError``); empty string is allowed.
+
+    Comments are stored verbatim with zero trimming and zero Unicode normalization. Errors carry only ``field`` and
+    ``reason`` tokens, never user text (PRIVACY_SECURITY P3).
+    """
+    if type(comment) is not str:
+        raise _invalid("comment", "not_text", ErrorCode.INVALID_TEXT_VALUE)
+    if "\x00" in comment:
+        raise _invalid("comment", "nul_character", ErrorCode.INVALID_TEXT_VALUE)
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in comment):
+        raise _invalid("comment", "lone_surrogate", ErrorCode.INVALID_TEXT_VALUE)
+
+
 def _invalid(field: str, reason: str, code: ErrorCode) -> ValidationError:
     return ValidationError(code, detail={"field": field, "reason": reason})

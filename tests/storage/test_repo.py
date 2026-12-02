@@ -302,7 +302,10 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
     # group is replaced; the group functions touch only the two group tables. Stage A7.4 adds the document attributes
     # (schema v2): an attribute's name and description change (never its type), an attribute goes with its values, and
     # a document's values are added, replaced or cleared in one batch; they touch only the two attribute tables.
-    # Nothing changes or removes a revision, document (apart from insert_document's own undo) or quotation.
+    # Stage A8.2 adds analytic memos and links (schema v3: memo title/body updates, memo deletion cascading its links,
+    # single-link unlinking) and narrow quotation comment editing (comment, modified_at, modified_by only).
+    # Nothing changes or removes a revision, document (apart from insert_document's own undo), quotation anchor/snapshot
+    # or quotation row.
     changing = {name for name in names if re.match(r"(update|delete|remove|set|replace|edit)_", name)}
     assert changing == {
         "delete_coding",
@@ -313,11 +316,18 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
         "update_attribute",
         "delete_attribute",
         "replace_document_attribute_values",
+        "update_quotation_comment",
+        "update_memo",
+        "delete_memo",
+        "delete_memo_link",
     }
     source = inspect.getsource(repo)
     assert not re.search(r"\bREPLACE\b|INSERT OR", source)
-    # update_code, update_document_group, update_attribute and the replaced value of a document
-    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE"] * 4
+    # update_quotation_comment, update_code, update_document_group, update_attribute, replaced value, update_memo
+    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE"] * 6
+    assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_quotation_comment)) == [
+        ("quotation", "comment = ?, modified_at = ?, modified_by = ? WHERE id = ? AND modified_at = ?")
+    ]  # never the id, document_id, revision, anchor, snapshot or creation metadata
     assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_code)) == [
         ("code", "parent_id = ?, name = ?, color = ?, description = ?, modified_at = ?, modified_by = ?")
     ]  # never the id, is_codable or the creation metadata
@@ -330,15 +340,22 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
     assert re.findall(r"UPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.replace_document_attribute_values)) == [
         ("document_attribute_value", "value = ?, modified_at = ?, modified_by = ?")
     ]  # never the keys, the type or the creation metadata
-    # insert_document's own undo, delete_coding's single row (by id, quotation and code), the two group tables and the
-    # two attribute tables
+    assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_memo)) == [
+        ("memo", "title = ?, body = ?, modified_at = ?, modified_by = ? WHERE id = ? AND modified_at = ?")
+    ]  # never the id or the creation metadata
+    # fixed memo_link delete SQL (3 target kinds), insert_document's own undo, delete_coding's single row, the two
+    # group tables, the two attribute tables and delete_memo
     assert re.findall(r"DELETE FROM (\w+)", source) == [
+        "memo_link",
+        "memo_link",
+        "memo_link",
         "document",
         "coding",
         "document_group",
         "document_group_member",
         "attribute",
         "document_attribute_value",
+        "memo",
     ]
     assert "DELETE FROM coding WHERE id = ? AND quotation_id = ? AND code_id = ?" in inspect.getsource(
         repo.delete_coding
@@ -347,6 +364,7 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
     assert "DELETE FROM document_group_member WHERE group_id = ? AND document_id = ?" in inspect.getsource(
         repo.replace_group_members
     )
+    assert "DELETE FROM memo WHERE id = ?" in inspect.getsource(repo.delete_memo)
 
 
 # --- quotations -----------------------------------------------------------------------------------------------------

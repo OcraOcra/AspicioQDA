@@ -8,7 +8,12 @@ import pytest
 
 from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, MemoId, QuotationId, new_id, parse_id
-from aspicioqda.domain.memos import MAX_MEMO_TITLE_CODE_POINTS, check_memo_body, check_memo_title
+from aspicioqda.domain.memos import (
+    MAX_MEMO_TITLE_CODE_POINTS,
+    check_memo_body,
+    check_memo_title,
+    check_quotation_comment,
+)
 from aspicioqda.domain.records import Memo, MemoLink, MemoTargetKind, Timestamp
 
 A = AuthorId("0b4f6c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e")
@@ -263,6 +268,38 @@ def test_check_memo_body_refuses_invalid_values(body: object, reason: str) -> No
     assert err.code is ErrorCode.INVALID_TEXT_VALUE and err.detail == {"field": "body", "reason": reason}
 
 
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "",
+        "   ",
+        "\t\r\n",
+        "  " + NFD + "  ",
+        NFC + "\n" + NFD + "\r\n\U0001f468\u200d\U0001f469\u200d\U0001f467",
+        "x" * 5000,
+    ],
+)
+def test_check_quotation_comment_accepts_empty_and_verbatim_unicode(comment: str) -> None:
+    check_quotation_comment(comment)
+
+
+@pytest.mark.parametrize(
+    ("comment", "reason"),
+    [
+        (None, "not_text"),
+        (123, "not_text"),
+        (b"comentario", "not_text"),
+        ("comentario\x00oculto", "nul_character"),
+        ("\x00", "nul_character"),
+        ("comentario\ud800", "lone_surrogate"),
+        ("a\udfffb", "lone_surrogate"),
+    ],
+)
+def test_check_quotation_comment_refuses_invalid_values(comment: object, reason: str) -> None:
+    err = rejected(lambda: check_quotation_comment(comment))  # type: ignore[arg-type]
+    assert err.code is ErrorCode.INVALID_TEXT_VALUE and err.detail == {"field": "comment", "reason": reason}
+
+
 def test_memo_validation_errors_are_strictly_content_free() -> None:
     cases = (
         lambda: check_memo_title(SECRET_TITLE + "\x00"),
@@ -270,6 +307,8 @@ def test_memo_validation_errors_are_strictly_content_free() -> None:
         lambda: check_memo_title(SECRET_TITLE * 10),
         lambda: check_memo_body(SECRET_BODY + "\x00"),
         lambda: check_memo_body(SECRET_BODY + "\udfff"),
+        lambda: check_quotation_comment(SECRET_BODY + "\x00"),
+        lambda: check_quotation_comment(SECRET_BODY + "\ud800"),
         lambda: memo(title=SECRET_TITLE + "\x00"),
         lambda: memo(body=SECRET_BODY + "\ud800"),
         lambda: memo(id=SECRET_TITLE),

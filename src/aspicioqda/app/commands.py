@@ -23,10 +23,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
-from aspicioqda.app.queries import CodeNode
+from aspicioqda.app.queries import CodeNode, QuotationView
 from aspicioqda.app.session import BackupOutcome, ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, InternalError, StorageError, UnsupportedContent, ValidationError
-from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id
+from aspicioqda.domain.ids import AuthorId, CodeId, CodingId, DocumentId, QuotationId, RevisionId, new_id, parse_id
+from aspicioqda.domain.memos import check_quotation_comment
 from aspicioqda.domain.offsets import CodePoint, CpRange, InvalidRangeError
 from aspicioqda.domain.records import (
     Author,
@@ -235,6 +236,81 @@ def _create_quotation(
         repo.insert_quotation(tx, quotation)
     split = GraphemeBoundaries(revision.text, revision.id).check_split(anchor)
     return QuotationReport(quotation.id, document_id, revision.id, anchor.start, anchor.end, split.start, split.end)
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationCommentChange:
+    """A quotation comment edit (content-free): whether anything changed and the backup used (if any)."""
+
+    quotation_id: QuotationId
+    changed: bool
+    backup: BackupOutcome | None
+
+
+def edit_quotation_comment(
+    session: ProjectSession, quotation_id: QuotationId, *, expected: QuotationView, comment: str
+) -> QuotationCommentChange:
+    """Set or clear one quotation's comment (Stage A8.2); anchors, snapshots, revisions and codings stay untouched.
+
+    ``comment`` is validated via ``check_quotation_comment`` and stored verbatim (zero trimming or Unicode
+    normalization). ``expected`` is the caller's view of the quotation (id, document, anchor, snapshot, comment and,
+    when set, ``modified_at``): a stale view is refused (``REFERENCE_NOT_FOUND``, ``entity=quotation``,
+    ``reason=changed``) before any backup or write. A no-op writes nothing and takes no backup. Assigning a non-empty
+    comment to a previously empty one is purely additive (no backup); overwriting or clearing a non-empty comment takes
+    the mandatory pre-destructive backup first (``pre_change_backup`` on failure).
+    """
+    check_quotation_comment(comment)
+    try:
+        canonical = parse_id(quotation_id) if type(quotation_id) is str else None
+    except ValueError:
+        canonical = None
+    if canonical is None or canonical != quotation_id:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "quotation_id", "reason": "id_format"})
+    if type(expected) is not QuotationView:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    store, author = session_store(session)
+    with store.read() as read:
+        stored = repo.get_quotation(read, quotation_id)
+        if stored is None or not _matches_quotation_view(stored, quotation_id, expected):
+            raise ValidationError(
+                ErrorCode.REFERENCE_NOT_FOUND,
+                entity_ids=(quotation_id,),
+                detail={"entity": "quotation", "reason": "changed"},
+            )
+        if stored.comment == comment:
+            return QuotationCommentChange(quotation_id, False, None)
+    backup: BackupOutcome | None = None
+    if stored.comment != "":
+        try:
+            backup = session.ensure_pre_destructive_backup()
+        except StorageError as exc:
+            raise StorageError(exc.code, detail={"reason": "pre_change_backup"}) from None
+    with store.transaction() as tx:
+        repo.update_quotation_comment(
+            tx,
+            quotation_id,
+            comment=comment,
+            modified_at=utc_now(),
+            modified_by=author,
+            expected_modified_at=stored.modified_at,
+        )
+    return QuotationCommentChange(quotation_id, True, backup)
+
+
+def _matches_quotation_view(stored: Quotation, quotation_id: QuotationId, expected: QuotationView) -> bool:
+    anchor = stored.anchor
+    if (
+        expected.quotation_id != quotation_id
+        or expected.document_id != stored.document_id
+        or expected.revision_id != anchor.revision_id
+        or expected.revision_text_sha256 != anchor.text_sha256
+        or expected.start != anchor.start
+        or expected.end != anchor.end
+        or expected.text_snapshot != stored.text_snapshot
+        or expected.comment != stored.comment
+    ):
+        return False
+    return expected.modified_at == "" or expected.modified_at == stored.modified_at
 
 
 def create_code(

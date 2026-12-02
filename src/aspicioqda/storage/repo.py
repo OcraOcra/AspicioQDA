@@ -43,10 +43,12 @@ from aspicioqda.domain.ids import (
     CodingId,
     DocumentGroupId,
     DocumentId,
+    MemoId,
     QuotationId,
     RevisionId,
     parse_id,
 )
+from aspicioqda.domain.memos import check_quotation_comment
 from aspicioqda.domain.offsets import CodePoint, CpRange
 from aspicioqda.domain.records import (
     Attribute,
@@ -56,6 +58,9 @@ from aspicioqda.domain.records import (
     Document,
     DocumentAttributeValue,
     DocumentGroup,
+    Memo,
+    MemoLink,
+    MemoTargetKind,
     ProjectInfo,
     Quotation,
     SourceRevision,
@@ -79,6 +84,7 @@ _EXISTS: Final = {
     "coding": "SELECT 1 FROM coding WHERE id = ?",
     "document_group": "SELECT 1 FROM document_group WHERE id = ?",
     "attribute": "SELECT 1 FROM attribute WHERE id = ?",
+    "memo": "SELECT 1 FROM memo WHERE id = ?",
 }
 
 _AUTHOR_COLUMNS: Final = "id, display_name"
@@ -99,6 +105,37 @@ _CODING_COLUMNS: Final = "id, quotation_id, code_id, created_at, created_by"
 _GROUP_COLUMNS: Final = "id, name, description, created_at, created_by, modified_at, modified_by"
 _ATTRIBUTE_COLUMNS: Final = "id, name, value_type, description, created_at, created_by, modified_at, modified_by"
 _VALUE_COLUMNS: Final = "document_id, attribute_id, value_type, value, created_at, created_by, modified_at, modified_by"
+_MEMO_COLUMNS: Final = "id, title, body, created_at, created_by, modified_at, modified_by"
+_MEMO_LINK_COLUMNS: Final = "memo_id, document_id, quotation_id, code_id, created_at, created_by"
+
+_TARGET_KIND_ORDER: Final[dict[MemoTargetKind, int]] = {"document": 0, "quotation": 1, "code": 2}
+_MEMO_LINK_EXISTS_SQL: Final[dict[MemoTargetKind, str]] = {
+    "document": "SELECT 1 FROM memo_link WHERE memo_id = ? AND document_id = ?",
+    "quotation": "SELECT 1 FROM memo_link WHERE memo_id = ? AND quotation_id = ?",
+    "code": "SELECT 1 FROM memo_link WHERE memo_id = ? AND code_id = ?",
+}
+_MEMO_LINK_DELETE_SQL: Final[dict[MemoTargetKind, str]] = {
+    "document": "DELETE FROM memo_link WHERE memo_id = ? AND document_id = ?",
+    "quotation": "DELETE FROM memo_link WHERE memo_id = ? AND quotation_id = ?",
+    "code": "DELETE FROM memo_link WHERE memo_id = ? AND code_id = ?",
+}
+_MEMOS_FOR_TARGET_SQL: Final[dict[MemoTargetKind, str]] = {
+    "document": (
+        "SELECT m.id, m.title, m.body, m.created_at, m.created_by, m.modified_at, m.modified_by"
+        " FROM memo m JOIN memo_link ml ON ml.memo_id = m.id"
+        " WHERE ml.document_id = ? ORDER BY m.created_at, m.id"
+    ),
+    "quotation": (
+        "SELECT m.id, m.title, m.body, m.created_at, m.created_by, m.modified_at, m.modified_by"
+        " FROM memo m JOIN memo_link ml ON ml.memo_id = m.id"
+        " WHERE ml.quotation_id = ? ORDER BY m.created_at, m.id"
+    ),
+    "code": (
+        "SELECT m.id, m.title, m.body, m.created_at, m.created_by, m.modified_at, m.modified_by"
+        " FROM memo m JOIN memo_link ml ON ml.memo_id = m.id"
+        " WHERE ml.code_id = ? ORDER BY m.created_at, m.id"
+    ),
+}
 
 #: Most ids bound in one ``IN (...)`` statement by the batch readers; longer id lists are read in several statements
 #: whose rows are merged and ordered afterwards (Stage 6b). Far below SQLite's limit on bound parameters.
@@ -138,7 +175,7 @@ def _reader(q: Reader) -> Reader:
     return q
 
 
-def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding, DocumentGroup, Attribute)](
+def _checked[R: (Author, Document, SourceRevision, Quotation, Code, Coding, DocumentGroup, Attribute, Memo, MemoLink)](
     record: R, kind: type[R]
 ) -> R:
     """Exactly the expected record type, re-validated (a frozen record can still be altered with setattr)."""
@@ -173,6 +210,11 @@ def _require(q: Reader, table: str, entity_id: str, *, entity: str | None = None
 def _require_absent(q: Reader, table: str, entity_id: str) -> None:
     if _exists(q, table, entity_id):
         raise ValidationError(ErrorCode.DUPLICATE_ENTITY, entity_ids=_ids(entity_id), detail={"entity": table})
+
+
+def _require_canonical_id(value: str, *, field: str) -> None:
+    if type(value) is not str or _ids(value) != (value,):
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": field, "reason": "id_format"})
 
 
 def _require_authors(q: Reader, *author_ids: str) -> None:
@@ -310,6 +352,29 @@ def _attribute_value(row: Row) -> DocumentAttributeValue:
         created_by=AuthorId(row[5]),
         modified_at=Timestamp(row[6]),
         modified_by=AuthorId(row[7]),
+    )
+
+
+def _memo(row: Row) -> Memo:
+    return Memo(
+        id=MemoId(row[0]),
+        title=row[1],
+        body=row[2],
+        created_at=Timestamp(row[3]),
+        created_by=AuthorId(row[4]),
+        modified_at=Timestamp(row[5]),
+        modified_by=AuthorId(row[6]),
+    )
+
+
+def _memo_link(row: Row) -> MemoLink:
+    return MemoLink(
+        memo_id=MemoId(row[0]),
+        document_id=None if row[1] is None else DocumentId(row[1]),
+        quotation_id=None if row[2] is None else QuotationId(row[2]),
+        code_id=None if row[3] is None else CodeId(row[3]),
+        created_at=Timestamp(row[4]),
+        created_by=AuthorId(row[5]),
     )
 
 
@@ -464,6 +529,83 @@ def get_current_revision_seq(q: Reader, document_id: DocumentId) -> int | None:
     return seq
 
 
+def get_current_revision_meta(q: Reader, document_id: DocumentId) -> tuple[RevisionId, int] | None:
+    """The id and sequence number of the document's current revision, or ``None`` if it has none (metadata only)."""
+    rows = _reader(q).query(
+        "SELECT id, seq FROM source_revision WHERE document_id = ? ORDER BY seq DESC LIMIT 1", (document_id,)
+    )
+    if not rows:
+        return None
+    rev_id, seq = rows[0]
+    if type(rev_id) is not str or _ids(rev_id) != (rev_id,):
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(document_id),
+            detail={"entity": "source_revision", "field": "id", "reason": "id_format"},
+        )
+    if type(seq) is not int or seq < 1:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(document_id),
+            detail={
+                "entity": "source_revision",
+                "field": "seq",
+                "reason": "not_integer" if type(seq) is not int else "out_of_range",
+            },
+        )
+    return RevisionId(rev_id), seq
+
+
+def list_revision_seqs(
+    q: Reader, revision_ids: Sequence[RevisionId], *, chunk: int | None = None
+) -> dict[RevisionId, int]:
+    """Sequence numbers for the listed revisions, metadata only (never reads text or original bytes; Stage A8.2)."""
+    found: dict[RevisionId, int] = {}
+    for ids in _chunked(revision_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT id, seq FROM source_revision WHERE id IN ({_placeholders(len(ids))})", tuple(ids)
+        )
+        for rev_id, seq in rows:
+            if type(seq) is not int or seq < 1:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(rev_id),
+                    detail={
+                        "entity": "source_revision",
+                        "field": "seq",
+                        "reason": "not_integer" if type(seq) is not int else "out_of_range",
+                    },
+                )
+            found[RevisionId(rev_id)] = seq
+    return found
+
+
+def list_current_revision_seqs(
+    q: Reader, document_ids: Sequence[DocumentId], *, chunk: int | None = None
+) -> dict[DocumentId, int]:
+    """Current revision sequence numbers for the listed documents, metadata only (Stage A8.2)."""
+    found: dict[DocumentId, int] = {}
+    for ids in _chunked(document_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT document_id, MAX(seq) FROM source_revision WHERE document_id IN ({_placeholders(len(ids))})"
+            " GROUP BY document_id",
+            tuple(ids),
+        )
+        for doc_id, seq in rows:
+            if type(seq) is not int or seq < 1:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(doc_id),
+                    detail={
+                        "entity": "source_revision",
+                        "field": "seq",
+                        "reason": "not_integer" if type(seq) is not int else "out_of_range",
+                    },
+                )
+            found[DocumentId(doc_id)] = seq
+    return found
+
+
 # --- quotations -----------------------------------------------------------------------------------------------------
 
 
@@ -573,6 +715,42 @@ def list_quotations_by_ids(
     created = {str(row[0]): str(row[1]) for row in _reader(q).query("SELECT id, created_at FROM document")}
     found.sort(key=lambda x: (created.get(x.document_id, ""), x.document_id, x.anchor.start, x.anchor.end, x.id))
     return found
+
+
+def update_quotation_comment(
+    tx: WriteTransaction,
+    quotation_id: QuotationId,
+    *,
+    comment: str,
+    modified_at: str,
+    modified_by: AuthorId,
+    expected_modified_at: str,
+) -> None:
+    """Update only a quotation's comment and modification metadata (Stage A8.2).
+
+    ``document_id``, ``revision_id``, ``revision_text_sha256``, ``start_cp``, ``end_cp``, ``text_snapshot``,
+    ``created_at``, ``created_by`` and every ``coding`` row are never touched. If the quotation does not exist or its
+    stored ``modified_at`` differs from ``expected_modified_at``, raises ``REFERENCE_NOT_FOUND`` (``reason=changed``).
+    """
+    tx = _writer(tx)
+    _require_canonical_id(quotation_id, field="quotation_id")
+    check_quotation_comment(comment)
+    parse_timestamp(modified_at, field="modified_at")
+    _require_canonical_id(modified_by, field="modified_by")
+    _require_authors(tx, modified_by)
+    stored = get_quotation(tx, quotation_id)
+    if stored is None or stored.modified_at != expected_modified_at:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(quotation_id),
+            detail={"entity": "quotation", "reason": "changed"},
+        )
+    changed = tx.execute(
+        "UPDATE quotation SET comment = ?, modified_at = ?, modified_by = ? WHERE id = ? AND modified_at = ?",
+        (comment, modified_at, modified_by, quotation_id, expected_modified_at),
+    )
+    if changed != 1:  # pragma: no cover - the row was checked just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "quotation_not_changed"})
 
 
 # --- codes and codings ----------------------------------------------------------------------------------------------
@@ -1277,3 +1455,246 @@ def replace_document_attribute_values(
     if {v.attribute_id: v.value for v in list_document_attribute_values(tx, document_id)} != final:
         raise InternalError(ErrorCode.INTERNAL, detail={"reason": "values_not_replaced"})  # pragma: no cover
     return plan
+
+
+# --- analytic memos and their links (schema v3; Stage A8.2) ---------------------------------------------------------
+# A memo has a non-empty title (no uniqueness constraint, DATA_MODEL §2.3 / ADR-006) and an optional body, both stored
+# verbatim. A memo link joins one memo to exactly one document, quotation or code; deleting a memo cascades only to its
+# links (verified here), never touching any document, quotation or code. Linking or unlinking never changes the memo's
+# own row.
+
+
+@dataclass(frozen=True, slots=True)
+class MemoLinkCounts:
+    """Link counts of one memo by target kind, read in a single aggregate SQL statement."""
+
+    documents: int
+    quotations: int
+    codes: int
+
+    @property
+    def total(self) -> int:
+        return self.documents + self.quotations + self.codes
+
+
+def _memo_link_sort_key(link: MemoLink) -> tuple[str, int, str, str]:
+    return (link.memo_id, _TARGET_KIND_ORDER[link.target_kind], link.target_id, link.created_at)
+
+
+def _check_target_kind(target_kind: MemoTargetKind) -> MemoTargetKind:
+    if target_kind not in _MEMO_LINK_EXISTS_SQL:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "target_kind", "reason": "unknown"})
+    return target_kind
+
+
+def insert_memo(tx: WriteTransaction, memo: Memo) -> None:
+    """Add a memo. Titles are not unique (ADR-006); title/body policy belongs to the application commands."""
+    tx = _writer(tx)
+    memo = _checked(memo, Memo)
+    _require_absent(tx, "memo", memo.id)
+    _require_authors(tx, memo.created_by, memo.modified_by)
+    tx.execute(
+        f"INSERT INTO memo ({_MEMO_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (memo.id, memo.title, memo.body, memo.created_at, memo.created_by, memo.modified_at, memo.modified_by),
+    )
+
+
+def get_memo(q: Reader, memo_id: MemoId) -> Memo | None:
+    rows = _reader(q).query(f"SELECT {_MEMO_COLUMNS} FROM memo WHERE id = ?", (memo_id,))
+    return _one(rows, "memo", _memo)
+
+
+def list_memos(q: Reader) -> list[Memo]:
+    """All memos in creation order, then id (the UI sorts with locale collation)."""
+    rows = _reader(q).query(f"SELECT {_MEMO_COLUMNS} FROM memo ORDER BY created_at, id")
+    return [_load("memo", row, _memo) for row in rows]
+
+
+def check_memo_change(q: Reader, memo: Memo) -> Memo:
+    """Why ``memo`` (a changed version of a stored memo) cannot be written, raised as a typed error; else the stored
+    memo. Only title, body, modified_at and modified_by may differ: id, created_at and created_by are immutable."""
+    q = _reader(q)
+    memo = _checked(memo, Memo)
+    stored = get_memo(q, memo.id)
+    if stored is None:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(memo.id), detail={"entity": "memo", "reason": "changed"}
+        )
+    for field in ("created_at", "created_by"):
+        if getattr(stored, field) != getattr(memo, field):
+            raise ValidationError(
+                ErrorCode.CONSTRAINT_VIOLATION,
+                entity_ids=_ids(memo.id),
+                detail={"field": field, "reason": "immutable"},
+            )
+    _require_authors(q, memo.modified_by)
+    return stored
+
+
+def update_memo(tx: WriteTransaction, memo: Memo, *, expected_modified_at: str) -> None:
+    """Write a memo's new title and body with its new modification metadata.
+
+    Re-checks ``expected_modified_at`` inside the write transaction; raises ``REFERENCE_NOT_FOUND`` (``entity=memo``,
+    ``reason=changed``) if the memo is missing or changed since. Memo links are not touched.
+    """
+    tx = _writer(tx)
+    stored = check_memo_change(tx, memo)
+    if stored.modified_at != expected_modified_at:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(memo.id), detail={"entity": "memo", "reason": "changed"}
+        )
+    changed = tx.execute(
+        "UPDATE memo SET title = ?, body = ?, modified_at = ?, modified_by = ? WHERE id = ? AND modified_at = ?",
+        (memo.title, memo.body, memo.modified_at, memo.modified_by, memo.id, expected_modified_at),
+    )
+    if changed != 1:  # pragma: no cover - the row was checked just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "memo_not_changed"})
+
+
+def delete_memo(tx: WriteTransaction, memo_id: MemoId, *, expected_modified_at: str, expected_links: int) -> int:
+    """Delete one memo and, through ``ON DELETE CASCADE``, exactly its ``memo_link`` rows; returns how many went.
+
+    Re-checks ``expected_modified_at`` and ``expected_links`` inside the write transaction; raises
+    ``REFERENCE_NOT_FOUND`` (``entity=memo``, ``reason=changed``) if missing or changed. No document, quotation, code
+    or other memo is touched, and exact cascade counts are verified before returning.
+    """
+    tx = _writer(tx)
+    stored = get_memo(tx, memo_id)
+    links = int(tx.query("SELECT count(*) FROM memo_link WHERE memo_id = ?", (memo_id,))[0][0]) if stored else 0
+    if (
+        stored is None
+        or stored.modified_at != expected_modified_at
+        or type(expected_links) is not int
+        or links != expected_links
+    ):
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(memo_id), detail={"entity": "memo", "reason": "changed"}
+        )
+    others = int(tx.query("SELECT count(*) FROM memo_link WHERE memo_id <> ?", (memo_id,))[0][0])
+    if tx.execute("DELETE FROM memo WHERE id = ?", (memo_id,)) != 1:  # pragma: no cover - read just above
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "memo_not_deleted"})
+    left = int(tx.query("SELECT count(*) FROM memo_link WHERE memo_id = ?", (memo_id,))[0][0])
+    now = int(tx.query("SELECT count(*) FROM memo_link WHERE memo_id <> ?", (memo_id,))[0][0])
+    if left != 0 or now != others:  # pragma: no cover - the foreign key cascades exactly the memo's links
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "memo_link_cascade"})
+    return links
+
+
+def insert_memo_link(tx: WriteTransaction, link: MemoLink) -> None:
+    """Link one memo to one existing document, quotation or code. Duplicate links raise ``DUPLICATE_ENTITY``."""
+    tx = _writer(tx)
+    link = _checked(link, MemoLink)
+    _require(tx, "memo", link.memo_id, entity="memo")
+    _require(tx, link.target_kind, link.target_id, entity=link.target_kind)
+    _require_authors(tx, link.created_by)
+    if tx.query(_MEMO_LINK_EXISTS_SQL[link.target_kind], (link.memo_id, link.target_id)):
+        raise ValidationError(
+            ErrorCode.DUPLICATE_ENTITY, entity_ids=_ids(link.memo_id, link.target_id), detail={"entity": "memo_link"}
+        )
+    try:
+        tx.execute(
+            f"INSERT INTO memo_link ({_MEMO_LINK_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
+            (link.memo_id, link.document_id, link.quotation_id, link.code_id, link.created_at, link.created_by),
+        )
+    except ValidationError as exc:  # pragma: no cover - pre-checked above; schema index is defense-in-depth
+        if exc.code is ErrorCode.CONSTRAINT_VIOLATION and exc.detail.get("sqlite") == "SQLITE_CONSTRAINT_UNIQUE":
+            raise ValidationError(
+                ErrorCode.DUPLICATE_ENTITY,
+                entity_ids=_ids(link.memo_id, link.target_id),
+                detail={"entity": "memo_link"},
+            ) from None
+        raise
+
+
+def delete_memo_link(tx: WriteTransaction, memo_id: MemoId, target_kind: MemoTargetKind, target_id: str) -> None:
+    """Remove only the single ``memo_link`` row joining ``memo_id`` to ``(target_kind, target_id)``.
+
+    Both the memo and the target entity remain untouched. Raises ``REFERENCE_NOT_FOUND`` with ``entity=memo`` if the
+    memo does not exist, or ``entity=memo_link`` if the link does not exist.
+    """
+    tx = _writer(tx)
+    kind = _check_target_kind(target_kind)
+    _require_canonical_id(memo_id, field="memo_id")
+    _require_canonical_id(target_id, field=f"{kind}_id")
+    _require(tx, "memo", memo_id, entity="memo")
+    if not tx.query(_MEMO_LINK_EXISTS_SQL[kind], (memo_id, target_id)):
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND, entity_ids=_ids(memo_id, target_id), detail={"entity": "memo_link"}
+        )
+    deleted = tx.execute(_MEMO_LINK_DELETE_SQL[kind], (memo_id, target_id))
+    if deleted != 1:  # pragma: no cover - the row was checked just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "memo_link_not_deleted"})
+
+
+def memo_link_exists(q: Reader, memo_id: MemoId, target_kind: MemoTargetKind, target_id: str) -> bool:
+    """Whether ``memo_id`` is currently linked to ``(target_kind, target_id)``."""
+    kind = _check_target_kind(target_kind)
+    return bool(_reader(q).query(_MEMO_LINK_EXISTS_SQL[kind], (memo_id, target_id)))
+
+
+def list_links_for_memo(q: Reader, memo_id: MemoId) -> list[MemoLink]:
+    """Every link of one memo (uses index ``memo_link_by_memo``), deterministically ordered."""
+    rows = _reader(q).query(f"SELECT {_MEMO_LINK_COLUMNS} FROM memo_link WHERE memo_id = ?", (memo_id,))
+    links = [_load("memo_link", row, _memo_link) for row in rows]
+    links.sort(key=_memo_link_sort_key)
+    return links
+
+
+def list_links_for_memos(q: Reader, memo_ids: Sequence[MemoId], *, chunk: int | None = None) -> list[MemoLink]:
+    """Every link of the listed memos, read in chunks of at most ``QUERY_CHUNK`` ids and ordered afterwards."""
+    found: list[MemoLink] = []
+    for ids in _chunked(memo_ids, chunk):
+        rows = _reader(q).query(
+            f"SELECT {_MEMO_LINK_COLUMNS} FROM memo_link WHERE memo_id IN ({_placeholders(len(ids))})", tuple(ids)
+        )
+        found.extend(_load("memo_link", row, _memo_link) for row in rows)
+    found.sort(key=_memo_link_sort_key)
+    return found
+
+
+def list_memos_for_target(q: Reader, target_kind: MemoTargetKind, target_id: str) -> list[Memo]:
+    """All memos linked to one document, quotation or code, ordered by creation time then id."""
+    kind = _check_target_kind(target_kind)
+    rows = _reader(q).query(_MEMOS_FOR_TARGET_SQL[kind], (target_id,))
+    return [_load("memo", row, _memo) for row in rows]
+
+
+def list_memos_for_document(q: Reader, document_id: DocumentId) -> list[Memo]:
+    """All memos linked to ``document_id`` (uses ``memo_link_by_document``), ordered by creation time then id."""
+    return list_memos_for_target(q, "document", document_id)
+
+
+def list_memos_for_quotation(q: Reader, quotation_id: QuotationId) -> list[Memo]:
+    """All memos linked to ``quotation_id`` (uses ``memo_link_by_quotation``), ordered by creation time then id."""
+    return list_memos_for_target(q, "quotation", quotation_id)
+
+
+def list_memos_for_code(q: Reader, code_id: CodeId) -> list[Memo]:
+    """All memos linked to ``code_id`` (uses ``memo_link_by_code``), ordered by creation time then id."""
+    return list_memos_for_target(q, "code", code_id)
+
+
+def count_memo_links_by_memo(q: Reader) -> dict[MemoId, MemoLinkCounts]:
+    """Per-memo link counts split by target kind, computed in a single SQL query (memos with 0 links are absent)."""
+    rows = _reader(q).query(
+        "SELECT memo_id,"
+        " SUM(CASE WHEN document_id IS NOT NULL THEN 1 ELSE 0 END),"
+        " SUM(CASE WHEN quotation_id IS NOT NULL THEN 1 ELSE 0 END),"
+        " SUM(CASE WHEN code_id IS NOT NULL THEN 1 ELSE 0 END)"
+        " FROM memo_link GROUP BY memo_id"
+    )
+    counts: dict[MemoId, MemoLinkCounts] = {}
+    for row in rows:
+        memo_id, docs, quos, codes = row
+        if (
+            type(memo_id) is not str
+            or _ids(memo_id) != (memo_id,)
+            or any(type(v) is not int or v < 0 for v in (docs, quos, codes))
+        ):
+            raise IntegrityError(
+                ErrorCode.INVALID_STORED_RECORD,
+                entity_ids=_ids(memo_id),
+                detail={"entity": "memo_link", "reason": "malformed"},
+            )
+        counts[MemoId(memo_id)] = MemoLinkCounts(docs, quos, codes)
+    return counts
