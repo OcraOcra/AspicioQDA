@@ -52,9 +52,15 @@ def details(env: Env) -> str:
 
 
 def show_summary_tooltip(env: Env, name: str) -> None:
+    env.window.show_retrieval_tab()
+    env.window.activateWindow()
     label = env.window.retrieval_filter_summary
+    env.wait(label.isVisible)
+    QApplication.processEvents()
     point = label.rect().center()
     QApplication.sendEvent(label, QHelpEvent(QEvent.Type.ToolTip, point, label.mapToGlobal(point)))
+    if not QToolTip.isVisible():
+        env.wait(QToolTip.isVisible)
     assert QToolTip.isVisible() and name in QToolTip.text()
 
 
@@ -288,10 +294,16 @@ def test_mixed_user_delimiters_are_quoted_in_every_criteria_kind(env: Env) -> No
 def test_refresh_does_not_dismiss_an_unrelated_visible_tooltip(env: Env) -> None:
     w = env.window
     w.show()
-    env.apply(env.norte())
+    w.show_retrieval_tab()
+    w.activateWindow()
     button = w.retrieval_filter_button
+    env.wait(button.isVisible)
+    QApplication.processEvents()
+    env.apply(env.norte())
     QToolTip.showText(button.mapToGlobal(button.rect().center()), button.toolTip(), button)
     try:
+        if not QToolTip.isVisible():
+            env.wait(QToolTip.isVisible)
         assert QToolTip.isVisible() and QToolTip.text() == button.toolTip()
         w.clear_retrieval_filter()
         assert QToolTip.isVisible() and QToolTip.text() == button.toolTip()

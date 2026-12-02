@@ -811,3 +811,65 @@ def test_short_medium_and_long_quotations_are_read_whole(matrix: tuple[Env, Matr
         assert body.verticalScrollBar().value() > 0 or body.verticalScrollBar().maximum() == 0
         assert "\u2026" not in env.preview.source_text()
     assert body.horizontalScrollBar().maximum() == 0 and not body.horizontalScrollBar().isVisible()
+
+
+def test_enter_and_double_click_on_historical_revision_row_refuse_visibly_without_reanchoring(env: Env) -> None:
+    """Verify Enter and double-click on a historical-revision row in Citas codificadas refuse visibly without
+    re-anchoring or mutating project state (A9 closing checklist item C6)."""
+    w, coded, built = env.window, env.coded, env.built
+    bytes_before = project_bytes(built.path)
+    files_before = sorted(p.name for p in built.path.parent.iterdir())
+    assert not built.expected["old"].is_current_revision
+    assert built.old_revision != built.new_revision
+
+    read_only_requests = {
+        "OpenProject",
+        "LoadDocuments",
+        "LoadCodes",
+        "LoadAuthors",
+        "LoadGroups",
+        "LoadAttributes",
+        "LoadDocumentAttributes",
+        "LoadFilterOptions",
+        "LoadRetrievalOptions",
+        "LoadCodeRetrieval",
+        "LoadFilteredCodeRetrieval",
+        "LoadDocument",
+        "LoadQuotationContext",
+    }
+
+    def assert_historical_refusal() -> None:
+        env.wait(lambda: w.idle and w._binding is not None and w._binding.document_id == built.documents["b"])
+        env.settle()
+        assert w.center_tabs.currentWidget() is w.text_view
+        assert w._binding is not None and w._binding.revision_id == built.new_revision
+        assert w.banner.isVisible()
+        assert w.banner_kind == "warning"
+        assert w.banner.text() == messages.QUOTATION_NOT_SHOWN
+        assert highlighted_text(w) == []
+        item = w.document_quotations.currentItem()
+        assert item is not None and item.data(ID_ROLE) == built.ids["old"]
+        assert "participante fue claro" not in w.banner.text()
+
+    # Path A: keyboard Enter (Key_Return) on the historical-revision row.
+    w.show_retrieval_tab()
+    press_to(env, "old")
+    QTest.keyClick(coded, Qt.Key.Key_Return)
+    assert_historical_refusal()
+
+    # Reset banner and move to a current-revision quotation in another document before Path B.
+    w._show("none", "")
+    w.show_retrieval_tab()
+    press_to(env, "a")
+    QTest.keyClick(coded, Qt.Key.Key_Return)
+    settle_navigation(env, "a", "a")
+    assert w.banner.text() == ""
+    assert w.banner_kind == "none"
+
+    # Path B: mouse double-click on the historical-revision row.
+    click_row(env, "old", double=True)
+    assert_historical_refusal()
+
+    assert project_bytes(built.path) == bytes_before
+    assert sorted(p.name for p in built.path.parent.iterdir()) == files_before
+    assert {rtype for _rid, rtype, _state in w.request_log} <= read_only_requests

@@ -24,13 +24,13 @@ Status terms:
 | C3 | Filter by document, group and attribute, combined conjunctively | MVP_SCOPE A9 | A9.1 (domain/app); A9.2 (UI); A9.5 owner checks M01, M02, M04 to M06 | MET |
 | C4 | "Results equal an independent SQL oracle for random filter combinations" | MVP_SCOPE §4.2 | A9.1c/d: independent read-only `sqlite3` oracle and large-project verification, at domain/app level | MET (owner decision, 2026-12-01). Application-level SQL oracle is sufficient; GUI coverage is provided by C8 |
 | C5 | Quotations in context (overview, **Ampliar contexto**, exact Unicode copy) | MVP_SCOPE A9 | A9.3 (`56b1322`), A9.3e (`e5a4004`) | MET, with A9.3d's limitations |
-| C6 | Jump to the document (current revision; historical revision refused visibly) | MVP_SCOPE A9 | A9.3d R7, R8 | PARTIAL. Enter or double-click on a historical-revision row has no test (A93D §7) |
+| C6 | Jump to the document (current revision; historical revision refused visibly) | MVP_SCOPE A9 | A9.3d R7, R8; `tests/ui/test_ui_a93c3_journey.py::test_enter_and_double_click_on_historical_revision_row_refuse_visibly_without_reanchoring` (offscreen + native Windows, `docs/evidence/a9-close/A9_CLOSEOUT.md`) | MET |
 | C7 | Export of the shown (optionally filtered) retrieval | MVP_SCOPE A9 / A12 | A9.4 (`78e26e1`) | MET. XLSX belongs to A12 |
 | C8 | J1 step 5 through the GUI: retrieve a parent code including subcodes, filtered by the text attribute `sector` | UX_WORKFLOWS §3 J1.5; MVP_SCOPE A15 | Owner native Windows J1.5 walkthrough (2026-12-01; `docs/evidence/a9-6/A96_EVIDENCE.md` §7): identical SHA-256 before open and after close (`45A2C813AE24D99ABE764A238ED1F4689519D17155430C487C8DEEBA2085704A`) | MET |
 | C9 | Retrieval opens **as a tab over the centre area**, so the document context stays one click away | UX_WORKFLOWS §1 | A9.6 (`docs/evidence/a9-6/A96_EVIDENCE.md`): single centre retrieval tab alongside document viewer; offscreen + native tests + owner native Windows QA (2026-12-01) | MET |
 | C10 | Keyboard-only operation of the A9 interactions | UX_WORKFLOWS §6 | A9.3c3; A9.5 M03; A9.6 (`docs/evidence/a9-6/A96_EVIDENCE.md`): offscreen + native keyboard focus-chain tests and owner native Windows keyboard QA (2026-12-01) | MET |
 | C11 | Logs and messages hold no research content | PRIVACY_SECURITY | Automated tests (A9.3c1, A9.3c2b2, A9.3c3, A9.4, A9.6 `docs/evidence/a9-6/A96_EVIDENCE.md`) and owner native Windows QA (2026-12-01) | MET |
-| C12 | Unrestricted full quality gate green on the closure tree | Handoff §8 | Last clean run `4cbe833`; baseline re-run on `71a34ab` in progress (§4) | OPEN |
+| C12 | Unrestricted full quality gate green on the closure tree | Handoff §8 | Clean `tools/check.py` (8/8 PASS: 3229 non-large passed, 5 skipped in 625.64 s; 85 `large` passed in 472.05 s) and clean native Windows `tests/ui` (967 passed, 12 skipped in 620.79 s) on the closing tree (`docs/evidence/a9-close/A9_CLOSEOUT.md`) | MET |
 
 ## 2. NOT VERIFIED items carried from A9.3d / A9.5: owner disposition
 
