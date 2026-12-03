@@ -73,18 +73,22 @@ class ContextWindow:
     work: int
 
 
-def context_window(text: str, anchor: CpRange, width: int = CONTEXT_WIDTH, cap: int = LOCATE_CAP) -> ContextWindow:
-    """The bounded context of ``anchor`` in ``text``, which must be the text of the anchor's revision.
-
-    Raises ``RevisionMismatchError`` if the text does not hash to ``anchor.text_sha256`` and
-    ``PositionOutOfRangeError`` if the anchor does not lie within the text.
-    """
+def _require_window_params(width: int, cap: int) -> None:
     if type(width) is not int or width < 0:
         raise ValueError("width must be a non-negative int")
     if type(cap) is not int or cap < 1:
         raise ValueError("cap must be an int of at least 1")
-    if sha256_text(text) != anchor.text_sha256:
-        raise RevisionMismatchError()
+
+
+def context_window_verified(
+    text: str, anchor: CpRange, width: int = CONTEXT_WIDTH, cap: int = LOCATE_CAP
+) -> ContextWindow:
+    """The bounded context of ``anchor`` in ``text``, assuming ``sha256_text(text) == anchor.text_sha256``.
+
+    For callers that have already verified the revision digest once (such as ``text.search.build_search_view``).
+    Still enforces ``width``, ``cap``, and anchor bounds checks before grapheme-aligned extraction.
+    """
+    _require_window_params(width, cap)
     length = len(text)
     if anchor.end > length:
         raise PositionOutOfRangeError(anchor.end, length, "code-point")
@@ -108,6 +112,18 @@ def context_window(text: str, anchor: CpRange, width: int = CONTEXT_WIDTH, cap: 
     return ContextWindow(
         anchor, width, cap, before, after, start_split, end_split, sum(found.work for found in calls.values())
     )
+
+
+def context_window(text: str, anchor: CpRange, width: int = CONTEXT_WIDTH, cap: int = LOCATE_CAP) -> ContextWindow:
+    """The bounded context of ``anchor`` in ``text``, which must be the text of the anchor's revision.
+
+    Raises ``RevisionMismatchError`` if the text does not hash to ``anchor.text_sha256`` and
+    ``PositionOutOfRangeError`` if the anchor does not lie within the text.
+    """
+    _require_window_params(width, cap)
+    if sha256_text(text) != anchor.text_sha256:
+        raise RevisionMismatchError()
+    return context_window_verified(text, anchor, width=width, cap=cap)
 
 
 _UNAVAILABLE: Final = ContextSide(SideStatus.UNAVAILABLE, None, "")
