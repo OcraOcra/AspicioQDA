@@ -1,6 +1,6 @@
 # AspicioQDA Increment A10.3 Evidence Record
 
-Status: **Implemented and verified by implementer (uncommitted, awaiting independent audit and owner acceptance).**
+Status: **ACCEPTED WITH EXPLICIT LIMITATIONS — independently audited clean (`Aspicio-Auditor`: APPROVE) and formally accepted by owner on 2026-12-03 after `5/5 PASS` manual native Windows desktop QA.**
 
 ## 1. Baseline and Workspace Verification
 
@@ -146,3 +146,14 @@ Launch via `.venv\Scripts\python.exe -I -m aspicioqda.ui`:
 4. **Scope filter (`Alcance…` / `Quitar alcance`):** Restrict search by document, group, or attribute; verify independence from the **Documentos** and **Citas codificadas** filters and clean focus return on `Escape`/`Cancelar`/`Aplicar`.
 5. **Jump-to-offset & one-click coding:** Press `Enter`, double-click, or click **Ir al texto** on a hit (including a hit late in a long document or in a document hidden by the **Documentos** filter); verify exact selection, viewport visibility, blue temporary highlight tint, and immediate one-click **Crear cita** / **Crear cita y aplicar código**.
 6. **Pagination (`Cargar más…`):** On a query with >500 hits, verify **Cargar más…** appends the next page and hides once all hits are loaded.
+
+## 7. Independent Audit and Formal Owner Acceptance (2026-12-03)
+
+- **Independent read-only audit (`Aspicio-Auditor`):** **`APPROVE`** (zero findings) on `A10.3`, following **`APPROVE`** on `A10.1` (`bf1e0a5`) and `A10.2` (`0c2232c`). Implementation was committed locally on branch `OcraOcra/a10-3` at `6c53fec` (`6c53fec7417513d94e8631859b07fc33c2dabd4c`, "feat(ui): add central Search & KWIC tab, jump-to-offset, and Windows QA (A10.3)").
+- **Owner manual native Windows desktop QA (2026-12-03, `.venv\Scripts\python.exe -I -m aspicioqda.ui`):** **`5/5 PASS`**:
+  1. `Ctrl+Shift+F` / `Ctrl+F` opening the non-closable central **Búsqueda** tab (index `3`) with zero layout shift.
+  2. Accent and `ñ` Unicode folding.
+  3. 5-column KWIC table and **`Alcance…`** scope filter.
+  4. Exact jump-to-offset in the document viewer with immediate one-click quotation creation.
+  5. **`Cargar más…`** pagination across 2,063 matches.
+- **Formal acceptance decision:** On 2026-12-03, the owner formally accepted increment `A10.3` and closed **Milestone `A10` (Search & KWIC)** with the explicit limitations recorded in §5, authorizing a single local closeout commit on `OcraOcra/a10-3` updating `docs/evidence/a10-3/A103_EVIDENCE.md` and `docs/development/PROJECT_HANDOFF.md` (local-only; no `git push` or remote pull request).
