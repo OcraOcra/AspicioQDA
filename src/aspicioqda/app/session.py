@@ -40,6 +40,7 @@ Results, refusals and warnings hold codes and content-free reasons only: no name
 """
 
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -53,14 +54,74 @@ from aspicioqda.domain.errors import (
     UnsupportedContent,
     ValidationError,
 )
-from aspicioqda.domain.ids import AuthorId, ProjectId, new_id
+from aspicioqda.domain.ids import AuthorId, ProjectId, RevisionId, new_id
 from aspicioqda.domain.records import Author, ProjectInfo, utc_now
 from aspicioqda.storage import migrations, repo
 from aspicioqda.storage.backup import BackupPurpose, create_verified_backup, find_current_backup
 from aspicioqda.storage.locking import ProjectLock, acquire_project_lock
 from aspicioqda.storage.project_file import ProjectStore, create_project, open_project
+from aspicioqda.text.search import FoldedRevisionView
 
 _SESSION_KEY: Final = object()
+MAX_SEARCH_CACHE_CP: Final = 16_000_000
+
+type SearchCacheKey = tuple[RevisionId, str, bool, bool]
+
+
+class SearchViewCache:
+    """Bounded session-owned LRU cache of derived ``FoldedRevisionView`` objects (Stage A10.2).
+
+    Keyed by ``(revision_id, text_sha256, ignore_case, ignore_diacritics)``. Each entry's cost is
+    ``max(view.cp_length, len(view.folded_text))``; entries whose cost exceeds ``max_cp`` are skipped without evicting
+    existing cache contents. Cleared unconditionally when the owning ``ProjectSession`` closes.
+    """
+
+    __slots__ = ("_entries", "_max_cp", "_total_cp")
+
+    def __init__(self, max_cp: int = MAX_SEARCH_CACHE_CP) -> None:
+        if type(max_cp) is not int or max_cp < 0:
+            raise ValueError("max_cp must be a non-negative int")
+        self._max_cp = max_cp
+        self._entries: OrderedDict[SearchCacheKey, tuple[FoldedRevisionView, int]] = OrderedDict()
+        self._total_cp = 0
+
+    @property
+    def max_cp(self) -> int:
+        return self._max_cp
+
+    @property
+    def total_cp(self) -> int:
+        return self._total_cp
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, key: SearchCacheKey) -> FoldedRevisionView | None:
+        """Return the cached view and mark it most-recently used, or ``None`` on a cache miss."""
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        self._entries.move_to_end(key)
+        return entry[0]
+
+    def put(self, key: SearchCacheKey, view: FoldedRevisionView) -> None:
+        """Insert or replace ``key`` unless its cost exceeds ``max_cp``, evicting LRU entries to stay within budget."""
+        cost = max(view.cp_length, len(view.folded_text))
+        existing = self._entries.pop(key, None)
+        if existing is not None:
+            self._total_cp -= existing[1]
+        if cost > self._max_cp:
+            return
+        while self._entries and self._total_cp + cost > self._max_cp:
+            _evicted_key, (_evicted_view, evicted_cost) = self._entries.popitem(last=False)
+            self._total_cp -= evicted_cost
+        self._entries[key] = (view, cost)
+        self._total_cp += cost
+
+    def clear(self) -> None:
+        """Drop every cached view and reset the accounted code-point total to zero."""
+        self._entries.clear()
+        self._total_cp = 0
 
 
 class RefusalKind(StrEnum):
@@ -233,7 +294,7 @@ def _migrated_unverified(code: str, reason: str, result: migrations.MigrationRes
 class ProjectSession:
     """One open project (see the module docstring). Build it only through ``create`` or ``open``."""
 
-    __slots__ = ("__weakref__", "_author_id", "_closed", "_lock", "_project", "_store", "_thread")
+    __slots__ = ("__weakref__", "_author_id", "_closed", "_lock", "_project", "_search_cache", "_store", "_thread")
 
     def __init__(
         self, lock: ProjectLock, store: ProjectStore, project: ProjectInfo, author_id: AuthorId, *, _key: object
@@ -244,6 +305,7 @@ class ProjectSession:
         self._store = store
         self._project = project
         self._author_id = author_id
+        self._search_cache = SearchViewCache()
         self._thread = threading.get_ident()
         self._closed = False
 
@@ -397,9 +459,12 @@ class ProjectSession:
             return
         self._closed = True
         try:
-            self._store.close()
+            self._search_cache.clear()
         finally:
-            self._lock.release()
+            try:
+                self._store.close()
+            finally:
+                self._lock.release()
 
     def __enter__(self) -> ProjectSession:
         return self
@@ -495,3 +560,9 @@ def session_project_path(session: ProjectSession) -> Path:
     project's own folders). Never put it in errors, reports or logs (PRIVACY_SECURITY §3)."""
     session_store(session)  # the same type, thread and open checks
     return session._lock.project_path
+
+
+def session_search_cache(session: ProjectSession) -> SearchViewCache:
+    """The open session's bounded folded-view LRU cache, for the app layer's search queries only (Stage A10.2)."""
+    session_store(session)  # the same type, thread and open checks
+    return session._search_cache

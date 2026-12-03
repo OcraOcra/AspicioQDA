@@ -23,12 +23,14 @@ The only other changes to stored rows are narrow: ``delete_coding`` removes one 
 ``update_code`` changes one code's name, description, colour and parent (Stage 5.8).
 """
 
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Final
 
 from aspicioqda.domain.attribute_values import check_canonical
+from aspicioqda.domain.digests import sha256_bytes
 from aspicioqda.domain.errors import (
     AppError,
     ErrorCode,
@@ -140,6 +142,7 @@ _MEMOS_FOR_TARGET_SQL: Final[dict[MemoTargetKind, str]] = {
 #: Most ids bound in one ``IN (...)`` statement by the batch readers; longer id lists are read in several statements
 #: whose rows are merged and ordered afterwards (Stage 6b). Far below SQLite's limit on bound parameters.
 QUERY_CHUNK: Final = 400
+_SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 
 
 def _placeholders(count: int) -> str:
@@ -603,6 +606,164 @@ def list_current_revision_seqs(
                     },
                 )
             found[DocumentId(doc_id)] = seq
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentRevisionMeta:
+    """Metadata for a document's current revision without reading text or original bytes (Stage A10.2)."""
+
+    document_id: DocumentId
+    revision_id: RevisionId
+    seq: int
+    text_sha256: str
+    cp_length: int
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentRevisionTextRow:
+    """Verified canonical text and metadata for a document's current revision, skipping original bytes (Stage A10.2)."""
+
+    document_id: DocumentId
+    revision_id: RevisionId
+    seq: int
+    text: str
+    text_sha256: str
+    cp_length: int
+
+
+def _validate_revision_meta(
+    doc_id: object, rev_id: object, seq: object, text_sha256: object, cp_length: object
+) -> CurrentRevisionMeta:
+    if type(doc_id) is not str or _ids(doc_id) != (doc_id,):
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(rev_id),
+            detail={"entity": "source_revision", "field": "document_id", "reason": "id_format"},
+        )
+    if type(rev_id) is not str or _ids(rev_id) != (rev_id,):
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(doc_id),
+            detail={"entity": "source_revision", "field": "id", "reason": "id_format"},
+        )
+    if type(seq) is not int or seq < 1:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(rev_id, doc_id),
+            detail={
+                "entity": "source_revision",
+                "field": "seq",
+                "reason": "not_integer" if type(seq) is not int else "out_of_range",
+            },
+        )
+    if type(text_sha256) is not str or _SHA256_RE.fullmatch(text_sha256) is None:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(rev_id, doc_id),
+            detail={"entity": "source_revision", "field": "text_sha256", "reason": "format"},
+        )
+    if type(cp_length) is not int or cp_length < 0:
+        raise IntegrityError(
+            ErrorCode.INVALID_STORED_RECORD,
+            entity_ids=_ids(rev_id, doc_id),
+            detail={
+                "entity": "source_revision",
+                "field": "cp_length",
+                "reason": "not_integer" if type(cp_length) is not int else "out_of_range",
+            },
+        )
+    return CurrentRevisionMeta(DocumentId(doc_id), RevisionId(rev_id), seq, text_sha256, cp_length)
+
+
+def list_current_revision_metas(
+    q: Reader, document_ids: Sequence[DocumentId], *, chunk: int | None = None
+) -> dict[DocumentId, CurrentRevisionMeta]:
+    """Current revision metadata for the listed documents; never reads ``text`` or ``original_bytes`` (Stage A10.2)."""
+    reader = _reader(q)
+    found: dict[DocumentId, CurrentRevisionMeta] = {}
+    for ids in _chunked(document_ids, chunk):
+        rows = reader.query(
+            "SELECT document_id, id, seq, text_sha256, cp_length FROM current_revision"
+            f" WHERE document_id IN ({_placeholders(len(ids))})",
+            tuple(ids),
+        )
+        for doc_id, rev_id, seq, text_sha256, cp_length in rows:
+            meta = _validate_revision_meta(doc_id, rev_id, seq, text_sha256, cp_length)
+            if meta.document_id in found:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.document_id),
+                    detail={"entity": "source_revision", "reason": "duplicate_current_revision"},
+                )
+            found[meta.document_id] = meta
+    return found
+
+
+def list_current_revision_texts(
+    q: Reader, document_ids: Sequence[DocumentId], *, chunk: int | None = None
+) -> dict[DocumentId, CurrentRevisionTextRow]:
+    """Current revision canonical text and metadata for the listed documents; never reads ``original_bytes`` (A10.2).
+
+    Re-verifies every metadata field, strict UTF-8 (no lone surrogates), absence of U+0000, exact code-point length,
+    and SHA-256 digest; fails closed with a content-free ``IntegrityError(INVALID_STORED_RECORD)``.
+    """
+    reader = _reader(q)
+    found: dict[DocumentId, CurrentRevisionTextRow] = {}
+    for ids in _chunked(document_ids, chunk):
+        rows = reader.query(
+            "SELECT document_id, id, seq, text, text_sha256, cp_length FROM current_revision"
+            f" WHERE document_id IN ({_placeholders(len(ids))})",
+            tuple(ids),
+        )
+        for doc_id, rev_id, seq, text, text_sha256, cp_length in rows:
+            meta = _validate_revision_meta(doc_id, rev_id, seq, text_sha256, cp_length)
+            if type(text) is not str:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.revision_id, meta.document_id),
+                    detail={"entity": "source_revision", "field": "text", "reason": "not_text"},
+                )
+            if "\x00" in text:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.revision_id, meta.document_id),
+                    detail={"entity": "source_revision", "field": "text", "reason": "nul_character"},
+                )
+            try:
+                encoded = text.encode("utf-8")
+            except UnicodeEncodeError:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.revision_id, meta.document_id),
+                    detail={"entity": "source_revision", "field": "text", "reason": "lone_surrogate"},
+                ) from None
+            if len(text) != meta.cp_length:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.revision_id, meta.document_id),
+                    detail={"entity": "source_revision", "field": "cp_length", "reason": "does_not_match"},
+                )
+            if sha256_bytes(encoded) != meta.text_sha256:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.revision_id, meta.document_id),
+                    detail={"entity": "source_revision", "field": "text_sha256", "reason": "does_not_match"},
+                )
+            if meta.document_id in found:
+                raise IntegrityError(
+                    ErrorCode.INVALID_STORED_RECORD,
+                    entity_ids=_ids(meta.document_id),
+                    detail={"entity": "source_revision", "reason": "duplicate_current_revision"},
+                )
+            found[meta.document_id] = CurrentRevisionTextRow(
+                meta.document_id,
+                meta.revision_id,
+                meta.seq,
+                text,
+                meta.text_sha256,
+                meta.cp_length,
+            )
     return found
 
 
