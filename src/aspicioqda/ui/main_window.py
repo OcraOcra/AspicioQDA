@@ -183,17 +183,39 @@ from aspicioqda.app.attributes import (
     DocumentAttributes,
     DocumentValuesChange,
 )
-from aspicioqda.app.commands import CodeChange, CodingRemoval, ImportReport, QuotationReport
+from aspicioqda.app.commands import (
+    CodeChange,
+    CodingRemoval,
+    ImportReport,
+    QuotationCommentChange,
+    QuotationReport,
+)
 from aspicioqda.app.context import QuotationContext
 from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, ambiguous_values, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
+from aspicioqda.app.memos import (
+    CodeEvidence,
+    CodeMemoLink,
+    DocumentEvidence,
+    DocumentMemoLink,
+    MemoChange,
+    MemoDeletion,
+    MemoDetail,
+    MemoLinkResult,
+    MemoLinkView,
+    MemoSummary,
+    MemoTarget,
+    MemoUnlinkResult,
+    QuotationEvidence,
+    QuotationMemoLink,
+)
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCoding, MatchKind, RetrievalFilterOptions
 from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
 from aspicioqda.domain.errors import ValidationError
-from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, QuotationId
+from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, MemoId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter, check_retrieval_values
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
@@ -214,6 +236,14 @@ from aspicioqda.ui.filter_dialog import (
     sorted_by_name,
 )
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
+from aspicioqda.ui.memo_dialogs import (
+    MemoLinkDialog,
+    QuotationCommentDialog,
+    TargetMemoAction,
+    TargetMemosDialog,
+    UnsavedMemoChoice,
+)
+from aspicioqda.ui.memos_panel import MemosPanel
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
     AddAuthor,
@@ -222,19 +252,24 @@ from aspicioqda.ui.worker import (
     CreateAttribute,
     CreateCode,
     CreateGroup,
+    CreateMemo,
     CreateProject,
     CreateQuotation,
     DeleteAttribute,
     DeleteGroup,
+    DeleteMemo,
     DocumentLoaded,
     EditAttribute,
     EditCode,
     EditGroup,
+    EditMemo,
+    EditQuotationComment,
     ErrorInfo,
     ExportCodebook,
     ExportResults,
     ExportRetrieval,
     ImportDocument,
+    LinkMemo,
     LoadAttributes,
     LoadAuthors,
     LoadCodeRetrieval,
@@ -246,9 +281,14 @@ from aspicioqda.ui.worker import (
     LoadFilteredDocuments,
     LoadFilterOptions,
     LoadGroups,
+    LoadMemo,
+    LoadMemoLinkOptions,
+    LoadMemos,
+    LoadMemosForTarget,
     LoadQuotationContext,
     LoadQuotations,
     LoadRetrievalFilterOptions,
+    MemoLinkOptions,
     MigrateAndOpenProject,
     MigrationNeeded,
     MoveCode,
@@ -257,10 +297,12 @@ from aspicioqda.ui.worker import (
     RemoveCoding,
     Reply,
     Request,
+    ResolveMemoEvidence,
     SelectAuthor,
     SessionWorker,
     SetDocumentAttributes,
     SetGroupMembers,
+    UnlinkMemo,
 )
 
 ID_ROLE = Qt.ItemDataRole.UserRole
@@ -301,6 +343,12 @@ CHANGES: Final = (
     EditAttribute,
     DeleteAttribute,
     SetDocumentAttributes,
+    CreateMemo,
+    EditMemo,
+    DeleteMemo,
+    LinkMemo,
+    UnlinkMemo,
+    EditQuotationComment,
 )
 #: Requests that start or end a project generation; their replies are always applied.
 LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject)
@@ -549,6 +597,34 @@ class Prompts(Protocol):
         """Where and in which format to export the shown retrieval (Stage A9.4), or ``None`` to cancel."""
         ...
 
+    def confirm_unsaved_memo(self, parent: QWidget) -> UnsavedMemoChoice:
+        """Ask how to handle unsaved memo edits: ``save``, ``discard`` or ``cancel`` (Stage A8.3)."""
+        ...
+
+    def confirm_memo_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        """Explicit confirmation before deleting a memo or removing a link (Stage A8.3)."""
+        ...
+
+    def choose_memo_link(
+        self, parent: QWidget, options: MemoLinkOptions, already_linked: frozenset[MemoTarget]
+    ) -> MemoTarget | None:
+        """Target entity chosen to link to the current memo, or ``None`` to cancel (Stage A8.3)."""
+        ...
+
+    def show_target_memos(
+        self,
+        parent: QWidget,
+        target_caption: str,
+        linked_memos: tuple[MemoSummary, ...],
+        all_memos: tuple[MemoSummary, ...],
+    ) -> TargetMemoAction | None:
+        """Contextual memos dialog for one document, code or quotation (Stage A8.3)."""
+        ...
+
+    def edit_quotation_comment(self, parent: QWidget, view: QuotationView) -> str | None:
+        """Verbatim short comment edited for ``view`` ("Comentario de la cita"), or ``None`` to cancel."""
+        ...
+
 
 class QtPrompts:
     """The real dialogs."""
@@ -696,6 +772,47 @@ class QtPrompts:
         )
         return labels.index(label) if ok and label in labels else None
 
+    def confirm_unsaved_memo(self, parent: QWidget) -> UnsavedMemoChoice:
+        box = QMessageBox(parent)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(messages.MEMO_UNSAVED_TITLE)
+        box.setText(messages.MEMO_UNSAVED_TEXT)
+        save = box.addButton(messages.MEMO_UNSAVED_SAVE, QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton(messages.MEMO_UNSAVED_DISCARD, QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(messages.MEMO_UNSAVED_CANCEL, QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save:
+            return "save"
+        if clicked is discard:
+            return "discard"
+        return "cancel"
+
+    def confirm_memo_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        return self.confirm_group_action(parent, title, text, accept_label)
+
+    def choose_memo_link(
+        self, parent: QWidget, options: MemoLinkOptions, already_linked: frozenset[MemoTarget]
+    ) -> MemoTarget | None:
+        dialog = MemoLinkDialog(parent, options, already_linked)
+        return dialog.selected_target() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def show_target_memos(
+        self,
+        parent: QWidget,
+        target_caption: str,
+        linked_memos: tuple[MemoSummary, ...],
+        all_memos: tuple[MemoSummary, ...],
+    ) -> TargetMemoAction | None:
+        dialog = TargetMemosDialog(parent, target_caption, linked_memos, all_memos)
+        return dialog.chosen_action() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def edit_quotation_comment(self, parent: QWidget, view: QuotationView) -> str | None:
+        dialog = QuotationCommentDialog(parent, view)
+        return dialog.comment_text() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
 
 #: The export-format selector of the save dialog: one filter per format.
 EXPORT_FILTER_BY_FORMAT: Final = {
@@ -783,7 +900,8 @@ def _codes_text(view: QuotationView) -> str:
 
 
 def _quotation_label(view: QuotationView) -> str:
-    return f"{_preview(view)} \u2014 {_codes_text(view)}"
+    base = f"{_preview(view)} \u2014 {_codes_text(view)}"
+    return f"{base} \u00b7 {messages.QUOTATION_HAS_COMMENT}" if view.comment else base
 
 
 class MainWindow(QMainWindow):
@@ -882,6 +1000,15 @@ class MainWindow(QMainWindow):
         #: ``None`` unless its modal loop is running; any loss of that context dismisses it.
         self._context_dialog: ContextDialog | None = None
         self._context_dialog_shown: _ContextShown | None = None
+        #: Stage A8.3: memos state and strict latest-request-wins sequences.
+        self._memos: tuple[MemoSummary, ...] = ()
+        self._memos_loaded_once = False
+        self._memos_seq = 0
+        self._memo_detail_seq = 0
+        self._memo_evidence_seq = 0
+        self._memo_link_options_seq = 0
+        self._target_memos_seq = 0
+        self._memo_evidence_dialog: ContextDialog | None = None
 
         # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
         # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
@@ -957,6 +1084,16 @@ class MainWindow(QMainWindow):
         retrieval_layout.addWidget(self.coded_counts)
         retrieval_layout.addWidget(self.coded_quotations)
 
+        self.memos_panel = MemosPanel()
+        self.memos_panel.new_memo_requested.connect(self.new_memo)
+        self.memos_panel.save_memo_requested.connect(self.save_memo)
+        self.memos_panel.reload_memo_requested.connect(self.reload_current_memo)
+        self.memos_panel.delete_memo_requested.connect(self.delete_memo)
+        self.memos_panel.link_memo_requested.connect(self.link_current_memo)
+        self.memos_panel.open_evidence_requested.connect(self.open_selected_memo_evidence)
+        self.memos_panel.unlink_evidence_requested.connect(self.unlink_selected_memo_evidence)
+        self.memos_panel.memo_selection_requested.connect(self._memo_list_selection_requested)
+
         self.center_tabs = QTabWidget()
         self.center_tabs.setObjectName("centerTabs")
         self.center_tabs.setAccessibleName(messages.CENTER_TABS_ACCESSIBLE)
@@ -965,6 +1102,8 @@ class MainWindow(QMainWindow):
         self.center_tabs.tabBar().setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.center_tabs.addTab(self.text_view, messages.DOCUMENT_TAB_TITLE)
         self.center_tabs.addTab(self.retrieval_panel, messages.RETRIEVAL_TAB_TITLE)
+        self.center_tabs.addTab(self.memos_panel, messages.MEMOS_TAB_TITLE)
+        self.center_tabs.currentChanged.connect(self._center_tab_changed)
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -1014,6 +1153,16 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(preview.body, preview.go_button)
         QWidget.setTabOrder(preview.go_button, preview.back_button)
         QWidget.setTabOrder(preview.back_button, preview.expand_button)
+        QWidget.setTabOrder(self.memos_panel.new_button, self.memos_panel.memo_list)
+        QWidget.setTabOrder(self.memos_panel.memo_list, self.memos_panel.title_edit)
+        QWidget.setTabOrder(self.memos_panel.title_edit, self.memos_panel.body_edit)
+        QWidget.setTabOrder(self.memos_panel.body_edit, self.memos_panel.save_button)
+        QWidget.setTabOrder(self.memos_panel.save_button, self.memos_panel.reload_button)
+        QWidget.setTabOrder(self.memos_panel.reload_button, self.memos_panel.link_button)
+        QWidget.setTabOrder(self.memos_panel.link_button, self.memos_panel.delete_button)
+        QWidget.setTabOrder(self.memos_panel.delete_button, self.memos_panel.evidence_list)
+        QWidget.setTabOrder(self.memos_panel.evidence_list, self.memos_panel.open_evidence_button)
+        QWidget.setTabOrder(self.memos_panel.open_evidence_button, self.memos_panel.unlink_button)
 
         toolbar = self.addToolBar("Proyecto")
         self.action_new = self._action(toolbar, "Nuevo proyecto\u2026", self.new_project)
@@ -1066,6 +1215,52 @@ class MainWindow(QMainWindow):
             self.action_delete_group,
         ):
             self.groups.addAction(action)
+
+        # Stage A8.3: Memos toolbar on the same second toolbar row (no extra toolbar break, zero added height)
+        memos_bar = self.addToolBar(messages.MEMOS_TAB_TITLE)
+        self.action_show_memos = self._plain_action(
+            messages.SHOW_MEMOS_MENU_ITEM, lambda: self.show_memos_tab(focus_widget=True)
+        )
+        self.action_show_memos.setShortcut(QKeySequence("Ctrl+M"))
+        self.action_show_memos.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_show_memos.setToolTip(messages.SHOW_MEMOS_TIP)
+        self.addAction(self.action_show_memos)
+        self.action_new_memo = self._plain_action(messages.MEMO_NEW, self.new_memo)
+        self.action_document_memos = self._plain_action(messages.DOCUMENT_MEMOS, self.open_document_memos)
+        self.action_code_memos = self._plain_action(messages.CODE_MEMOS, self.open_code_memos)
+        self.action_quotation_memos = self._plain_action(messages.QUOTATION_MEMOS, self.open_quotation_memos)
+        self.action_quotation_comment = self._plain_action(messages.QUOTATION_COMMENT, self.edit_quotation_comment)
+
+        self.memos_menu = QMenu(messages.MEMOS_TAB_TITLE, self)
+        self.memos_menu.setObjectName("memosMenu")
+        self.memos_menu.addAction(self.action_show_memos)
+        self.memos_menu.addAction(self.action_new_memo)
+        self.memos_menu.addSeparator()
+        self.memos_menu.addAction(self.action_document_memos)
+        self.memos_menu.addAction(self.action_code_memos)
+        self.memos_menu.addAction(self.action_quotation_memos)
+        self.memos_menu.addSeparator()
+        self.memos_menu.addAction(self.action_quotation_comment)
+
+        self.memos_menu_button = QToolButton()
+        self.memos_menu_button.setObjectName("memosMenuButton")
+        self.memos_menu_button.setText(messages.SHOW_MEMOS_TAB)
+        self.memos_menu_button.setAccessibleName(messages.MEMOS_TAB_TITLE)
+        self.memos_menu_button.setToolTip(messages.SHOW_MEMOS_TIP)
+        self.memos_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.memos_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.memos_menu_button.setAutoRaise(True)
+        self.memos_menu_button.setMenu(self.memos_menu)
+        memos_bar.addWidget(self.memos_menu_button)
+        memos_bar.addAction(self.action_quotation_comment)
+        ref_button = memos_bar.widgetForAction(self.action_quotation_comment)
+        if ref_button is not None:
+            self.memos_menu_button.setFixedHeight(ref_button.sizeHint().height())
+
+        self.codes.addAction(self.action_code_memos)
+        self.document_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.document_quotations.addAction(self.action_quotation_comment)
+        self.document_quotations.addAction(self.action_quotation_memos)
 
         self.documents.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the keyboard menu key
         self.documents.addAction(self.action_filter_documents)
@@ -1283,6 +1478,16 @@ class MainWindow(QMainWindow):
         self.action_retrieval_details.setEnabled(readable)  # reads the window's own state only
         self.action_export_retrieval.setEnabled(self._exportable_retrieval() is not None)  # Stage A9.4
         self.retrieval_filter_button.setEnabled(readable)
+        # Stage A8.3: memos and quotation comments
+        self.action_show_memos.setEnabled(not self._closing)
+        self.memos_menu_button.setEnabled(not self._closing)
+        self.action_new_memo.setEnabled(free and is_open)
+        self.action_document_memos.setEnabled(readable and self._selected_document_id() is not None)
+        self.action_code_memos.setEnabled(readable and code is not None)
+        active_quotation = self._active_quotation_view()
+        self.action_quotation_memos.setEnabled(readable and active_quotation is not None)
+        self.action_quotation_comment.setEnabled(free and is_open and active_quotation is not None)
+        self.memos_panel.set_project_state(project_open=is_open, busy=self._closing or self.change_pending)
 
     def show_document_tab(self) -> None:
         """Activate the document viewer tab in the centre tab host (Stage A9.6)."""
@@ -1299,9 +1504,27 @@ class MainWindow(QMainWindow):
         if focus_list and self.coded_quotations.isVisible() and self.coded_quotations.isEnabled():
             self.coded_quotations.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def _center_tab_changed(self, _index: int) -> None:
+        if self.is_memos_tab_active() and self._project_open and not self._closing and not self._memos_loaded_once:
+            self._reload_memos()
+        self._update_actions()
+
+    def show_memos_tab(self, *, focus_widget: bool = False) -> None:
+        """Activate the single non-closable Memos central tab at index 2 (Stage A8.3; Ctrl+M)."""
+        assert self.center_tabs.indexOf(self.memos_panel) == 2
+        self.center_tabs.setCurrentWidget(self.memos_panel)
+        if self._project_open and not self._closing and not self._memos_loaded_once:
+            self._reload_memos()
+        if focus_widget and self.memos_panel.isVisible():
+            self.memos_panel.focus_default()
+
     def is_retrieval_tab_active(self) -> bool:
         """Whether the single coded-quotation retrieval tab is currently active."""
         return self.center_tabs.currentWidget() is self.retrieval_panel
+
+    def is_memos_tab_active(self) -> bool:
+        """Whether the central Memos tab (index 2) is currently active."""
+        return self.center_tabs.currentWidget() is self.memos_panel
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -1386,14 +1609,21 @@ class MainWindow(QMainWindow):
         self._reload_authors()
         self._reload_groups()
         self._reload_attributes()
+        self._memos_loaded_once = False
 
     def close_project(self) -> None:
         if not self._may_start_change() or not self._project_open:
             return
-        self._submit(CloseProject(), self._project_closed)
+
+        def submit_close() -> None:
+            self._submit(CloseProject(), self._project_closed)
+
+        self._guard_unsaved_memo(submit_close)
 
     def _project_closed(self, _value: object) -> None:
         self._project_open = False
+        self._dismiss_memo_evidence_dialog()
+        self._clear_memos()
         self._binding = None
         self._document_request = None
         self._quotations = {}
@@ -1518,7 +1748,10 @@ class MainWindow(QMainWindow):
         for view in quotations:
             assert isinstance(view, QuotationView)
             self._quotations[view.quotation_id] = view
-            self.document_quotations.addItem(_item(_quotation_label(view), view.quotation_id))
+            entry = _item(_quotation_label(view), view.quotation_id)
+            if view.comment:
+                entry.setToolTip(f"{messages.QUOTATION_COMMENT_TITLE}: {view.comment}")
+            self.document_quotations.addItem(entry)
         self.document_quotations.blockSignals(False)
         for row in range(self.document_quotations.count()):
             if self.document_quotations.item(row).data(ID_ROLE) == keep:
@@ -1982,6 +2215,7 @@ class MainWindow(QMainWindow):
         if binding is not None:
             quotation = self._selected_id(self.document_quotations)
             self._reload_quotations(binding.document_id, None if quotation is None else QuotationId(quotation))
+        self._refresh_open_memo_links()
 
     def _reload_codes(self, select: CodeId | None = None) -> None:
         self._retrieval_shown = None  # Stage A9.4: a code-tree refresh may rename, move or remove the selected code
@@ -3836,10 +4070,729 @@ class MainWindow(QMainWindow):
             return True
         return super().eventFilter(watched, event)
 
+    # --- analytic memos, linked evidence and quotation comments (Stage A8.3) -----------------------------------------
+
+    def _restore_focus_widget(self, invoker: QWidget | None) -> None:
+        if invoker is None or self._closing or not self._project_open:
+            return
+        with contextlib.suppress(RuntimeError):
+            if invoker.isVisible() and invoker.isEnabled():
+                invoker.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _active_quotation_view(self) -> QuotationView | None:
+        """The selected quotation in the active context: coded quotations on tab 1, document quotations otherwise."""
+        if not self._project_open or self._closing:
+            return None
+        if self.is_retrieval_tab_active():
+            return self._coded.get(self._selected_id(self.coded_quotations) or "")
+        return self._quotations.get(self._selected_id(self.document_quotations) or "")
+
+    def _clear_memos(self) -> None:
+        self._memos_seq += 1
+        self._memo_detail_seq += 1
+        self._memo_evidence_seq += 1
+        self._memo_link_options_seq += 1
+        self._target_memos_seq += 1
+        self._memos = ()
+        self._memos_loaded_once = False
+        self.memos_panel.clear_all()
+
+    def _dismiss_memo_evidence_dialog(self) -> None:
+        dialog = self._memo_evidence_dialog
+        if dialog is None:
+            return
+        self._memo_evidence_dialog = None
+        with contextlib.suppress(RuntimeError):
+            dialog.dismiss()
+
+    def _reload_memos(
+        self,
+        *,
+        select: MemoId | None = None,
+        load_selected: bool = False,
+        keep_editor: bool = False,
+    ) -> None:
+        if not self._project_open or self._closing:
+            return
+        self._memos_seq += 1
+        seq = self._memos_seq
+        keep = select if select is not None else self.memos_panel.current_list_memo_id()
+        self._submit(
+            LoadMemos(),
+            lambda value: self._memos_loaded(seq, keep, load_selected, keep_editor, value),
+            lambda error: self._memos_load_failed(seq, error),
+        )
+
+    def _memos_loaded(
+        self,
+        seq: int,
+        keep: MemoId | None,
+        load_selected: bool,
+        keep_editor: bool,
+        value: object,
+    ) -> bool:
+        if seq != self._memos_seq or not self._project_open:
+            return False
+        assert isinstance(value, tuple)
+        self._memos = value
+        self._memos_loaded_once = True
+        self.memos_panel.set_memos(value, select=keep)
+        if keep_editor:
+            return True
+        selected_id = self.memos_panel.current_list_memo_id()
+        if load_selected and selected_id is not None:
+            self._load_memo_detail(selected_id)
+        elif selected_id is None and self.memos_panel.mode == "loaded":
+            self.memos_panel.clear_editor()
+        return True
+
+    def _memos_load_failed(self, seq: int, error: ErrorInfo) -> bool:
+        if seq != self._memos_seq:
+            return False
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        return True
+
+    def _load_memo_detail(self, memo_id: MemoId, *, after_load: Callable[[], None] | None = None) -> None:
+        if not self._project_open or self._closing:
+            return
+        self._memo_detail_seq += 1
+        seq = self._memo_detail_seq
+        self._submit(
+            LoadMemo(memo_id),
+            lambda value: self._memo_detail_loaded(seq, memo_id, after_load, value),
+            lambda error: self._memo_detail_failed(seq, error),
+        )
+
+    def _memo_detail_loaded(
+        self,
+        seq: int,
+        memo_id: MemoId,
+        after_load: Callable[[], None] | None,
+        value: object,
+    ) -> bool:
+        if seq != self._memo_detail_seq or not self._project_open:
+            return False
+        assert isinstance(value, MemoDetail)
+        if value.memo_id != memo_id:
+            return False
+        self.memos_panel.show_memo_detail(value)
+        if after_load is not None:
+            after_load()
+        return True
+
+    def _memo_detail_failed(self, seq: int, error: ErrorInfo) -> bool:
+        if seq != self._memo_detail_seq:
+            return False
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        if error.code == "REFERENCE_NOT_FOUND":
+            self.memos_panel.clear_editor()
+            self._reload_memos()
+        return True
+
+    def _refresh_open_memo_links(self) -> None:
+        """If a saved memo is loaded and clean, refresh its resolved link labels (e.g. after code rename/recolor)."""
+        detail = self.memos_panel.loaded_detail
+        if (
+            self._project_open
+            and not self._closing
+            and self.memos_panel.mode == "loaded"
+            and detail is not None
+            and not self.memos_panel.is_dirty()
+        ):
+            self._load_memo_detail(detail.memo_id)
+
+    def _guard_unsaved_memo(
+        self,
+        continuation: Callable[[], None],
+        *,
+        on_cancel: Callable[[], None] | None = None,
+        reload_before_continue: bool = False,
+    ) -> None:
+        """Guard unsaved memo edits with Save / Discard / Cancel; Cancel preserves typed edits untouched."""
+        if not self._project_open or not self.memos_panel.is_dirty():
+            continuation()
+            return
+        invoker = QApplication.focusWidget()
+        choice = self.prompts.confirm_unsaved_memo(self)
+        if choice == "cancel":
+            if on_cancel is not None:
+                on_cancel()
+            self._restore_focus_widget(invoker)
+            return
+        if choice == "discard":
+            self._discard_unsaved_memo_edits()
+            continuation()
+            return
+        self._save_memo_and_then(
+            continuation,
+            on_failed=on_cancel,
+            reload_before_continue=reload_before_continue,
+        )
+
+    def _discard_unsaved_memo_edits(self) -> None:
+        if self.memos_panel.mode == "new":
+            self.memos_panel.clear_editor()
+        elif self.memos_panel.loaded_detail is not None:
+            self.memos_panel.show_memo_detail(self.memos_panel.loaded_detail)
+
+    def _memo_list_selection_requested(self, memo_id: MemoId | None) -> None:
+        if not self._project_open or self._closing:
+            return
+        current_loaded = self.memos_panel.loaded_detail.memo_id if self.memos_panel.loaded_detail is not None else None
+        if self.memos_panel.mode == "loaded" and memo_id == current_loaded:
+            return
+        if self.memos_panel.is_dirty():
+            restore_id = current_loaded if self.memos_panel.mode == "loaded" else None
+            self.memos_panel.select_list_memo_silently(restore_id)
+
+            def proceed() -> None:
+                if memo_id is None:
+                    self.memos_panel.clear_editor()
+                else:
+                    self.memos_panel.select_list_memo_silently(memo_id)
+                    self._load_memo_detail(memo_id)
+
+            self._guard_unsaved_memo(proceed, on_cancel=lambda: self.memos_panel.select_list_memo_silently(restore_id))
+            return
+        if memo_id is None:
+            self.memos_panel.clear_editor()
+        else:
+            self._load_memo_detail(memo_id)
+
+    def new_memo(self) -> None:
+        """Start drafting a new standalone project memo in central tab 2."""
+        if not self._project_open or self._closing:
+            return
+        self.show_memos_tab()
+        self._guard_unsaved_memo(self.memos_panel.start_new_memo)
+
+    def save_memo(self) -> None:
+        """Create or update the memo currently open in the Memos panel."""
+        self._save_memo_and_then()
+
+    def _save_memo_and_then(
+        self,
+        on_saved: Callable[[], None] | None = None,
+        *,
+        on_failed: Callable[[], None] | None = None,
+        reload_before_continue: bool = False,
+    ) -> None:
+        if not self._project_open or self._closing:
+            if on_failed is not None:
+                on_failed()
+            return
+        if self.memos_panel.mode == "none":
+            self._show("refusal", messages.MEMO_SELECT_FIRST)
+            if on_failed is not None:
+                on_failed()
+            return
+        validation_msg = self.memos_panel.validation_error()
+        if validation_msg:
+            self._show("refusal", validation_msg)
+            if on_failed is not None:
+                on_failed()
+            return
+        if not self._may_start_change():
+            if on_failed is not None:
+                on_failed()
+            return
+        title = self.memos_panel.title_text()
+        body = self.memos_panel.body_text()
+        if self.memos_panel.mode == "new":
+            self._submit(
+                CreateMemo(title, body),
+                lambda value: self._memo_created(value, on_saved, reload_before_continue),
+                lambda error: self._memo_write_failed(error, on_failed),
+            )
+            return
+        detail = self.memos_panel.loaded_detail
+        if detail is None:
+            if on_failed is not None:
+                on_failed()
+            return
+        if (title, body) == (detail.title, detail.body):
+            self._show("info", messages.MEMO_UNCHANGED)
+            if on_saved is not None:
+                on_saved()
+            return
+        self._submit(
+            EditMemo(detail, title, body),
+            lambda value: self._memo_edited(value, on_saved, reload_before_continue),
+            lambda error: self._memo_write_failed(error, on_failed, keep_editor_on_stale=True),
+        )
+
+    def _memo_created(
+        self,
+        value: object,
+        on_saved: Callable[[], None] | None,
+        reload_before_continue: bool,
+    ) -> None:
+        memo_id = MemoId(str(value))
+        self._show("info", messages.MEMO_CREATED)
+        if on_saved is not None and not reload_before_continue:
+            self.memos_panel.clear_editor()
+            self._reload_memos(select=memo_id)
+            on_saved()
+            return
+        self._reload_memos(select=memo_id)
+        self._load_memo_detail(memo_id, after_load=on_saved)
+
+    def _memo_edited(
+        self,
+        value: object,
+        on_saved: Callable[[], None] | None,
+        reload_before_continue: bool,
+    ) -> None:
+        assert isinstance(value, MemoChange)
+        self._show("info", messages.MEMO_SAVED if value.changed else messages.MEMO_UNCHANGED)
+        if on_saved is not None and not reload_before_continue:
+            self._discard_unsaved_memo_edits()
+            self._reload_memos(select=value.memo_id)
+            on_saved()
+            return
+        self._reload_memos(select=value.memo_id)
+        self._load_memo_detail(value.memo_id, after_load=on_saved)
+
+    def _memo_write_failed(
+        self,
+        error: ErrorInfo,
+        on_failed: Callable[[], None] | None = None,
+        *,
+        keep_editor_on_stale: bool = False,
+    ) -> None:
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        if error.code == "REFERENCE_NOT_FOUND":
+            self._reload_memos(keep_editor=keep_editor_on_stale)
+            if not keep_editor_on_stale and self.memos_panel.loaded_detail is not None:
+                self._load_memo_detail(self.memos_panel.loaded_detail.memo_id)
+        if on_failed is not None:
+            on_failed()
+
+    def reload_current_memo(self) -> None:
+        """Discard unsaved edits (guarded) and reload the current memo from SQLite."""
+        if not self._project_open or self._closing:
+            return
+        if self.memos_panel.mode == "new":
+            self._guard_unsaved_memo(lambda: self._show("info", messages.MEMO_DISCARDED))
+            return
+        detail = self.memos_panel.loaded_detail
+        if detail is None:
+            return
+
+        def do_reload() -> None:
+            self._load_memo_detail(detail.memo_id, after_load=lambda: self._show("info", messages.MEMO_RELOADED))
+
+        self._guard_unsaved_memo(do_reload, reload_before_continue=False)
+
+    def delete_memo(self) -> None:
+        """Delete the currently loaded memo after confirmation showing linked target count."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        detail = self.memos_panel.loaded_detail
+        if self.memos_panel.mode != "loaded" or detail is None:
+            self._show("refusal", messages.MEMO_SELECT_FIRST)
+            return
+        invoker = QApplication.focusWidget()
+        confirmed = self.prompts.confirm_memo_action(
+            self,
+            messages.MEMO_DELETE.rstrip("\u2026"),
+            messages.memo_delete_confirmation(detail.title, len(detail.links)),
+            messages.MEMO_DELETE_ACCEPT,
+        )
+        self._restore_focus_widget(invoker)
+        if not confirmed or self._closing or not self._project_open:
+            return
+        self._submit(DeleteMemo(detail), self._memo_deleted, self._memo_write_failed)
+
+    def _memo_deleted(self, value: object) -> None:
+        assert isinstance(value, MemoDeletion)
+        self._show("info", messages.memo_deleted_text(value.removed_links))
+        self.memos_panel.clear_editor()
+        self._reload_memos()
+
+    def link_current_memo(self) -> None:
+        """Open the target selector to link an existing document, code or quotation to the current memo."""
+        if not self._project_open or self._closing:
+            return
+        if self.memos_panel.mode == "new":
+            self._show("refusal", messages.MEMO_MUST_SAVE_NEW_TO_LINK)
+            return
+        if self.memos_panel.mode != "loaded" or self.memos_panel.loaded_detail is None:
+            self._show("refusal", messages.MEMO_SELECT_FIRST)
+            return
+        self._guard_unsaved_memo(self._request_memo_link_options, reload_before_continue=True)
+
+    def _request_memo_link_options(self) -> None:
+        detail = self.memos_panel.loaded_detail
+        if not self._project_open or self._closing or detail is None:
+            return
+        self._memo_link_options_seq += 1
+        seq = self._memo_link_options_seq
+        generation = self._generation
+        memo_id = detail.memo_id
+        already_linked = frozenset(link.target for link in detail.links)
+        self._submit(
+            LoadMemoLinkOptions(),
+            lambda value: self._memo_link_options_loaded(seq, generation, memo_id, already_linked, value),
+            lambda error: self._memo_link_options_failed(seq, generation, error),
+        )
+
+    def _memo_link_options_loaded(
+        self,
+        seq: int,
+        generation: int,
+        memo_id: MemoId,
+        already_linked: frozenset[MemoTarget],
+        value: object,
+    ) -> bool:
+        if seq != self._memo_link_options_seq or generation != self._generation or not self._project_open:
+            return False
+        assert isinstance(value, MemoLinkOptions)
+        invoker = QApplication.focusWidget()
+        target = self.prompts.choose_memo_link(self, value, already_linked)
+        self._restore_focus_widget(invoker)
+        if target is None or self._closing or not self._project_open or generation != self._generation:
+            return True
+        if not self._may_start_change():
+            return True
+        self._submit(
+            LinkMemo(memo_id, target),
+            self._memo_linked,
+            lambda error: self._memo_write_failed(error, keep_editor_on_stale=self.memos_panel.is_dirty()),
+        )
+        return True
+
+    def _memo_link_options_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if seq != self._memo_link_options_seq or generation != self._generation:
+            return False
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        return True
+
+    def _memo_linked(self, value: object) -> None:
+        assert isinstance(value, MemoLinkResult)
+        self._show("info", messages.MEMO_LINKED)
+        self._reload_memos(select=value.memo_id, keep_editor=True)
+        detail = self.memos_panel.loaded_detail
+        if detail is not None and detail.memo_id == value.memo_id and not self.memos_panel.is_dirty():
+            self._load_memo_detail(value.memo_id)
+
+    def unlink_selected_memo_evidence(self) -> None:
+        """Confirm and remove the selected link from the current memo, preserving memo and target."""
+        if not self._project_open or self._closing:
+            return
+        detail = self.memos_panel.loaded_detail
+        link = self.memos_panel.selected_link()
+        if self.memos_panel.mode != "loaded" or detail is None:
+            self._show("refusal", messages.MEMO_SELECT_FIRST)
+            return
+        if link is None:
+            self._show("refusal", messages.MEMO_SELECT_LINK_FIRST)
+            return
+        target = link.target
+        target_label = self._memo_link_caption(link)
+
+        def proceed() -> None:
+            if not self._may_start_change() or not self._project_open:
+                return
+            invoker = QApplication.focusWidget()
+            confirmed = self.prompts.confirm_memo_action(
+                self,
+                messages.MEMO_UNLINK,
+                messages.memo_unlink_confirmation(target.kind, target_label),
+                messages.MEMO_UNLINK_ACCEPT,
+            )
+            self._restore_focus_widget(invoker)
+            if not confirmed or self._closing or not self._project_open:
+                return
+            self._submit(UnlinkMemo(detail.memo_id, target), self._memo_unlinked, self._memo_write_failed)
+
+        self._guard_unsaved_memo(proceed, reload_before_continue=True)
+
+    @staticmethod
+    def _memo_link_caption(link: MemoLinkView) -> str:
+        if isinstance(link, DocumentMemoLink):
+            return link.document_name
+        if isinstance(link, CodeMemoLink):
+            return link.code_name
+        assert isinstance(link, QuotationMemoLink)
+        return f"{link.document_name} [{link.anchor.start}\u2013{link.anchor.end}]"
+
+    def _memo_unlinked(self, value: object) -> None:
+        assert isinstance(value, MemoUnlinkResult)
+        self._show("info", messages.MEMO_UNLINKED)
+        self._reload_memos(select=value.memo_id, keep_editor=True)
+        detail = self.memos_panel.loaded_detail
+        if detail is not None and detail.memo_id == value.memo_id and not self.memos_panel.is_dirty():
+            self._load_memo_detail(value.memo_id)
+
+    def open_selected_memo_evidence(self) -> None:
+        """Resolve the selected linked evidence by ID via ``resolve_memo_evidence`` and navigate or open context."""
+        if not self._project_open or self._closing:
+            return
+        detail = self.memos_panel.loaded_detail
+        link = self.memos_panel.selected_link()
+        if detail is None or link is None:
+            self._show("refusal", messages.MEMO_SELECT_LINK_FIRST)
+            return
+        self._memo_evidence_seq += 1
+        seq = self._memo_evidence_seq
+        generation = self._generation
+        invoker = QApplication.focusWidget()
+        self._submit(
+            ResolveMemoEvidence(detail.memo_id, link.target),
+            lambda value: self._memo_evidence_resolved(seq, generation, invoker, value),
+            lambda error: self._memo_evidence_failed(seq, generation, error),
+        )
+
+    def _memo_evidence_resolved(self, seq: int, generation: int, invoker: QWidget | None, value: object) -> bool:
+        if seq != self._memo_evidence_seq or generation != self._generation or not self._project_open:
+            return False
+        if isinstance(value, DocumentEvidence):
+            row = next(
+                (r for r in range(self.documents.count()) if self.documents.item(r).data(ID_ROLE) == value.document_id),
+                None,
+            )
+            if row is None:
+                self._show("refusal", messages.DOCUMENT_NOT_LISTED)
+                return True
+            self.show_document_tab()
+            if self.documents.currentRow() != row:
+                self.documents.setCurrentRow(row)
+            else:
+                binding = self._binding
+                if binding is None or binding.document_id != value.document_id:
+                    self._document_selected(self.documents.item(row), None)
+                else:
+                    self.text_view.setFocus(Qt.FocusReason.OtherFocusReason)
+            return True
+        if isinstance(value, CodeEvidence):
+            if self.codes.reveal_code(value.code_id):
+                self.codes.setFocus(Qt.FocusReason.OtherFocusReason)
+            else:
+                self._reload_codes(select=value.code_id)
+                self._show("info", messages.MEMO_CODE_NOT_FOUND)
+            return True
+        if isinstance(value, QuotationEvidence):
+            if value.can_jump_to_document:
+                self._navigate(value.context.document_id, value.context.quotation_id)
+                return True
+            # Historical revision: show verified context in ContextDialog with zero re-anchoring and no jump.
+            self._dismiss_memo_evidence_dialog()
+            self._show("info", messages.MEMO_EVIDENCE_HISTORICAL_NOTE)
+            dialog = ContextDialog(self, value.context, value.document_name, can_navigate=False)
+            self._memo_evidence_dialog = dialog
+            try:
+                dialog.exec()
+            finally:
+                self._memo_evidence_dialog = None
+            dialog.deleteLater()
+            self._restore_focus_widget(invoker)
+            return True
+        return False
+
+    def _memo_evidence_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if seq != self._memo_evidence_seq or generation != self._generation:
+            return False
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        if error.code == "REFERENCE_NOT_FOUND":
+            self._reload_memos(keep_editor=self.memos_panel.is_dirty())
+            detail = self.memos_panel.loaded_detail
+            if detail is not None and not self.memos_panel.is_dirty():
+                self._load_memo_detail(detail.memo_id)
+        return True
+
+    # --- bidirectional contextual memos access (documents, codes, quotations) ----------------------------------------
+
+    def open_document_memos(self) -> None:
+        if not self._project_open or self._closing:
+            return
+        document_id = self._selected_document_id()
+        if document_id is None:
+            self._show("refusal", messages.SELECTION["no_document"])
+            return
+        name = self._document_names.get(document_id, "")
+        self._open_target_memos(MemoTarget.document(document_id), f"Documento: {name}")
+
+    def open_code_memos(self) -> None:
+        if not self._project_open or self._closing:
+            return
+        code = self.codes.current_node()
+        if code is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        self._open_target_memos(MemoTarget.code(code.code_id), f"C\u00f3digo: {code.name}")
+
+    def open_quotation_memos(self) -> None:
+        if not self._project_open or self._closing:
+            return
+        view = self._active_quotation_view()
+        if view is None:
+            msg = messages.NO_CODED_QUOTATION if self.is_retrieval_tab_active() else messages.SELECTION["no_quotation"]
+            self._show("refusal", msg)
+            return
+        doc_name = self._document_names.get(view.document_id, "")
+        self._open_target_memos(MemoTarget.quotation(view.quotation_id), f"Cita: {doc_name} {_preview(view)}")
+
+    def _open_target_memos(self, target: MemoTarget, caption: str) -> None:
+        if not self._memos_loaded_once:
+            self._reload_memos()
+        self._target_memos_seq += 1
+        seq = self._target_memos_seq
+        generation = self._generation
+        invoker = QApplication.focusWidget()
+        self._submit(
+            LoadMemosForTarget(target),
+            lambda value: self._target_memos_loaded(seq, generation, target, caption, invoker, value),
+            lambda error: self._target_memos_failed(seq, generation, error),
+        )
+
+    def _target_memos_loaded(
+        self,
+        seq: int,
+        generation: int,
+        target: MemoTarget,
+        caption: str,
+        invoker: QWidget | None,
+        value: object,
+    ) -> bool:
+        if seq != self._target_memos_seq or generation != self._generation or not self._project_open:
+            return False
+        assert isinstance(value, tuple)
+        action = self.prompts.show_target_memos(self, caption, value, self._memos)
+        if action is None or self._closing or not self._project_open or generation != self._generation:
+            self._restore_focus_widget(invoker)
+            return True
+        if action.kind == "open" and action.memo_id is not None:
+            target_memo_id = action.memo_id
+
+            def open_it() -> None:
+                self.show_memos_tab()
+                self.memos_panel.select_list_memo_silently(target_memo_id)
+                self._load_memo_detail(target_memo_id, after_load=self.memos_panel.focus_default)
+
+            self._guard_unsaved_memo(open_it)
+            return True
+        self._restore_focus_widget(invoker)
+        if action.kind == "link" and action.memo_id is not None:
+            if not self._may_start_change():
+                return True
+            self._submit(
+                LinkMemo(action.memo_id, target),
+                self._memo_linked,
+                lambda error: self._memo_write_failed(error, keep_editor_on_stale=self.memos_panel.is_dirty()),
+            )
+            return True
+        if action.kind == "create":
+            if not self._may_start_change():
+                return True
+
+            def do_create() -> None:
+                self._submit(
+                    CreateMemo(action.title, action.body, initial_link=target),
+                    self._linked_memo_created,
+                    lambda error: self._memo_write_failed(error, keep_editor_on_stale=self.memos_panel.is_dirty()),
+                )
+
+            self._guard_unsaved_memo(do_create)
+            return True
+        return True
+
+    def _linked_memo_created(self, value: object) -> None:
+        memo_id = MemoId(str(value))
+        self._show("info", messages.MEMO_CREATED_LINKED)
+        self.show_memos_tab()
+        self._reload_memos(select=memo_id)
+        self._load_memo_detail(memo_id, after_load=self.memos_panel.focus_default)
+
+    def _target_memos_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if seq != self._target_memos_seq or generation != self._generation:
+            return False
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        return True
+
+    # --- differentiated quotation comment dialog ("Comentario de la cita"; UX_WORKFLOWS §4) --------------------------
+
+    def edit_quotation_comment(self) -> None:
+        """Open the modal "Comentario de la cita" dialog for the active quotation and save via ``SessionWorker``."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        view = self._active_quotation_view()
+        if view is None:
+            self._show(
+                "refusal",
+                messages.NO_CODED_QUOTATION if self.is_retrieval_tab_active() else messages.SELECTION["no_quotation"],
+            )
+            return
+        invoker = QApplication.focusWidget()
+        generation = self._generation
+        updated = self.prompts.edit_quotation_comment(self, view)
+        self._restore_focus_widget(invoker)
+        if updated is None or self._closing or not self._project_open or generation != self._generation:
+            return
+        if updated == view.comment:
+            self._show("info", messages.QUOTATION_COMMENT_UNCHANGED)
+            return
+        if not self._may_start_change():
+            return
+        self._submit(
+            EditQuotationComment(view, updated),
+            lambda value: self._quotation_comment_saved(value, view, updated),
+            lambda error: self._quotation_comment_failed(error, view),
+        )
+
+    def _quotation_comment_saved(self, value: object, view: QuotationView, new_comment: str) -> None:
+        assert isinstance(value, QuotationCommentChange)
+        if not value.changed:
+            self._show("info", messages.QUOTATION_COMMENT_UNCHANGED)
+            return
+        banner_msg = messages.QUOTATION_COMMENT_CLEARED if new_comment == "" else messages.QUOTATION_COMMENT_SAVED
+        self._show("info", banner_msg)
+        self._refresh_codings(view.document_id, view.quotation_id)
+
+    def _quotation_comment_failed(self, error: ErrorInfo, view: QuotationView) -> None:
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.quotation_comment_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        if self._project_open and not self._closing and error.code == "REFERENCE_NOT_FOUND":
+            self._refresh_codings(view.document_id, view.quotation_id)
+
     # --- shutdown ----------------------------------------------------------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
+        if not self._closing and self._project_open and self.memos_panel.is_dirty():
+            choice = self.prompts.confirm_unsaved_memo(self)
+            if choice == "cancel":
+                event.ignore()
+                return
+            if choice == "save":
+                event.ignore()
+
+                def finish_close() -> None:
+                    self.close()
+
+                self._save_memo_and_then(finish_close)
+                return
         self._dismiss_context_dialog()
+        self._dismiss_memo_evidence_dialog()
         if not self._closing:
             self._closing = True  # from now on nothing new is submitted
             self._show("info", messages.CLOSING)

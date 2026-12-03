@@ -25,6 +25,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from aspicioqda.app.attributes import AttributeValueRow
 from aspicioqda.app.document_filters import DocumentFilterOptions
+from aspicioqda.app.memos import MemoSummary, MemoTarget
+from aspicioqda.app.queries import QuotationView
 from aspicioqda.app.retrieval import RetrievalFilterOptions
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import DocumentFilter
@@ -32,6 +34,8 @@ from aspicioqda.domain.ids import AttributeId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.ui.main_window import MainWindow
+from aspicioqda.ui.memo_dialogs import TargetMemoAction, UnsavedMemoChoice
+from aspicioqda.ui.worker import MemoLinkOptions
 
 
 @pytest.fixture(scope="session")
@@ -102,6 +106,18 @@ class FakePrompts:
     retrieval_filter_offered: list[tuple[RetrievalFilterOptions, RetrievalFilter]] = field(default_factory=list)
     #: Stage A9.2f: the (title, text) of every retrieval-details window the main window asked to show.
     retrieval_details_shown: list[tuple[str, str]] = field(default_factory=list)
+    #: Stage A8.3: scripted answers and recordings for memos and quotation comments.
+    unsaved_memo_choices: list[UnsavedMemoChoice] = field(default_factory=list)
+    unsaved_memo_asked: int = 0
+    memo_confirmations: list[bool] = field(default_factory=list)
+    memo_confirmations_shown: list[tuple[str, str, str]] = field(default_factory=list)
+    memo_link_choices: list[MemoTarget | None] = field(default_factory=list)
+    memo_link_offered: list[tuple[MemoLinkOptions, frozenset[MemoTarget]]] = field(default_factory=list)
+    target_memo_choices: list[TargetMemoAction | None] = field(default_factory=list)
+    target_memos_shown: list[tuple[str, tuple[MemoSummary, ...], tuple[MemoSummary, ...]]] = field(default_factory=list)
+    quotation_comment_edits: list[str | None] = field(default_factory=list)
+    quotation_comment_shown: list[QuotationView] = field(default_factory=list)
+    quotation_comment_hook: Callable[[], None] | None = None
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -198,6 +214,36 @@ class FakePrompts:
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)
         return self.migration_answers.pop(0) if self.migration_answers else False
+
+    def confirm_unsaved_memo(self, parent: QWidget) -> UnsavedMemoChoice:
+        self.unsaved_memo_asked += 1
+        return self.unsaved_memo_choices.pop(0) if self.unsaved_memo_choices else "discard"
+
+    def confirm_memo_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        self.memo_confirmations_shown.append((title, text, accept_label))
+        return self.memo_confirmations.pop(0) if self.memo_confirmations else False
+
+    def choose_memo_link(
+        self, parent: QWidget, options: MemoLinkOptions, already_linked: frozenset[MemoTarget]
+    ) -> MemoTarget | None:
+        self.memo_link_offered.append((options, already_linked))
+        return self.memo_link_choices.pop(0) if self.memo_link_choices else None
+
+    def show_target_memos(
+        self,
+        parent: QWidget,
+        target_caption: str,
+        linked_memos: tuple[MemoSummary, ...],
+        all_memos: tuple[MemoSummary, ...],
+    ) -> TargetMemoAction | None:
+        self.target_memos_shown.append((target_caption, linked_memos, all_memos))
+        return self.target_memo_choices.pop(0) if self.target_memo_choices else None
+
+    def edit_quotation_comment(self, parent: QWidget, view: QuotationView) -> str | None:
+        self.quotation_comment_shown.append(view)
+        if self.quotation_comment_hook is not None:
+            self.quotation_comment_hook()
+        return self.quotation_comment_edits.pop(0) if self.quotation_comment_edits else None
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

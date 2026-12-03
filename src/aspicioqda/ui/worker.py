@@ -35,12 +35,14 @@ from aspicioqda.app.commands import (
     CodeChange,
     CodingRemoval,
     ImportReport,
+    QuotationCommentChange,
     QuotationReport,
     add_author,
     apply_code,
     create_code,
     create_quotation_for_anchor,
     edit_code,
+    edit_quotation_comment,
     import_text_document,
     move_code,
     remove_coding,
@@ -54,6 +56,25 @@ from aspicioqda.app.groups import (
     document_groups,
     edit_document_group,
     set_group_members,
+)
+from aspicioqda.app.memos import (
+    MemoChange,
+    MemoDeletion,
+    MemoDetail,
+    MemoLinkResult,
+    MemoSummary,
+    MemoTarget,
+    MemoUnlinkResult,
+    ResolvedEvidence,
+    create_memo,
+    delete_memo,
+    edit_memo,
+    get_memo,
+    link_memo,
+    list_memos,
+    memos_for_target,
+    resolve_memo_evidence,
+    unlink_memo,
 )
 from aspicioqda.app.queries import (
     CodeNode,
@@ -96,6 +117,7 @@ from aspicioqda.domain.ids import (
     CodingId,
     DocumentGroupId,
     DocumentId,
+    MemoId,
     QuotationId,
 )
 from aspicioqda.domain.offsets import CpRange
@@ -380,6 +402,87 @@ class ExportCodebook:
     export_format: ExportFormat
 
 
+@dataclass(frozen=True, slots=True)
+class LoadMemos:
+    """Every memo with per-kind link counts (Stage A8.3); a read."""
+
+
+@dataclass(frozen=True, slots=True)
+class LoadMemo:
+    """One memo with its resolved links (Stage A8.3); a read."""
+
+    memo_id: MemoId
+
+
+@dataclass(frozen=True, slots=True)
+class LoadMemosForTarget:
+    """Every memo linked to ``target`` (Stage A8.3); a read."""
+
+    target: MemoTarget
+
+
+@dataclass(frozen=True, slots=True)
+class LoadMemoLinkOptions:
+    """All linkable entities (documents, codes, quotations) offered by the memo-linking dialog (Stage A8.3); a read."""
+
+
+@dataclass(frozen=True, slots=True)
+class ResolveMemoEvidence:
+    """Resolve one linked evidence target of ``memo_id`` by ID (Stage A8.3); a read."""
+
+    memo_id: MemoId
+    target: MemoTarget
+
+
+@dataclass(frozen=True, slots=True)
+class CreateMemo:
+    """Create a new memo (optionally atomically linked to ``initial_link``; Stage A8.3)."""
+
+    title: str
+    body: str = ""
+    initial_link: MemoTarget | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EditMemo:
+    """Edit a memo's title and body; ``expected`` is the window's loaded view (Stage A8.3)."""
+
+    expected: MemoDetail
+    title: str
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteMemo:
+    """Delete a memo and cascade only its links; ``expected`` is the view confirmed by the user (Stage A8.3)."""
+
+    expected: MemoDetail
+
+
+@dataclass(frozen=True, slots=True)
+class LinkMemo:
+    """Link an existing memo to an existing document, quotation or code (Stage A8.3)."""
+
+    memo_id: MemoId
+    target: MemoTarget
+
+
+@dataclass(frozen=True, slots=True)
+class UnlinkMemo:
+    """Remove only the single link joining ``memo_id`` to ``target`` (Stage A8.3)."""
+
+    memo_id: MemoId
+    target: MemoTarget
+
+
+@dataclass(frozen=True, slots=True)
+class EditQuotationComment:
+    """Set or clear one quotation's short comment; ``expected`` is the caller's ``QuotationView`` (Stage A8.3)."""
+
+    expected: QuotationView
+    comment: str
+
+
 type Request = (
     CreateProject
     | OpenProject
@@ -420,6 +523,17 @@ type Request = (
     | ExportResults
     | ExportRetrieval
     | ExportCodebook
+    | LoadMemos
+    | LoadMemo
+    | LoadMemosForTarget
+    | LoadMemoLinkOptions
+    | ResolveMemoEvidence
+    | CreateMemo
+    | EditMemo
+    | DeleteMemo
+    | LinkMemo
+    | UnlinkMemo
+    | EditQuotationComment
 )
 
 # --- results ------------------------------------------------------------------------------------------------------
@@ -451,6 +565,15 @@ class DocumentLoaded:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoLinkOptions:
+    """Linkable entities in the open project for the memo-linking selector (Stage A8.3)."""
+
+    documents: tuple[DocumentSummary, ...]
+    codes: tuple[CodeNode, ...]
+    quotations: tuple[tuple[DocumentId, str, QuotationView], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ErrorInfo:
     """A content-free failure: ``refusal`` for expected application and storage refusals, ``internal`` otherwise.
 
@@ -466,6 +589,9 @@ class ErrorInfo:
     integrity: bool = False
     #: Schema version known to be committed after a partial or unverified migration, or ``None``.
     reached_version: int | None = None
+    #: Fixed entity/field identifier tokens from ``AppError.detail`` (never user text; Stage A8.3).
+    entity: str | None = None
+    field: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,6 +603,19 @@ class Reply:
 
 
 _STOP: Final = object()
+_DETAIL_TOKEN_REQUESTS: Final = (
+    LoadMemos,
+    LoadMemo,
+    LoadMemosForTarget,
+    LoadMemoLinkOptions,
+    ResolveMemoEvidence,
+    CreateMemo,
+    EditMemo,
+    DeleteMemo,
+    LinkMemo,
+    UnlinkMemo,
+    EditQuotationComment,
+)
 
 
 class SessionWorker(QThread):
@@ -549,14 +688,50 @@ class SessionWorker(QThread):
                 self._session = None
 
     def _execute(self, request_id: int, request: Request) -> Reply:
+        include_tokens = isinstance(request, _DETAIL_TOKEN_REQUESTS)
         try:
             value = self._handle(request)
         except InternalError as exc:
-            return Reply(request_id, request, None, ErrorInfo("internal", exc.code.value, _reason(exc)))
+            return Reply(
+                request_id,
+                request,
+                None,
+                ErrorInfo(
+                    "internal",
+                    exc.code.value,
+                    _reason(exc),
+                    entity=_detail_token(exc, "entity") if include_tokens else None,
+                    field=_detail_token(exc, "field") if include_tokens else None,
+                ),
+            )
         except IntegrityError as exc:  # a damaged project, never to be mistaken for a stale request
-            return Reply(request_id, request, None, ErrorInfo("refusal", exc.code.value, _reason(exc), None, True))
+            return Reply(
+                request_id,
+                request,
+                None,
+                ErrorInfo(
+                    "refusal",
+                    exc.code.value,
+                    _reason(exc),
+                    None,
+                    True,
+                    entity=_detail_token(exc, "entity") if include_tokens else None,
+                    field=_detail_token(exc, "field") if include_tokens else None,
+                ),
+            )
         except AppError as exc:
-            return Reply(request_id, request, None, ErrorInfo("refusal", exc.code.value, _reason(exc)))
+            return Reply(
+                request_id,
+                request,
+                None,
+                ErrorInfo(
+                    "refusal",
+                    exc.code.value,
+                    _reason(exc),
+                    entity=_detail_token(exc, "entity") if include_tokens else None,
+                    field=_detail_token(exc, "field") if include_tokens else None,
+                ),
+            )
         except Exception as exc:  # reported content-free; the worker keeps serving
             return Reply(request_id, request, None, ErrorInfo("internal", "UNEXPECTED", type(exc).__name__))
         if isinstance(value, SessionRefusal):
@@ -739,8 +914,64 @@ class SessionWorker(QThread):
                 return export_retrieval(self._require(), request.path, request.export_format, request.shown)
             case ExportCodebook():
                 return export_codebook(self._require(), request.path, request.export_format)
+            case LoadMemos():
+                memos: tuple[MemoSummary, ...] = list_memos(self._require())
+                return memos
+            case LoadMemo():
+                detail: MemoDetail = get_memo(self._require(), request.memo_id)
+                return detail
+            case LoadMemosForTarget():
+                linked: tuple[MemoSummary, ...] = memos_for_target(self._require(), request.target)
+                return linked
+            case LoadMemoLinkOptions():
+                session = self._require()
+                docs = list_documents(session)
+                hierarchy = code_hierarchy(session)
+                all_quotes = tuple(
+                    (doc.document_id, doc.name, view)
+                    for doc in docs
+                    for view in quotations_by_document(session, doc.document_id)
+                )
+                return MemoLinkOptions(docs, hierarchy, all_quotes)
+            case ResolveMemoEvidence():
+                evidence: ResolvedEvidence = resolve_memo_evidence(self._require(), request.memo_id, request.target)
+                return evidence
+            case CreateMemo():
+                return create_memo(self._require(), request.title, request.body, initial_link=request.initial_link)
+            case EditMemo():
+                memo_change: MemoChange = edit_memo(
+                    self._require(),
+                    request.expected.memo_id,
+                    expected=request.expected,
+                    title=request.title,
+                    body=request.body,
+                )
+                return memo_change
+            case DeleteMemo():
+                memo_deletion: MemoDeletion = delete_memo(
+                    self._require(), request.expected.memo_id, expected=request.expected
+                )
+                return memo_deletion
+            case LinkMemo():
+                link_result: MemoLinkResult = link_memo(self._require(), request.memo_id, request.target)
+                return link_result
+            case UnlinkMemo():
+                unlink_result: MemoUnlinkResult = unlink_memo(self._require(), request.memo_id, request.target)
+                return unlink_result
+            case EditQuotationComment():
+                comment_change: QuotationCommentChange = edit_quotation_comment(
+                    self._require(),
+                    request.expected.quotation_id,
+                    expected=request.expected,
+                    comment=request.comment,
+                )
+                return comment_change
 
 
 def _reason(exc: AppError) -> str | None:
-    reason = exc.detail.get("reason")
-    return reason if isinstance(reason, str) else None
+    return _detail_token(exc, "reason")
+
+
+def _detail_token(exc: AppError, key: str) -> str | None:
+    value = exc.detail.get(key)
+    return value if isinstance(value, str) else None

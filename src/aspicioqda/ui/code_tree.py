@@ -126,6 +126,22 @@ class CodeTree(QTreeWidget):
         self.setCurrentItem(item)
         return True
 
+    def reveal_code(self, code_id: str) -> bool:
+        """Expand the full root-to-code ancestor path, select ``code_id`` and scroll it into view (Stage A8.3)."""
+        item = self._items.get(code_id)
+        if item is None:
+            return False
+        parent = item.parent()
+        while parent is not None:
+            parent_id = _item_id(parent)
+            if parent_id is not None:
+                self._collapsed.discard(parent_id)
+            parent.setExpanded(True)
+            parent = parent.parent()
+        self.setCurrentItem(item)
+        self.scrollToItem(item)
+        return True
+
     def descendants(self, code_id: str) -> set[str]:
         """The code and every code below it (never valid as its new parent)."""
         found, pending = {code_id}, [code_id]
