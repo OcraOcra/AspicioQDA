@@ -97,6 +97,7 @@ from aspicioqda.app.retrieval import (
     retrieve_filtered,
 )
 from aspicioqda.app.retrieval_export import ShownRetrieval
+from aspicioqda.app.search import SearchResults, search_documents
 from aspicioqda.app.session import (
     BackupOutcome,
     BackupWarning,
@@ -122,6 +123,7 @@ from aspicioqda.domain.ids import (
 )
 from aspicioqda.domain.offsets import CpRange
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
+from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, SearchQuery
 from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
 from aspicioqda.interchange.retrieval_export import export_retrieval
@@ -483,6 +485,16 @@ class EditQuotationComment:
     comment: str
 
 
+@dataclass(frozen=True, slots=True)
+class LoadSearchResults:
+    """Full-corpus text search and KWIC query (Stage A10.3); a read returning ``SearchResults``."""
+
+    query: SearchQuery
+    criteria: RetrievalFilter
+    limit: int = DEFAULT_SEARCH_LIMIT
+    offset: int = 0
+
+
 type Request = (
     CreateProject
     | OpenProject
@@ -534,6 +546,7 @@ type Request = (
     | LinkMemo
     | UnlinkMemo
     | EditQuotationComment
+    | LoadSearchResults
 )
 
 # --- results ------------------------------------------------------------------------------------------------------
@@ -615,6 +628,7 @@ _DETAIL_TOKEN_REQUESTS: Final = (
     LinkMemo,
     UnlinkMemo,
     EditQuotationComment,
+    LoadSearchResults,
 )
 
 
@@ -966,6 +980,15 @@ class SessionWorker(QThread):
                     comment=request.comment,
                 )
                 return comment_change
+            case LoadSearchResults():
+                search_results: SearchResults = search_documents(
+                    self._require(),
+                    request.query,
+                    criteria=request.criteria,
+                    limit=request.limit,
+                    offset=request.offset,
+                )
+                return search_results
 
 
 def _reason(exc: AppError) -> str | None:

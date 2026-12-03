@@ -197,13 +197,15 @@ def test_central_tab_layout_ctrl_m_and_graceful_no_project_state(
 
     assert isinstance(window.center_tabs, QTabWidget)
     assert not window.center_tabs.tabsClosable()
-    assert window.center_tabs.count() == 3
+    assert window.center_tabs.count() == 4
     assert window.center_tabs.widget(0) is window.text_view
     assert window.center_tabs.tabText(0) == messages.DOCUMENT_TAB_TITLE
     assert window.center_tabs.widget(1) is window.retrieval_panel
     assert window.center_tabs.tabText(1) == messages.RETRIEVAL_TAB_TITLE
     assert window.center_tabs.widget(2) is window.memos_panel
     assert window.center_tabs.tabText(2) == messages.MEMOS_TAB_TITLE
+    assert window.center_tabs.widget(3) is window.search_panel
+    assert window.center_tabs.tabText(3) == messages.SEARCH_TAB_TITLE
 
     # Discoverable menu entry exposes Ctrl+M shortcut.
     assert window.action_show_memos in window.memos_menu.actions()

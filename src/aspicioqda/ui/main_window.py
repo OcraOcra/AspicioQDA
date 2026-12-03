@@ -212,16 +212,19 @@ from aspicioqda.app.memos import (
 from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, QuotationView
 from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCoding, MatchKind, RetrievalFilterOptions
 from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
+from aspicioqda.app.search import SearchHit, SearchResults
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, MemoId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError, U16Range
 from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter, check_retrieval_values
+from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, SearchQuery
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
 from aspicioqda.interchange.retrieval_export import NothingRetrieved, RetrievalExportSummary
 from aspicioqda.text.errors import PositionError
+from aspicioqda.text.search import fold_query_text
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
@@ -244,6 +247,7 @@ from aspicioqda.ui.memo_dialogs import (
     UnsavedMemoChoice,
 )
 from aspicioqda.ui.memos_panel import MemosPanel
+from aspicioqda.ui.search_panel import SearchPanel
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
     AddAuthor,
@@ -288,6 +292,7 @@ from aspicioqda.ui.worker import (
     LoadQuotationContext,
     LoadQuotations,
     LoadRetrievalFilterOptions,
+    LoadSearchResults,
     MemoLinkOptions,
     MigrateAndOpenProject,
     MigrationNeeded,
@@ -355,6 +360,7 @@ LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProj
 
 HIGHLIGHT: Final = QColor(255, 214, 102, 120)
 HIGHLIGHT_SELECTED: Final = QColor(255, 140, 0, 170)
+HIGHLIGHT_SEARCH: Final = QColor(120, 200, 255, 130)
 
 
 def _fitted_text(metrics: QFontMetrics, whole: str, abridged: str, width: int) -> str:
@@ -1009,6 +1015,19 @@ class MainWindow(QMainWindow):
         self._memo_link_options_seq = 0
         self._target_memos_seq = 0
         self._memo_evidence_dialog: ContextDialog | None = None
+        #: Stage A10.3: full-corpus search & KWIC state and strict latest-request-wins sequences.
+        self._search_seq = 0
+        self._search_options_seq = 0
+        self._search_criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
+        self._search_results: SearchResults | None = None
+        self._search_loaded_hits: list[SearchHit] = []
+        self._search_active_query: SearchQuery | None = None
+        self._search_active_criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
+        self._search_options: RetrievalFilterOptions | None = None
+        self._search_scope_dialog_open = False
+        self._search_scope_dialog_wanted = False
+        self._search_highlight: tuple[DocumentId, CpRange] | None = None
+        self._range_target: tuple[DocumentId, CpRange] | None = None
 
         # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
         # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
@@ -1094,6 +1113,14 @@ class MainWindow(QMainWindow):
         self.memos_panel.unlink_evidence_requested.connect(self.unlink_selected_memo_evidence)
         self.memos_panel.memo_selection_requested.connect(self._memo_list_selection_requested)
 
+        self.search_panel = SearchPanel()
+        self.search_panel.search_requested.connect(self.run_search)
+        self.search_panel.clear_requested.connect(self.clear_search)
+        self.search_panel.scope_filter_requested.connect(self.open_search_scope_dialog)
+        self.search_panel.scope_clear_requested.connect(self.clear_search_scope)
+        self.search_panel.hit_activated.connect(self._navigate_to_search_hit)
+        self.search_panel.load_more_requested.connect(self.load_more_search_results)
+
         self.center_tabs = QTabWidget()
         self.center_tabs.setObjectName("centerTabs")
         self.center_tabs.setAccessibleName(messages.CENTER_TABS_ACCESSIBLE)
@@ -1103,6 +1130,7 @@ class MainWindow(QMainWindow):
         self.center_tabs.addTab(self.text_view, messages.DOCUMENT_TAB_TITLE)
         self.center_tabs.addTab(self.retrieval_panel, messages.RETRIEVAL_TAB_TITLE)
         self.center_tabs.addTab(self.memos_panel, messages.MEMOS_TAB_TITLE)
+        self.center_tabs.addTab(self.search_panel, messages.SEARCH_TAB_TITLE)
         self.center_tabs.currentChanged.connect(self._center_tab_changed)
 
         left = QWidget()
@@ -1163,6 +1191,15 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(self.memos_panel.delete_button, self.memos_panel.evidence_list)
         QWidget.setTabOrder(self.memos_panel.evidence_list, self.memos_panel.open_evidence_button)
         QWidget.setTabOrder(self.memos_panel.open_evidence_button, self.memos_panel.unlink_button)
+        QWidget.setTabOrder(self.search_panel.query_edit, self.search_panel.search_button)
+        QWidget.setTabOrder(self.search_panel.search_button, self.search_panel.clear_button)
+        QWidget.setTabOrder(self.search_panel.clear_button, self.search_panel.scope_button)
+        QWidget.setTabOrder(self.search_panel.scope_button, self.search_panel.ignore_diacritics_check)
+        QWidget.setTabOrder(self.search_panel.ignore_diacritics_check, self.search_panel.case_sensitive_check)
+        QWidget.setTabOrder(self.search_panel.case_sensitive_check, self.search_panel.whole_word_check)
+        QWidget.setTabOrder(self.search_panel.whole_word_check, self.search_panel.results_table)
+        QWidget.setTabOrder(self.search_panel.results_table, self.search_panel.go_to_button)
+        QWidget.setTabOrder(self.search_panel.go_to_button, self.search_panel.load_more_button)
 
         toolbar = self.addToolBar("Proyecto")
         self.action_new = self._action(toolbar, "Nuevo proyecto\u2026", self.new_project)
@@ -1256,6 +1293,35 @@ class MainWindow(QMainWindow):
         ref_button = memos_bar.widgetForAction(self.action_quotation_comment)
         if ref_button is not None:
             self.memos_menu_button.setFixedHeight(ref_button.sizeHint().height())
+
+        # Stage A10.3: Search menu button on the same second toolbar row (no extra toolbar break, zero added height)
+        self.action_show_search = self._plain_action(
+            messages.SEARCH_MENU_ITEM, lambda: self.show_search_tab(focus_query=True)
+        )
+        self.action_show_search.setShortcuts([QKeySequence("Ctrl+Shift+F"), QKeySequence("Ctrl+F")])
+        self.action_show_search.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_show_search.setToolTip(messages.SEARCH_TIP)
+        self.addAction(self.action_show_search)
+
+        self.search_menu = QMenu(messages.SEARCH_TAB_TITLE, self)
+        self.search_menu.setObjectName("searchMenu")
+        self.search_menu.addAction(self.action_show_search)
+        self.search_menu.addSeparator()
+        self.search_menu.addAction(self.search_panel.action_scope_filter)
+        self.search_menu.addAction(self.search_panel.action_scope_clear)
+
+        self.search_menu_button = QToolButton()
+        self.search_menu_button.setObjectName("searchMenuButton")
+        self.search_menu_button.setText(messages.SEARCH_TAB_TITLE)
+        self.search_menu_button.setAccessibleName(messages.SEARCH_TAB_TITLE)
+        self.search_menu_button.setToolTip(messages.SEARCH_TIP)
+        self.search_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.search_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.search_menu_button.setAutoRaise(True)
+        self.search_menu_button.setMenu(self.search_menu)
+        memos_bar.addWidget(self.search_menu_button)
+        if ref_button is not None:
+            self.search_menu_button.setFixedHeight(ref_button.sizeHint().height())
 
         self.codes.addAction(self.action_code_memos)
         self.document_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
@@ -1488,6 +1554,10 @@ class MainWindow(QMainWindow):
         self.action_quotation_memos.setEnabled(readable and active_quotation is not None)
         self.action_quotation_comment.setEnabled(free and is_open and active_quotation is not None)
         self.memos_panel.set_project_state(project_open=is_open, busy=self._closing or self.change_pending)
+        # Stage A10.3: full-corpus search tab
+        self.action_show_search.setEnabled(not self._closing)
+        self.search_menu_button.setEnabled(not self._closing)
+        self.search_panel.set_project_state(project_open=is_open, closing=self._closing)
 
     def show_document_tab(self) -> None:
         """Activate the document viewer tab in the centre tab host (Stage A9.6)."""
@@ -1518,6 +1588,13 @@ class MainWindow(QMainWindow):
         if focus_widget and self.memos_panel.isVisible():
             self.memos_panel.focus_default()
 
+    def show_search_tab(self, *, focus_query: bool = False) -> None:
+        """Activate the single non-closable Search central tab at index 3 (Stage A10.3; Ctrl+Shift+F / Ctrl+F)."""
+        assert self.center_tabs.indexOf(self.search_panel) == 3
+        self.center_tabs.setCurrentWidget(self.search_panel)
+        if focus_query and self.search_panel.isVisible():
+            self.search_panel.focus_query()
+
     def is_retrieval_tab_active(self) -> bool:
         """Whether the single coded-quotation retrieval tab is currently active."""
         return self.center_tabs.currentWidget() is self.retrieval_panel
@@ -1525,6 +1602,10 @@ class MainWindow(QMainWindow):
     def is_memos_tab_active(self) -> bool:
         """Whether the central Memos tab (index 2) is currently active."""
         return self.center_tabs.currentWidget() is self.memos_panel
+
+    def is_search_tab_active(self) -> bool:
+        """Whether the central Search tab (index 3) is currently active."""
+        return self.center_tabs.currentWidget() is self.search_panel
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -1610,6 +1691,7 @@ class MainWindow(QMainWindow):
         self._reload_groups()
         self._reload_attributes()
         self._memos_loaded_once = False
+        self._reset_search(project_open=True)
 
     def close_project(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -1637,6 +1719,7 @@ class MainWindow(QMainWindow):
         self.coded_counts.show_counts("")
         self._document_names = {}
         self._target = None
+        self._reset_search(project_open=False)
         self._reset_filter()  # criteria, options and results go with the project; replies on their way are obsolete
         self._reset_retrieval_filter()  # the same for the retrieval filter and its options
         for widget in (self.documents, self.document_quotations, self.coded_quotations):
@@ -1706,6 +1789,9 @@ class MainWindow(QMainWindow):
     def _document_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         if self._target is not None and (current is None or current.data(ID_ROLE) != self._target[0]):
             self._target = None  # the user chose another document: an earlier navigation request is abandoned
+        if self._range_target is not None and (current is None or current.data(ID_ROLE) != self._range_target[0]):
+            self._range_target = None  # the user chose another document: an earlier search jump is abandoned
+        self._search_highlight = None
         self._binding = None  # any earlier selection is stale from now on
         self._document_request = None
         self._quotations = {}
@@ -1737,6 +1823,7 @@ class MainWindow(QMainWindow):
             self._show("warning", messages.DISPLAY_PROBLEM)
         self._fill_document_quotations(value.quotations)
         self._apply_target()
+        self._apply_range_target()
         return True
 
     def _fill_document_quotations(self, quotations: object, select: QuotationId | None = None) -> None:
@@ -2027,6 +2114,24 @@ class MainWindow(QMainWindow):
         except PositionError, InvalidRangeError:
             return None
 
+    def _displayed_anchor_range(self, document_id: DocumentId, anchor: CpRange) -> U16Range | None:
+        """The widget range of an exact verified ``CpRange`` anchor, or ``None`` if it cannot be shown faithfully."""
+        binding = self._binding
+        if binding is None or not binding.faithful or not binding.is_current(self.text_view):
+            return None
+        if (
+            document_id != binding.document_id
+            or anchor.revision_id != binding.revision_id
+            or anchor.text_sha256 != binding.text_sha256
+        ):
+            return None
+        if self.text_view.document().characterCount() - 1 != binding.position_map.u16_length:
+            return None
+        try:
+            return binding.position_map.range_to_u16(anchor)
+        except PositionError, InvalidRangeError:
+            return None
+
     def _render_highlights(self) -> None:
         selected = self._selected_id(self.document_quotations)
         ordered = sorted(self._quotations.values(), key=lambda v: v.quotation_id == selected)  # selected last
@@ -2044,6 +2149,18 @@ class MainWindow(QMainWindow):
             extra.cursor = cursor
             extra.format = text_format
             selections.append(extra)
+        if self._search_highlight is not None:
+            search_shown = self._displayed_anchor_range(*self._search_highlight)
+            if search_shown is not None:
+                cursor = QTextCursor(self.text_view.document())
+                cursor.setPosition(search_shown.start)
+                cursor.setPosition(search_shown.end, QTextCursor.MoveMode.KeepAnchor)
+                text_format = QTextCharFormat()
+                text_format.setBackground(HIGHLIGHT_SEARCH)
+                extra = QTextEdit.ExtraSelection()
+                extra.cursor = cursor
+                extra.format = text_format
+                selections.append(extra)
         self.text_view.setExtraSelections(selections)
 
     def _quotation_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
@@ -2716,6 +2833,7 @@ class MainWindow(QMainWindow):
         the shown results are no longer authoritative. With no active filter, an outstanding first chooser gets fresh
         options. An open first chooser refreshes only if its stale selection is applied. Called by success handlers."""
         self._retrieval_options = None
+        self._search_inputs_changed()
         if not self._project_open or self._closing:
             return
         if self._retrieval_filter.is_empty:
@@ -3538,6 +3656,8 @@ class MainWindow(QMainWindow):
             self._show("refusal", messages.DOCUMENT_NOT_LISTED)
             return
         self.show_document_tab()
+        self._range_target = None
+        self._search_highlight = None
         self._target = (document_id, quotation_id)  # replaces any earlier, still unfinished navigation
         if self.documents.currentRow() != row:
             self.documents.setCurrentRow(row)  # loads the document; _document_loaded applies the target
@@ -4774,6 +4894,297 @@ class MainWindow(QMainWindow):
         )
         if self._project_open and not self._closing and error.code == "REFERENCE_NOT_FOUND":
             self._refresh_codings(view.document_id, view.quotation_id)
+
+    # --- full-corpus search, KWIC, scope filter and jump-to-offset (Stage A10.3) ------------------------------------
+
+    def _reset_search(self, *, project_open: bool) -> None:
+        """Reset all search state and invalidate any in-flight search or scope-options replies."""
+        self._search_seq += 1
+        self._search_options_seq += 1
+        self._search_criteria = EMPTY_RETRIEVAL_FILTER
+        self._search_results = None
+        self._search_loaded_hits = []
+        self._search_active_query = None
+        self._search_active_criteria = EMPTY_RETRIEVAL_FILTER
+        self._search_options = None
+        self._search_scope_dialog_open = False
+        self._search_scope_dialog_wanted = False
+        self._search_highlight = None
+        self._range_target = None
+        self.search_panel.reset(project_open=project_open)
+
+    def _sync_search_scope_ui(self) -> None:
+        criteria = self._search_criteria
+        active = not criteria.is_empty
+        summary = (
+            messages.search_scope_summary_text(
+                len(criteria.document_ids), len(criteria.documents.group_ids), len(criteria.documents.conditions)
+            )
+            if active
+            else ""
+        )
+        self.search_panel.set_scope_active(active, summary)
+
+    def run_search(self) -> None:
+        """Validate the current search inputs inline and submit ``LoadSearchResults`` off the GUI thread."""
+        if self._closing or not self._project_open:
+            return
+        raw_text, ignore_case, ignore_diacritics, whole_word = self.search_panel.current_query_spec()
+        try:
+            query = SearchQuery(
+                raw_text,
+                ignore_case=ignore_case,
+                ignore_diacritics=ignore_diacritics,
+                whole_word=whole_word,
+            )
+            fold_query_text(query.text, ignore_case=query.ignore_case, ignore_diacritics=query.ignore_diacritics)
+        except ValidationError as exc:
+            reason = str(exc.detail.get("reason", ""))
+            msg = messages.search_query_reason_text(reason)
+            self._search_seq += 1
+            self._search_results = None
+            self._search_loaded_hits = []
+            self._search_active_query = None
+            self.search_panel.show_error(msg)
+            self._show("refusal", msg)
+            return
+        self._submit_search(query, self._search_criteria, offset=0, append=False)
+
+    def load_more_search_results(self) -> None:
+        """Fetch the next page of KWIC hits for the active search query and append them under ``_search_seq``."""
+        if self._closing or not self._project_open:
+            return
+        if self._search_results is None or not self._search_results.truncated or self._search_active_query is None:
+            return
+        self._submit_search(
+            self._search_active_query,
+            self._search_active_criteria,
+            offset=len(self._search_loaded_hits),
+            append=True,
+        )
+
+    def _submit_search(self, query: SearchQuery, criteria: RetrievalFilter, *, offset: int, append: bool) -> None:
+        self._search_seq += 1
+        seq = self._search_seq
+        generation = self._generation
+        self._search_active_query = query
+        self._search_active_criteria = criteria
+        if not append:
+            self._search_results = None
+            self._search_loaded_hits = []
+        self.search_panel.show_loading(append=append)
+        self._submit(
+            LoadSearchResults(query, criteria, limit=DEFAULT_SEARCH_LIMIT, offset=offset),
+            lambda value: self._search_loaded(seq, generation, query, criteria, offset, append, value),
+            lambda error: self._search_failed(seq, generation, append, error),
+        )
+
+    def _search_loaded(
+        self,
+        seq: int,
+        generation: int,
+        query: SearchQuery,
+        criteria: RetrievalFilter,
+        offset: int,
+        append: bool,
+        value: object,
+    ) -> bool:
+        if seq != self._search_seq or generation != self._generation or not self._project_open or self._closing:
+            return False
+        assert isinstance(value, SearchResults)
+        if value.query != query or value.criteria != criteria or value.offset != offset:
+            return False
+        self._search_results = value
+        if append:
+            self._search_loaded_hits.extend(value.hits)
+        else:
+            self._search_loaded_hits = list(value.hits)
+        self.search_panel.show_results(value, append=append)
+        return True
+
+    def _search_failed(self, seq: int, generation: int, append: bool, error: ErrorInfo) -> bool:
+        if seq != self._search_seq or generation != self._generation or not self._project_open or self._closing:
+            return False
+        msg = messages.search_error_text(error, error.reason, entity=error.entity, field=error.field)
+        if not append:
+            self._search_results = None
+            self._search_loaded_hits = []
+        self.search_panel.show_error(msg, keep_results=append)
+        self._show("error" if error.category == "internal" or error.integrity else "refusal", msg)
+        return True
+
+    def clear_search(self) -> None:
+        """Clear the query text and results, invalidating any in-flight search request."""
+        if self._closing or not self._project_open:
+            return
+        self._search_seq += 1
+        self._search_results = None
+        self._search_loaded_hits = []
+        self._search_active_query = None
+        self.search_panel.clear_results()
+        self.search_panel.focus_query()
+
+    def open_search_scope_dialog(self) -> None:
+        """Load fresh ``RetrievalFilterOptions`` and open ``RetrievalFilterDialog`` for the search scope."""
+        if self._closing or not self._project_open or self._search_scope_dialog_open:
+            return
+        invoker = QApplication.focusWidget()
+        self._search_scope_dialog_wanted = True
+        self._request_search_options(invoker)
+
+    def clear_search_scope(self) -> None:
+        """Remove the session-only search scope filter without touching other panels' filters."""
+        if self._closing or not self._project_open or self._search_criteria.is_empty:
+            return
+        self._search_options_seq += 1
+        self._search_criteria = EMPTY_RETRIEVAL_FILTER
+        self._sync_search_scope_ui()
+        if self._search_active_query is not None:
+            self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+
+    def _search_inputs_changed(self) -> None:
+        """Reconcile an active search scope after document/group/attribute mutations (zero work when scope is empty)."""
+        self._search_options = None
+        if not self._project_open or self._closing:
+            return
+        if self._search_criteria.is_empty and not self._search_scope_dialog_wanted:
+            return
+        if not self._search_scope_dialog_open:
+            self._request_search_options(None)
+
+    def _request_search_options(self, invoker: QWidget | None) -> None:
+        self._search_options_seq += 1
+        seq = self._search_options_seq
+        generation = self._generation
+        self._submit(
+            LoadRetrievalFilterOptions(),
+            lambda value: self._search_options_loaded(seq, generation, invoker, value),
+            lambda error: self._search_options_failed(seq, generation, error),
+        )
+
+    def _search_options_loaded(self, seq: int, generation: int, invoker: QWidget | None, value: object) -> bool:
+        if seq != self._search_options_seq or generation != self._generation or not self._project_open or self._closing:
+            return False
+        assert isinstance(value, RetrievalFilterOptions)
+        self._search_options = value
+        reconciled = False
+        if not self._search_criteria.is_empty:
+            pruned = self._search_criteria.restricted_to(
+                value.document_ids, value.filters.group_ids, value.filters.attribute_ids
+            )
+            if pruned != self._search_criteria:
+                self._search_criteria = pruned
+                self._sync_search_scope_ui()
+                notice = (
+                    messages.SEARCH_SCOPE_RECONCILED_EMPTIED
+                    if pruned.is_empty
+                    else messages.SEARCH_SCOPE_RECONCILED_UPDATED
+                )
+                current = self.banner.text() if self.banner_kind in ("info", "none") else ""
+                self._show("info", f"{current} {notice}".strip())
+                reconciled = True
+        if self._search_scope_dialog_wanted:
+            self._search_scope_dialog_wanted = False
+            self._choose_search_scope(value, invoker)
+            return True
+        if self._search_active_query is not None and (reconciled or not self._search_criteria.is_empty):
+            self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+        return True
+
+    def _search_options_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if seq != self._search_options_seq or generation != self._generation:
+            return False
+        self._search_scope_dialog_wanted = False
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.search_error_text(error, error.reason, entity=error.entity, field=error.field),
+        )
+        return True
+
+    def _choose_search_scope(self, options: RetrievalFilterOptions, invoker: QWidget | None) -> None:
+        generation = self._generation
+        target_focus = invoker if invoker is not None else self.search_panel.scope_button
+        self._search_scope_dialog_open = True
+        try:
+            chosen = self.prompts.choose_retrieval_filter(self, options, self._search_criteria)
+        finally:
+            self._search_scope_dialog_open = False
+        self._restore_focus_widget(target_focus)
+        if self._closing or not self._project_open or generation != self._generation:
+            return
+        if chosen is None:
+            if self._search_options is not options and not self._search_criteria.is_empty:
+                self._request_search_options(None)
+            return
+        if chosen != self._search_criteria:
+            self._search_criteria = chosen
+            self._sync_search_scope_ui()
+            if self._search_options is not options and not chosen.is_empty:
+                self._request_search_options(None)
+            elif self._search_active_query is not None:
+                self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+
+    def _navigate_to_search_hit(self, hit: object) -> None:
+        """Jump from a KWIC ``SearchHit`` to its exact verified ``CpRange`` in the Documento tab."""
+        if self._closing or not self._project_open or not isinstance(hit, SearchHit):
+            return
+        row = next(
+            (r for r in range(self.documents.count()) if self.documents.item(r).data(ID_ROLE) == hit.document_id),
+            None,
+        )
+        if row is None:
+            self._show("refusal", messages.DOCUMENT_NOT_LISTED)
+            return
+        self._target = None
+        self._range_target = (hit.document_id, hit.anchor)
+        self.show_document_tab()
+        if self.documents.currentRow() != row:
+            self.documents.setCurrentRow(row)
+            return
+        binding = self._binding
+        if binding is not None and binding.document_id == hit.document_id and binding.is_current(self.text_view):
+            self._apply_range_target()
+        elif self._document_request is None or self._document_request not in self._pending:
+            self._document_selected(self.documents.item(row), None)
+
+    def _apply_range_target(self) -> None:
+        """Verify and select ``self._range_target`` in ``self.text_view`` (fail-closed on any revision mismatch)."""
+        target, binding = self._range_target, self._binding
+        if target is None or binding is None or binding.document_id != target[0]:
+            return
+        self._range_target = None
+        document_id, anchor = target
+        if (
+            not binding.faithful
+            or not binding.is_current(self.text_view)
+            or binding.revision_id != anchor.revision_id
+            or binding.text_sha256 != anchor.text_sha256
+            or self.text_view.document().characterCount() - 1 != binding.position_map.u16_length
+        ):
+            self._search_highlight = None
+            self._render_highlights()
+            self._show("warning", messages.SEARCH_HIT_STALE)
+            return
+        try:
+            shown = binding.position_map.range_to_u16(anchor)
+        except PositionError, InvalidRangeError:
+            self._search_highlight = None
+            self._render_highlights()
+            self._show("warning", messages.SEARCH_HIT_STALE)
+            return
+        cursor = self.text_view.textCursor()
+        cursor.setPosition(shown.end)
+        self.text_view.setTextCursor(cursor)
+        self.text_view.ensureCursorVisible()
+        cursor.setPosition(shown.start)
+        self.text_view.setTextCursor(cursor)
+        self.text_view.ensureCursorVisible()
+        cursor.setPosition(shown.start)
+        cursor.setPosition(shown.end, QTextCursor.MoveMode.KeepAnchor)
+        self.text_view.setTextCursor(cursor)
+        self._search_highlight = (document_id, anchor)
+        self._render_highlights()
+        self.text_view.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # --- shutdown ----------------------------------------------------------------------------------------------------
 

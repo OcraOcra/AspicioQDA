@@ -163,6 +163,7 @@ BUSY: Final = {
     "LinkMemo": "Vinculando evidencia al memo\u2026",
     "UnlinkMemo": "Desvinculando evidencia (con copia de seguridad previa)\u2026",
     "EditQuotationComment": "Guardando el comentario de la cita\u2026",
+    "LoadSearchResults": "Buscando en documentos\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -1544,4 +1545,118 @@ def quotation_comment_error_text(
             f"el comentario de la cita no se modific\u00f3. ({error.code})"
         )
     detail = CODES.get(error.code, "No se pudo guardar el comentario de la cita.")
+    return f"{detail} ({error.code})"
+
+
+# --- full-corpus search and KWIC (Stage A10.3) ----------------------------------------------------------------------
+
+SEARCH_TAB_TITLE: Final = "B\u00fasqueda"
+SEARCH_MENU_ITEM: Final = "Buscar en documentos\u2026"
+SEARCH_TIP: Final = "Abrir la pesta\u00f1a de b\u00fasqueda (Ctrl+Shift+F)"
+SEARCH_QUERY_PLACEHOLDER: Final = "Escriba el texto que desea buscar\u2026"
+SEARCH_QUERY_ACCESSIBLE: Final = "Texto a buscar"
+SEARCH_SUBMIT: Final = "Buscar"
+SEARCH_CLEAR: Final = "Limpiar"
+SEARCH_SCOPE: Final = "Alcance"
+SEARCH_SCOPE_CHOOSE: Final = "Alcance\u2026"
+SEARCH_SCOPE_CLEAR: Final = "Quitar alcance"
+SEARCH_SCOPE_HINT: Final = (
+    "Limitar la b\u00fasqueda por documento, grupo o atributo. El alcance solo vale para esta sesi\u00f3n."
+)
+SEARCH_IGNORE_DIACRITICS: Final = "Ignorar tildes"
+SEARCH_CASE_SENSITIVE: Final = "Distinguir may\u00fasculas"
+SEARCH_WHOLE_WORD: Final = "Palabra completa"
+SEARCH_GO_TO_TEXT: Final = "Ir al texto"
+SEARCH_LOAD_MORE: Final = "Cargar m\u00e1s\u2026"
+SEARCH_RESULTS_ACCESSIBLE: Final = "Resultados de b\u00fasqueda"
+SEARCH_COLUMNS: Final = (
+    "Documento",
+    "Contexto izquierdo",
+    "Coincidencia",
+    "Contexto derecho",
+    "Posici\u00f3n",
+)
+SEARCH_HIT_STALE: Final = "Esta coincidencia ya no coincide con el documento mostrado. Vuelva a buscar."
+SEARCH_EMPTY_NO_PROJECT: Final = "Abra un proyecto para buscar en los documentos."
+SEARCH_EMPTY_PROMPT: Final = "Escriba un t\u00e9rmino y pulse Buscar."
+SEARCH_NO_HITS: Final = "No se encontraron coincidencias."
+SEARCH_LOADING: Final = "Buscando en documentos\u2026"
+SEARCH_SCOPE_ACTIVE_PREFIX: Final = "Alcance activo"
+SEARCH_SCOPE_RECONCILED_UPDATED: Final = "Se quitaron criterios inexistentes del alcance de b\u00fasqueda."
+SEARCH_SCOPE_RECONCILED_EMPTIED: Final = (
+    "El alcance de b\u00fasqueda ten\u00eda criterios que ya no existen y se restableci\u00f3 a todos los documentos."
+)
+
+#: Content-free Spanish validation reasons for search queries (never repeat the user's query text).
+SEARCH_QUERY_REASONS: Final = {
+    "empty": "Escriba un t\u00e9rmino para buscar.",
+    "blank": "La b\u00fasqueda no puede estar formada solo por espacios.",
+    "too_long": "El t\u00e9rmino de b\u00fasqueda es demasiado largo (m\u00e1ximo 500 caracteres).",
+    "nul_character": "El t\u00e9rmino de b\u00fasqueda no puede contener el car\u00e1cter nulo (U+0000).",
+    "lone_surrogate": "El t\u00e9rmino de b\u00fasqueda contiene un car\u00e1cter Unicode no v\u00e1lido.",
+    "not_text": "El t\u00e9rmino de b\u00fasqueda no es v\u00e1lido.",
+    "folds_empty": (
+        "El t\u00e9rmino solo contiene marcas diacr\u00edticas que se ignoran con esta opci\u00f3n. "
+        "Desmarque \u00abIgnorar tildes\u00bb o escriba letras."
+    ),
+}
+
+
+def search_query_reason_text(reason: str) -> str:
+    """Content-free Spanish explanation for an invalid search query (never repeats user input)."""
+    return SEARCH_QUERY_REASONS.get(reason, "El t\u00e9rmino de b\u00fasqueda no es v\u00e1lido.")
+
+
+def search_scope_summary_text(documents: int, groups: int, attributes: int) -> str:
+    """Content-free count summary of the active search scope (empty when unrestricted)."""
+    if not (documents or groups or attributes):
+        return ""
+    return f"{SEARCH_SCOPE_ACTIVE_PREFIX}: {retrieval_filter_description(documents, groups, attributes)}"
+
+
+def search_summary_text(
+    shown_hits: int,
+    total_hits: int,
+    documents_with_hits: int,
+    documents_searched: int,
+    documents_total: int,
+    *,
+    truncated: bool,
+    scoped: bool,
+) -> str:
+    """Content-free summary of search results (counts only; never includes query text or corpus content)."""
+    if total_hits == 0:
+        if scoped:
+            return f"0 coincidencias \u00b7 Alcance: {documents_searched} de {documents_total} docs."
+        return f"0 coincidencias ({_count(documents_searched, 'documento', 'documentos')})"
+    if truncated or shown_hits < total_hits:
+        hits_part = f"Mostrando {shown_hits} de {_count(total_hits, 'coincidencia', 'coincidencias')}"
+    else:
+        hits_part = _count(total_hits, "coincidencia", "coincidencias")
+    docs_part = f"en {_count(documents_with_hits, 'documento', 'documentos')}"
+    if scoped:
+        return f"{hits_part} {docs_part} \u00b7 Alcance: {documents_searched} de {documents_total} docs."
+    return f"{hits_part} {docs_part} (de {documents_searched})"
+
+
+def search_error_text(
+    error: ContextErrorLike,
+    reason: str | None,
+    *,
+    entity: str | None = None,
+    field: str | None = None,
+) -> str:
+    """Content-free Spanish explanation for a refused or failed search query."""
+    if error.category == "internal":
+        return f"Error interno inesperado al buscar en los documentos. ({error.code})"
+    if error.integrity:
+        return f"{CONTEXT_INTEGRITY} ({error.code})"
+    if field == "query" and reason is not None and reason in SEARCH_QUERY_REASONS:
+        return f"{search_query_reason_text(reason)} ({error.code})"
+    if error.code == "REFERENCE_NOT_FOUND":
+        return (
+            "El alcance de b\u00fasqueda usa un documento, grupo o atributo que ya no existe. "
+            f"Revise o quite el alcance. ({error.code})"
+        )
+    detail = CODES.get(error.code, "No se pudo completar la b\u00fasqueda.")
     return f"{detail} ({error.code})"
