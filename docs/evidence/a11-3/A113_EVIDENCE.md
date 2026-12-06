@@ -1,6 +1,6 @@
 # AspicioQDA Increment A11.3 Evidence Record
 
-Status: **Implemented and verified — uncommitted on `OcraOcra/a11-3` awaiting independent audit and owner acceptance.**
+Status: **ACCEPTED WITH EXPLICIT LIMITATIONS — accepted and closed locally on `OcraOcra/a11-3` (implementation commit `884f088`; independently audited clean by `Aspicio-Auditor`: `APPROVE`, 0 blocking findings, 0 observations; formally accepted by owner on 2026-12-06 after `6/6 PASS` manual native Windows desktop QA).**
 
 ## 1. Baseline and Workspace Verification
 
@@ -138,3 +138,27 @@ New untracked files (4):
 - `src/aspicioqda/ui/comparison_panel.py`
 - `tests/ui/test_ui_a113_comparison.py`
 - `docs/evidence/a11-3/A113_EVIDENCE.md`
+
+## 5. Known Limitations and Out-of-Scope Items
+
+- **Assistive technology & display scaling:** Automated offscreen and native Windows tests cover keyboard shortcuts (`Ctrl+Shift+R`, `Enter`, `Alt+Enter`/`Alt+Return`), deterministic loop-free tab traversal across slice cards, accessible names/descriptions, `A9.3c.3.2` modal focus restoration, and native Windows minimum geometry (`479 x 545` across all 5 central tabs). Live manual screen-reader checks (Narrator/NVDA), high-contrast themes, and 200% DPI scaling remain carried forward to cross-cutting `A13`/`A14` verification.
+- **Comparative export:** Deferred to `A12` / Milestone `M6`.
+- **Candidate-quotation loading cost & pure slice scope (`D3`/`D4`):** Identical to `app/retrieval.py` (`A9.1d`), `retrieve_comparative_in` loads candidate quotations for the selected code(s) before keeping the union across slices (constant SQL across `K = 2..20`; empirical median ~238–266 ms across 20 overlapping groups / 13,764 slice-sum quotations on the 300-document dispersed world; see `A112_EVIDENCE.md` §3.2). Pure slice comparison intentionally excludes nested `RetrievalFilter` (`D3`) and synthetic `"Sin grupo"` (`D4`).
+- **Host Win32 clipboard lock during automated whole-directory native `tests/ui`:** The single failure in §3.4 (`tests/ui/test_ui_a93c2b3_expanded_context.py::test_the_text_has_the_focus_and_the_keyboard_reads_selects_and_copies_it`) was caused by host OS `OpenClipboard(0)` `ERROR_ACCESS_DENIED` (`GetLastError() == 5`), passed offscreen in `tools/check.py` (`3729 passed`), and interactive clipboard copy inside modal `ContextDialog` was verified cleanly during the owner's `6/6 PASS` manual desktop QA (§6).
+- **Documentation synchronization:** Synchronizing status notes in `MVP_SCOPE.md`, `UX_WORKFLOWS.md`, `ARCHITECTURE.md`, and `ROADMAP.md` remains a separate authorized documentation follow-up (`PROJECT_HANDOFF.md` is updated in this closeout commit).
+
+## 6. Independent Audit and Formal Owner Acceptance (2026-12-06)
+
+- **Independent read-only audit (`Aspicio-Auditor`):** **`Verdict: APPROVE (0 blocking findings, 0 observations)`** on `A11.3`, following **`APPROVE`** on `A11.1` (`edf764a`) and `A11.2` (`a33ccc3`).
+- **Local linear commit stack on `OcraOcra/a11-3` descending from `be30c23` (A10 closeout):**
+  - `edf764a` (`edf764a2150d920cae26b48af7e95177dc63b25d`) — `A11.1`: pure domain comparative model and canonical validation (`feat(domain): add pure comparative retrieval model and canonical validation (A11.1)`).
+  - `a33ccc3` (`a33ccc372cf1fe9b2567a15ceb806712d3955772`) — `A11.2`: single-read app comparative retrieval service, independent SQL oracle, and `@pytest.mark.large` verification (`feat(app): add single-read comparative retrieval service, SQL oracle, and large-project tests (A11.2)`).
+  - `884f088` (`884f08862b6f21d7b71733d040fa914e968505bc`) — `A11.3`: comparative UI (`ComparisonDialog`, `ComparisonPanel`, central `Comparación` tab, decoupled modal `ContextDialog`), native Windows verification, and evidence (`feat(ui): add comparative retrieval tab, dialog, panel, and native Windows verification (A11.3)`).
+- **Owner manual native Windows desktop QA (2026-12-06, `.venv\Scripts\python.exe -I -m aspicioqda.ui`):** **`6/6 PASS`**:
+  1. Central **`Comparación`** tab (index `4`, non-closable), `Ctrl+Shift+R`, compact **`Comparar`** button on `memos_bar`, **`Comparar código…`** on `Códigos` context menu, and compact `479x545` minimum window geometry.
+  2. **`Grupos de documentos`** and **`Atributo`** axes with explicit **`Sin valor`** (`AttributeSliceSpec(None)`), subcodes toggle, no synthetic `"Sin grupo"`, and `2..20` slice bounds.
+  3. Instant in-memory toggling between **`Lado a lado`** and **`Uno tras otro`** without re-querying.
+  4. Explicit multi-group overlap notice without silent deduplication.
+  5. Exact ID-based quotation jump and modal **`ContextDialog`** with interactive clipboard copy verified cleanly and modal focus restoration back to the card.
+  6. Live reconciliation/invalidation on renaming/deleting groups, attributes, or codes (clean clear with zero unfiltered fallback when `< 2` slices remain or target code/attribute is missing) and clean close/reopen reset.
+- **Formal acceptance decision:** On 2026-12-06, the owner formally accepted increment `A11.3` and closed **Milestone `A11` (Comparative retrieval)** — completing **ROADMAP M5** alongside closed `A9` and completed `A10` — with the explicit limitations recorded in §5, authorizing a single local closeout commit on `OcraOcra/a11-3` updating `docs/evidence/a11-3/A113_EVIDENCE.md` and `docs/development/PROJECT_HANDOFF.md` (local-only; no `git push` or remote pull request).
