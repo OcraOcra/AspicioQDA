@@ -47,6 +47,7 @@ from aspicioqda.app.commands import (
     move_code,
     remove_coding,
 )
+from aspicioqda.app.comparative import ComparativeRetrieval, retrieve_comparative
 from aspicioqda.app.context import QuotationContext, quotation_context
 from aspicioqda.app.document_filters import document_filter_options, filter_documents
 from aspicioqda.app.groups import (
@@ -109,6 +110,7 @@ from aspicioqda.app.session import (
     SessionRefused,
 )
 from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.comparative import ComparativeQuery
 from aspicioqda.domain.document_filter import DocumentFilter
 from aspicioqda.domain.errors import AppError, ErrorCode, IntegrityError, InternalError
 from aspicioqda.domain.ids import (
@@ -495,6 +497,13 @@ class LoadSearchResults:
     offset: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class LoadComparativeRetrieval:
+    """Comparative retrieval of one code across ordered group or attribute slices (Stage A11.3); a read."""
+
+    query: ComparativeQuery
+
+
 type Request = (
     CreateProject
     | OpenProject
@@ -547,6 +556,7 @@ type Request = (
     | UnlinkMemo
     | EditQuotationComment
     | LoadSearchResults
+    | LoadComparativeRetrieval
 )
 
 # --- results ------------------------------------------------------------------------------------------------------
@@ -629,6 +639,7 @@ _DETAIL_TOKEN_REQUESTS: Final = (
     UnlinkMemo,
     EditQuotationComment,
     LoadSearchResults,
+    LoadComparativeRetrieval,
 )
 
 
@@ -989,6 +1000,9 @@ class SessionWorker(QThread):
                     offset=request.offset,
                 )
                 return search_results
+            case LoadComparativeRetrieval():
+                comparative: ComparativeRetrieval = retrieve_comparative(self._require(), request.query)
+                return comparative
 
 
 def _reason(exc: AppError) -> str | None:

@@ -215,7 +215,7 @@ def test_centre_tab_host_places_single_retrieval_tab_alongside_document_viewer(
     assert inner.indexOf(window.center_tabs) == 1
     assert inner.indexOf(window.right_panel) == 2
     assert not window.center_tabs.tabsClosable()
-    assert window.center_tabs.count() == 4
+    assert window.center_tabs.count() == 5
     assert window.center_tabs.widget(0) is window.text_view
     assert window.center_tabs.tabText(0) == messages.DOCUMENT_TAB_TITLE
     assert window.center_tabs.widget(1) is window.retrieval_panel
@@ -224,6 +224,8 @@ def test_centre_tab_host_places_single_retrieval_tab_alongside_document_viewer(
     assert window.center_tabs.tabText(2) == messages.MEMOS_TAB_TITLE
     assert window.center_tabs.widget(3) is window.search_panel
     assert window.center_tabs.tabText(3) == messages.SEARCH_TAB_TITLE
+    assert window.center_tabs.widget(4) is window.comparison_panel
+    assert window.center_tabs.tabText(4) == messages.COMPARISON_TAB_TITLE
     assert window.center_tabs.currentWidget() is window.text_view
     assert not window.is_retrieval_tab_active()
 
@@ -255,9 +257,10 @@ def test_single_retrieval_tab_enforced_across_activations_and_strict_latest_wins
         item = window.codes.currentItem()
         assert item is not None
         window.codes.itemActivated.emit(item, 0)
-        assert window.center_tabs.count() == 4
+        assert window.center_tabs.count() == 5
         assert window.center_tabs.indexOf(window.retrieval_panel) == 1
         assert window.center_tabs.indexOf(window.search_panel) == 3
+        assert window.center_tabs.indexOf(window.comparison_panel) == 4
         assert len(window.findChildren(QListWidget, "codedQuotations")) == 1
         assert window.is_retrieval_tab_active()
 
@@ -284,8 +287,9 @@ def test_single_retrieval_tab_enforced_across_activations_and_strict_latest_wins
 
     window.action_close.trigger()
     wait(lambda: window.idle and not window._project_open)
-    assert window.center_tabs.count() == 4
+    assert window.center_tabs.count() == 5
     assert window.center_tabs.widget(3) is window.search_panel
+    assert window.center_tabs.widget(4) is window.comparison_panel
     assert window.center_tabs.currentWidget() is window.text_view
 
 

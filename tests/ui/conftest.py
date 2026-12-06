@@ -26,11 +26,12 @@ from PySide6.QtWidgets import QApplication, QWidget
 from aspicioqda.app.attributes import AttributeValueRow
 from aspicioqda.app.document_filters import DocumentFilterOptions
 from aspicioqda.app.memos import MemoSummary, MemoTarget
-from aspicioqda.app.queries import QuotationView
+from aspicioqda.app.queries import CodeNode, QuotationView
 from aspicioqda.app.retrieval import RetrievalFilterOptions
 from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.comparative import ComparativeQuery
 from aspicioqda.domain.document_filter import DocumentFilter
-from aspicioqda.domain.ids import AttributeId
+from aspicioqda.domain.ids import AttributeId, CodeId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.ui.main_window import MainWindow
@@ -118,6 +119,12 @@ class FakePrompts:
     quotation_comment_edits: list[str | None] = field(default_factory=list)
     quotation_comment_shown: list[QuotationView] = field(default_factory=list)
     quotation_comment_hook: Callable[[], None] | None = None
+    #: Stage A11.3: scripted answers and recordings for comparative retrieval configuration.
+    comparison_choices: list[ComparativeQuery | None] = field(default_factory=list)
+    comparison_offered: list[
+        tuple[tuple[CodeNode, ...], DocumentFilterOptions, ComparativeQuery | None, CodeId | None]
+    ] = field(default_factory=list)
+    comparison_hook: Callable[[], None] | None = None
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -244,6 +251,19 @@ class FakePrompts:
         if self.quotation_comment_hook is not None:
             self.quotation_comment_hook()
         return self.quotation_comment_edits.pop(0) if self.quotation_comment_edits else None
+
+    def configure_comparison(
+        self,
+        parent: QWidget,
+        codes: tuple[CodeNode, ...],
+        options: DocumentFilterOptions,
+        current: ComparativeQuery | None,
+        preselected_code_id: CodeId | None,
+    ) -> ComparativeQuery | None:
+        self.comparison_offered.append((codes, options, current, preselected_code_id))
+        if self.comparison_hook is not None:
+            self.comparison_hook()
+        return self.comparison_choices.pop(0) if self.comparison_choices else None
 
 
 def wait_until(app: QApplication, predicate: Callable[[], bool], timeout: float = 30.0) -> None:

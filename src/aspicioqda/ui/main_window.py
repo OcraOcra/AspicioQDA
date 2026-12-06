@@ -190,6 +190,7 @@ from aspicioqda.app.commands import (
     QuotationCommentChange,
     QuotationReport,
 )
+from aspicioqda.app.comparative import ComparativeRetrieval
 from aspicioqda.app.context import QuotationContext
 from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, ambiguous_values, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
@@ -214,6 +215,12 @@ from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCo
 from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
 from aspicioqda.app.search import SearchHit, SearchResults
 from aspicioqda.domain.attribute_values import AttributeType
+from aspicioqda.domain.comparative import (
+    AttributeComparison,
+    ComparativeQuery,
+    GroupComparison,
+    check_comparative_values,
+)
 from aspicioqda.domain.document_filter import EMPTY_FILTER, DocumentFilter
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, AuthorId, CodeId, DocumentGroupId, DocumentId, MemoId, QuotationId
@@ -228,6 +235,8 @@ from aspicioqda.text.search import fold_query_text
 from aspicioqda.ui import messages
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
+from aspicioqda.ui.comparison_dialog import ComparisonDialog
+from aspicioqda.ui.comparison_panel import ComparisonPanel
 from aspicioqda.ui.context_dialog import ContextDialog
 from aspicioqda.ui.context_preview import ContextPreview, ContextPreviewState
 from aspicioqda.ui.document_list import DocumentList
@@ -278,6 +287,7 @@ from aspicioqda.ui.worker import (
     LoadAuthors,
     LoadCodeRetrieval,
     LoadCodes,
+    LoadComparativeRetrieval,
     LoadDocument,
     LoadDocumentAttributes,
     LoadDocuments,
@@ -631,6 +641,17 @@ class Prompts(Protocol):
         """Verbatim short comment edited for ``view`` ("Comentario de la cita"), or ``None`` to cancel."""
         ...
 
+    def configure_comparison(
+        self,
+        parent: QWidget,
+        codes: tuple[CodeNode, ...],
+        options: DocumentFilterOptions,
+        current: ComparativeQuery | None,
+        preselected_code_id: CodeId | None,
+    ) -> ComparativeQuery | None:
+        """Configure a comparative retrieval query (Stage A11.3), or ``None`` to cancel."""
+        ...
+
 
 class QtPrompts:
     """The real dialogs."""
@@ -818,6 +839,23 @@ class QtPrompts:
     def edit_quotation_comment(self, parent: QWidget, view: QuotationView) -> str | None:
         dialog = QuotationCommentDialog(parent, view)
         return dialog.comment_text() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def configure_comparison(
+        self,
+        parent: QWidget,
+        codes: tuple[CodeNode, ...],
+        options: DocumentFilterOptions,
+        current: ComparativeQuery | None,
+        preselected_code_id: CodeId | None,
+    ) -> ComparativeQuery | None:
+        dialog = ComparisonDialog(
+            parent,
+            codes,
+            options,
+            current=current,
+            preselected_code_id=preselected_code_id,
+        )
+        return dialog.selected_query() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
 #: The export-format selector of the save dialog: one filter per format.
@@ -1028,6 +1066,17 @@ class MainWindow(QMainWindow):
         self._search_scope_dialog_wanted = False
         self._search_highlight: tuple[DocumentId, CpRange] | None = None
         self._range_target: tuple[DocumentId, CpRange] | None = None
+        #: Stage A11.3: comparative retrieval state and strict latest-request-wins sequences.
+        self._comparison_seq = 0
+        self._comparison_options_seq = 0
+        self._comparison_context_seq = 0
+        self._comparison_query: ComparativeQuery | None = None
+        self._comparison_result: ComparativeRetrieval | None = None
+        self._comparison_options: DocumentFilterOptions | None = None
+        self._comparison_dialog_open = False
+        self._comparison_dialog_wanted = False
+        self._comparison_preselect_code: CodeId | None = None
+        self._comparison_context_dialog: ContextDialog | None = None
 
         # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
         # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
@@ -1121,6 +1170,12 @@ class MainWindow(QMainWindow):
         self.search_panel.hit_activated.connect(self._navigate_to_search_hit)
         self.search_panel.load_more_requested.connect(self.load_more_search_results)
 
+        self.comparison_panel = ComparisonPanel()
+        self.comparison_panel.configure_requested.connect(self.open_comparison_dialog)
+        self.comparison_panel.clear_requested.connect(self.clear_comparison)
+        self.comparison_panel.quotation_activated.connect(self._navigate_from_comparison)
+        self.comparison_panel.quotation_context_requested.connect(self._open_comparison_quotation_context)
+
         self.center_tabs = QTabWidget()
         self.center_tabs.setObjectName("centerTabs")
         self.center_tabs.setAccessibleName(messages.CENTER_TABS_ACCESSIBLE)
@@ -1131,6 +1186,7 @@ class MainWindow(QMainWindow):
         self.center_tabs.addTab(self.retrieval_panel, messages.RETRIEVAL_TAB_TITLE)
         self.center_tabs.addTab(self.memos_panel, messages.MEMOS_TAB_TITLE)
         self.center_tabs.addTab(self.search_panel, messages.SEARCH_TAB_TITLE)
+        self.center_tabs.addTab(self.comparison_panel, messages.COMPARISON_TAB_TITLE)
         self.center_tabs.currentChanged.connect(self._center_tab_changed)
 
         left = QWidget()
@@ -1200,6 +1256,8 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(self.search_panel.whole_word_check, self.search_panel.results_table)
         QWidget.setTabOrder(self.search_panel.results_table, self.search_panel.go_to_button)
         QWidget.setTabOrder(self.search_panel.go_to_button, self.search_panel.load_more_button)
+        QWidget.setTabOrder(self.comparison_panel.configure_button, self.comparison_panel.clear_button)
+        QWidget.setTabOrder(self.comparison_panel.clear_button, self.comparison_panel.layout_toggle_button)
 
         toolbar = self.addToolBar("Proyecto")
         self.action_new = self._action(toolbar, "Nuevo proyecto\u2026", self.new_project)
@@ -1323,6 +1381,40 @@ class MainWindow(QMainWindow):
         if ref_button is not None:
             self.search_menu_button.setFixedHeight(ref_button.sizeHint().height())
 
+        # Stage A11.3: Comparative retrieval menu button on the same second toolbar row (no extra toolbar break)
+        self.action_show_comparison = self._plain_action(
+            messages.COMPARISON_MENU_SHOW, lambda: self.show_comparison_tab(focus_widget=True)
+        )
+        self.action_show_comparison.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self.action_show_comparison.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_show_comparison.setToolTip(messages.COMPARISON_TIP)
+        self.addAction(self.action_show_comparison)
+        self.action_configure_comparison = self._plain_action(
+            messages.COMPARISON_MENU_CONFIGURE, self.open_comparison_dialog
+        )
+        self.action_clear_comparison = self._plain_action(messages.COMPARISON_CLEAR, self.clear_comparison)
+        self.action_compare_code = self._plain_action(messages.COMPARISON_CODE_ACTION, self.compare_selected_code)
+
+        self.comparison_menu = QMenu(messages.COMPARISON_TAB_TITLE, self)
+        self.comparison_menu.setObjectName("comparisonMenu")
+        self.comparison_menu.addAction(self.action_show_comparison)
+        self.comparison_menu.addAction(self.action_configure_comparison)
+        self.comparison_menu.addAction(self.action_clear_comparison)
+
+        self.comparison_menu_button = QToolButton()
+        self.comparison_menu_button.setObjectName("comparisonMenuButton")
+        self.comparison_menu_button.setText(messages.COMPARISON_BUTTON)
+        self.comparison_menu_button.setAccessibleName(messages.COMPARISON_TAB_TITLE)
+        self.comparison_menu_button.setToolTip(messages.COMPARISON_TIP)
+        self.comparison_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.comparison_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.comparison_menu_button.setAutoRaise(True)
+        self.comparison_menu_button.setMenu(self.comparison_menu)
+        memos_bar.addWidget(self.comparison_menu_button)
+        if ref_button is not None:
+            self.comparison_menu_button.setFixedHeight(ref_button.sizeHint().height())
+
+        self.codes.addAction(self.action_compare_code)
         self.codes.addAction(self.action_code_memos)
         self.document_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.document_quotations.addAction(self.action_quotation_comment)
@@ -1558,6 +1650,13 @@ class MainWindow(QMainWindow):
         self.action_show_search.setEnabled(not self._closing)
         self.search_menu_button.setEnabled(not self._closing)
         self.search_panel.set_project_state(project_open=is_open, closing=self._closing)
+        # Stage A11.3: comparative retrieval tab
+        self.action_show_comparison.setEnabled(not self._closing)
+        self.comparison_menu_button.setEnabled(not self._closing)
+        self.action_configure_comparison.setEnabled(readable)
+        self.action_clear_comparison.setEnabled(readable and self._comparison_query is not None)
+        self.action_compare_code.setEnabled(readable and code is not None)
+        self.comparison_panel.set_project_state(project_open=is_open, closing=self._closing)
 
     def show_document_tab(self) -> None:
         """Activate the document viewer tab in the centre tab host (Stage A9.6)."""
@@ -1595,6 +1694,13 @@ class MainWindow(QMainWindow):
         if focus_query and self.search_panel.isVisible():
             self.search_panel.focus_query()
 
+    def show_comparison_tab(self, *, focus_widget: bool = False) -> None:
+        """Activate the single non-closable Comparison central tab at index 4 (Stage A11.3; Ctrl+Shift+R)."""
+        assert self.center_tabs.indexOf(self.comparison_panel) == 4
+        self.center_tabs.setCurrentWidget(self.comparison_panel)
+        if focus_widget and self.comparison_panel.isVisible():
+            self.comparison_panel.focus_default()
+
     def is_retrieval_tab_active(self) -> bool:
         """Whether the single coded-quotation retrieval tab is currently active."""
         return self.center_tabs.currentWidget() is self.retrieval_panel
@@ -1606,6 +1712,10 @@ class MainWindow(QMainWindow):
     def is_search_tab_active(self) -> bool:
         """Whether the central Search tab (index 3) is currently active."""
         return self.center_tabs.currentWidget() is self.search_panel
+
+    def is_comparison_tab_active(self) -> bool:
+        """Whether the central Comparison tab (index 4) is currently active."""
+        return self.center_tabs.currentWidget() is self.comparison_panel
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -1692,6 +1802,7 @@ class MainWindow(QMainWindow):
         self._reload_attributes()
         self._memos_loaded_once = False
         self._reset_search(project_open=True)
+        self._reset_comparison(project_open=True)
 
     def close_project(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -1705,6 +1816,7 @@ class MainWindow(QMainWindow):
     def _project_closed(self, _value: object) -> None:
         self._project_open = False
         self._dismiss_memo_evidence_dialog()
+        self._dismiss_comparison_context_dialog()
         self._clear_memos()
         self._binding = None
         self._document_request = None
@@ -1720,6 +1832,7 @@ class MainWindow(QMainWindow):
         self._document_names = {}
         self._target = None
         self._reset_search(project_open=False)
+        self._reset_comparison(project_open=False)
         self._reset_filter()  # criteria, options and results go with the project; replies on their way are obsolete
         self._reset_retrieval_filter()  # the same for the retrieval filter and its options
         for widget in (self.documents, self.document_quotations, self.coded_quotations):
@@ -2249,6 +2362,7 @@ class MainWindow(QMainWindow):
         code = self.codes.current_code_id()
         if code is not None:
             self._reload_coded(CodeId(code))
+        self._comparison_codings_changed()
 
     def _chained_code_failed(self, error: ErrorInfo) -> None:
         self._show("partial", messages.coding_failed_text(self._error_text(error)))
@@ -2343,6 +2457,7 @@ class MainWindow(QMainWindow):
         """The hierarchy could not be loaded (for example it is damaged): no stale or partial tree stays on screen."""
         self.codes.clear_codes()
         self._code_selected(None, None)  # nothing selected: no coded results, counts or enabled code actions
+        self._comparison_codes_failed()
         self._show(
             "error" if error.category == "internal" else "refusal", messages.code_tree_error_text(error, error.reason)
         )
@@ -2355,6 +2470,7 @@ class MainWindow(QMainWindow):
         self.codes.fill(value)
         if current is None or not self.codes.select_code(current):
             self._code_selected(None, None)  # nothing (or a vanished code) selected: no stale coded results
+        self._comparison_codes_changed()
 
     def _code_selected(self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None) -> None:
         self._clear_coded()  # also invalidates every retrieval request still on its way
@@ -2834,6 +2950,7 @@ class MainWindow(QMainWindow):
         options. An open first chooser refreshes only if its stale selection is applied. Called by success handlers."""
         self._retrieval_options = None
         self._search_inputs_changed()
+        self._comparison_inputs_changed()
         if not self._project_open or self._closing:
             return
         if self._retrieval_filter.is_empty:
@@ -4200,11 +4317,13 @@ class MainWindow(QMainWindow):
                 invoker.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _active_quotation_view(self) -> QuotationView | None:
-        """The selected quotation in the active context: coded quotations on tab 1, document quotations otherwise."""
+        """The selected quotation in the active context: coded on tab 1, comparison on tab 4, document otherwise."""
         if not self._project_open or self._closing:
             return None
         if self.is_retrieval_tab_active():
             return self._coded.get(self._selected_id(self.coded_quotations) or "")
+        if self.is_comparison_tab_active():
+            return self.comparison_panel.selected_quotation()
         return self._quotations.get(self._selected_id(self.document_quotations) or "")
 
     def _clear_memos(self) -> None:
@@ -5186,6 +5305,357 @@ class MainWindow(QMainWindow):
         self._render_highlights()
         self.text_view.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    # --- comparative retrieval (Stage A11.3) ------------------------------------------------------------------------
+
+    def _reset_comparison(self, *, project_open: bool) -> None:
+        """Reset comparative retrieval state, options and panel without issuing any worker request."""
+        self._dismiss_comparison_context_dialog()
+        self._comparison_seq += 1
+        self._comparison_options_seq += 1
+        self._comparison_context_seq += 1
+        self._comparison_query = None
+        self._comparison_result = None
+        self._comparison_options = None
+        self._comparison_dialog_open = False
+        self._comparison_dialog_wanted = False
+        self._comparison_preselect_code = None
+        self.comparison_panel.reset(project_open=project_open)
+
+    def _dismiss_comparison_context_dialog(self) -> None:
+        dialog = self._comparison_context_dialog
+        if dialog is None:
+            return
+        self._comparison_context_dialog = None
+        with contextlib.suppress(RuntimeError):
+            dialog.dismiss()
+
+    def _code_nodes_snapshot(self) -> tuple[CodeNode, ...]:
+        nodes: list[CodeNode] = []
+        for code_id in self.codes.code_ids():
+            node = self.codes.node(code_id)
+            if node is not None:
+                nodes.append(node)
+        return tuple(nodes)
+
+    def compare_selected_code(self) -> None:
+        """Open ComparisonDialog preselected to the currently highlighted code in the codebook tree."""
+        if self._closing or not self._project_open:
+            return
+        code = self.codes.current_node()
+        if code is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        self.open_comparison_dialog(preselected_code_id=code.code_id)
+
+    def open_comparison_dialog(self, *, preselected_code_id: CodeId | None = None) -> None:
+        """Load fresh group/attribute options lazily and open ComparisonDialog (zero startup overhead)."""
+        if self._closing or not self._project_open or self._comparison_dialog_open:
+            return
+        if self.codes.code_count() == 0:
+            self._show("refusal", messages.COMPARISON_NO_CODES_TO_COMPARE)
+            return
+        invoker = QApplication.focusWidget()
+        self._comparison_dialog_wanted = True
+        self._comparison_preselect_code = preselected_code_id
+        self._request_comparison_options(invoker)
+
+    def clear_comparison(self) -> None:
+        """Clear the active comparative retrieval and invalidate any in-flight comparative query."""
+        if self._closing or not self._project_open:
+            return
+        self._dismiss_comparison_context_dialog()
+        self._comparison_seq += 1
+        self._comparison_context_seq += 1
+        self._comparison_query = None
+        self._comparison_result = None
+        self.comparison_panel.clear_comparison()
+        self._update_actions()
+
+    def _clear_comparison_invalid(self, notice: str) -> None:
+        """Clear an invalidated comparison cleanly without ever falling back to unfiltered retrieval."""
+        self._dismiss_comparison_context_dialog()
+        self._comparison_seq += 1
+        self._comparison_context_seq += 1
+        self._comparison_query = None
+        self._comparison_result = None
+        self.comparison_panel.clear_comparison(notice=notice)
+        current = self.banner.text() if self.banner_kind in ("info", "none") else ""
+        self._show("info", f"{current} {notice}".strip())
+        self._update_actions()
+
+    def _comparison_inputs_changed(self) -> None:
+        """Reconcile an active comparison after document/group/attribute changes (zero work when inactive)."""
+        self._comparison_options = None
+        if not self._project_open or self._closing:
+            return
+        if self._comparison_query is None and not self._comparison_dialog_wanted:
+            return
+        if not self._comparison_dialog_open:
+            self._request_comparison_options(None)
+
+    def _comparison_codes_changed(self) -> None:
+        """Reconcile an active comparison after codebook updates (clear if target code vanished; else refresh)."""
+        query = self._comparison_query
+        if query is None or not self._project_open or self._closing:
+            return
+        if self.codes.node(query.code_id) is None:
+            self._clear_comparison_invalid(messages.COMPARISON_CLEARED_INVALID)
+            return
+        self._submit_comparison(query)
+
+    def _comparison_codes_failed(self) -> None:
+        if self._comparison_query is not None and self._project_open and not self._closing:
+            self._clear_comparison_invalid(messages.COMPARISON_CLEARED_INVALID)
+
+    def _comparison_codings_changed(self) -> None:
+        query = self._comparison_query
+        if query is not None and self._project_open and not self._closing:
+            self._submit_comparison(query)
+
+    def _request_comparison_options(self, invoker: QWidget | None) -> None:
+        self._comparison_options_seq += 1
+        seq = self._comparison_options_seq
+        generation = self._generation
+        self._submit(
+            LoadFilterOptions(),
+            lambda value: self._comparison_options_loaded(seq, generation, invoker, value),
+            lambda error: self._comparison_options_failed(seq, generation, error),
+        )
+
+    def _comparison_options_loaded(self, seq: int, generation: int, invoker: QWidget | None, value: object) -> bool:
+        if (
+            seq != self._comparison_options_seq
+            or generation != self._generation
+            or not self._project_open
+            or self._closing
+        ):
+            return False
+        assert isinstance(value, DocumentFilterOptions)
+        self._comparison_options = value
+        if self._comparison_dialog_wanted:
+            self._comparison_dialog_wanted = False
+            preselect = self._comparison_preselect_code
+            self._comparison_preselect_code = None
+            self._choose_comparison(value, preselect, invoker)
+            return True
+        if self._comparison_query is not None:
+            self._reconcile_comparison_query(value)
+        return True
+
+    def _comparison_options_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if seq != self._comparison_options_seq or generation != self._generation:
+            return False
+        self._comparison_dialog_wanted = False
+        self._comparison_preselect_code = None
+        msg = messages.comparison_error_text(error, error.reason, entity=error.entity, field=error.field)
+        if self._comparison_query is not None:
+            self._dismiss_comparison_context_dialog()
+            self._comparison_result = None
+            self.comparison_panel.show_error(msg)
+        self._show("error" if error.category == "internal" or error.integrity else "refusal", msg)
+        return True
+
+    def _choose_comparison(
+        self, options: DocumentFilterOptions, preselected_code_id: CodeId | None, invoker: QWidget | None
+    ) -> None:
+        generation = self._generation
+        target_focus = invoker if invoker is not None else self.comparison_panel.configure_button
+        codes_snapshot = self._code_nodes_snapshot()
+        self._comparison_dialog_open = True
+        try:
+            chosen = self.prompts.configure_comparison(
+                self, codes_snapshot, options, self._comparison_query, preselected_code_id
+            )
+        finally:
+            self._comparison_dialog_open = False
+        if self._closing or not self._project_open or generation != self._generation:
+            return
+        if chosen is None:
+            self._restore_focus_widget(target_focus)
+            if self._comparison_options is not options and self._comparison_query is not None:
+                self._request_comparison_options(None)
+            return
+        self._comparison_query = chosen
+        self.show_comparison_tab()
+        if self._comparison_options is not options:
+            self._request_comparison_options(None)
+        else:
+            self._submit_comparison(chosen)
+
+    def _reconcile_comparison_query(self, options: DocumentFilterOptions) -> None:
+        """Reconcile active ComparativeQuery against fresh options; clear cleanly if invalid (never unfiltered)."""
+        query = self._comparison_query
+        if query is None:
+            return
+        if self.codes.node(query.code_id) is None:
+            self._clear_comparison_invalid(messages.COMPARISON_CLEARED_INVALID)
+            return
+        if isinstance(query.axis, GroupComparison):
+            narrowed = query.restricted_to_groups(options.group_ids)
+            if narrowed is None:
+                self._clear_comparison_invalid(messages.COMPARISON_RECONCILED_CLEARED)
+                return
+            if narrowed != query:
+                self._comparison_query = narrowed
+                current = self.banner.text() if self.banner_kind in ("info", "none") else ""
+                self._show("info", f"{current} {messages.COMPARISON_RECONCILED_UPDATED}".strip())
+                query = narrowed
+            self._submit_comparison(query)
+            return
+        assert isinstance(query.axis, AttributeComparison)
+        if not any(query.references_attribute(attr.attribute_id) for attr in options.attributes):
+            self._clear_comparison_invalid(messages.COMPARISON_CLEARED_INVALID)
+            return
+        types = {attr.attribute_id: attr.value_type for attr in options.attributes}
+        try:
+            check_comparative_values(query, types)
+        except ValidationError:
+            self._clear_comparison_invalid(messages.COMPARISON_CLEARED_INVALID)
+            return
+        self._submit_comparison(query)
+
+    def _submit_comparison(self, query: ComparativeQuery) -> None:
+        self._dismiss_comparison_context_dialog()
+        self._comparison_seq += 1
+        seq = self._comparison_seq
+        generation = self._generation
+        self._comparison_query = query
+        self._comparison_result = None
+        self.comparison_panel.show_loading()
+        self._update_actions()
+        self._submit(
+            LoadComparativeRetrieval(query),
+            lambda value: self._comparison_loaded(seq, generation, query, value),
+            lambda error: self._comparison_failed(seq, generation, query, error),
+        )
+
+    def _comparison_loaded(self, seq: int, generation: int, query: ComparativeQuery, value: object) -> bool:
+        if (
+            seq != self._comparison_seq
+            or generation != self._generation
+            or not self._project_open
+            or self._closing
+            or self._comparison_query != query
+        ):
+            return False
+        if not isinstance(value, ComparativeRetrieval) or value.query != query:
+            self._comparison_result = None
+            self.comparison_panel.show_error(messages.COMPARISON_MISMATCH)
+            self._show("error", messages.COMPARISON_MISMATCH)
+            self._update_actions()
+            return True
+        self._comparison_result = value
+        self.comparison_panel.show_results(value)
+        self._update_actions()
+        return True
+
+    def _comparison_failed(self, seq: int, generation: int, query: ComparativeQuery, error: ErrorInfo) -> bool:
+        if (
+            seq != self._comparison_seq
+            or generation != self._generation
+            or not self._project_open
+            or self._closing
+            or self._comparison_query != query
+        ):
+            return False
+        msg = messages.comparison_error_text(error, error.reason, entity=error.entity, field=error.field)
+        self._dismiss_comparison_context_dialog()
+        self._comparison_result = None
+        if error.code == "REFERENCE_NOT_FOUND":
+            self._comparison_query = None
+            self._comparison_options = None
+            self.comparison_panel.clear_comparison(notice=msg)
+        else:
+            self.comparison_panel.show_error(msg)
+        self._show("error" if error.category == "internal" or error.integrity else "refusal", msg)
+        self._update_actions()
+        return True
+
+    def _navigate_from_comparison(self, view: object) -> None:
+        """ID-based jump from a comparative slice quotation to its passage in Documento tab 0."""
+        if self._closing or not self._project_open or not isinstance(view, QuotationView):
+            return
+        self._navigate(view.document_id, view.quotation_id)
+
+    def _open_comparison_quotation_context(self, view: object, launcher: object) -> None:
+        """Dispatch LoadQuotationContext directly and open modal ContextDialog (decoupled from A9.3 ContextPreview)."""
+        if self._closing or not self._project_open or not isinstance(view, QuotationView):
+            return
+        try:
+            anchor = CpRange(view.revision_id, view.revision_text_sha256, view.start, view.end)
+        except InvalidRangeError:
+            self._show("refusal", messages.CONTEXT_STALE_REFERENCE)
+            return
+        self._comparison_context_seq += 1
+        seq = self._comparison_context_seq
+        generation = self._generation
+        request = LoadQuotationContext(view.quotation_id, anchor)
+        focus_widget = launcher if isinstance(launcher, QWidget) else None
+        self._submit(
+            request,
+            lambda value: self._comparison_context_loaded(
+                seq, generation, request, view.document_id, focus_widget, value
+            ),
+            lambda error: self._comparison_context_failed(seq, generation, error),
+        )
+
+    def _comparison_context_loaded(
+        self,
+        seq: int,
+        generation: int,
+        request: LoadQuotationContext,
+        document_id: DocumentId,
+        launcher: QWidget | None,
+        value: object,
+    ) -> bool:
+        if (
+            seq != self._comparison_context_seq
+            or generation != self._generation
+            or not self._project_open
+            or self._closing
+        ):
+            return False
+        if (
+            not isinstance(value, QuotationContext)
+            or value.quotation_id != request.quotation_id
+            or value.anchor != request.anchor
+            or value.document_id != document_id
+        ):
+            self._show("error", messages.CONTEXT_MISMATCH)
+            return True
+        self._dismiss_comparison_context_dialog()
+        name = self._document_names.get(value.document_id, "")
+        if not name and self._comparison_result is not None:
+            name = next(
+                (d.name for d in self._comparison_result.document_names if d.document_id == value.document_id), ""
+            )
+        dialog = ContextDialog(self, value, name, can_navigate=self._can_go_to_context(value))
+        self._comparison_context_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._comparison_context_dialog = None
+        navigate = dialog.wants_navigation and not dialog.dismissed
+        dialog.deleteLater()
+        if (
+            navigate
+            and self._project_open
+            and not self._closing
+            and generation == self._generation
+            and self._can_go_to_context(value)
+        ):
+            self._navigate(value.document_id, value.quotation_id)
+            return True
+        self._restore_focus_widget(launcher)
+        return True
+
+    def _comparison_context_failed(self, seq: int, generation: int, error: ErrorInfo) -> bool:
+        if seq != self._comparison_context_seq or generation != self._generation or self._closing:
+            return False
+        kind = "error" if error.category == "internal" or error.integrity else "refusal"
+        self._show(kind, messages.context_error_text(error, error.reason))
+        return True
+
     # --- shutdown ----------------------------------------------------------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
@@ -5204,6 +5674,7 @@ class MainWindow(QMainWindow):
                 return
         self._dismiss_context_dialog()
         self._dismiss_memo_evidence_dialog()
+        self._dismiss_comparison_context_dialog()
         if not self._closing:
             self._closing = True  # from now on nothing new is submitted
             self._show("info", messages.CLOSING)

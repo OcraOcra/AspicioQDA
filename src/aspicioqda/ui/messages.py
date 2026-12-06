@@ -164,6 +164,7 @@ BUSY: Final = {
     "UnlinkMemo": "Desvinculando evidencia (con copia de seguridad previa)\u2026",
     "EditQuotationComment": "Guardando el comentario de la cita\u2026",
     "LoadSearchResults": "Buscando en documentos\u2026",
+    "LoadComparativeRetrieval": "Comparando citas\u2026",
 }
 LOADING: Final = "Cargando\u2026"
 
@@ -1659,4 +1660,172 @@ def search_error_text(
             f"Revise o quite el alcance. ({error.code})"
         )
     detail = CODES.get(error.code, "No se pudo completar la b\u00fasqueda.")
+    return f"{detail} ({error.code})"
+
+
+# --- comparative retrieval (Stage A11.3) ----------------------------------------------------------------------------
+
+COMPARISON_TAB_TITLE: Final = "Comparaci\u00f3n"
+COMPARISON_BUTTON: Final = "Comparar"
+COMPARISON_MENU_SHOW: Final = "Ir a Comparaci\u00f3n"
+COMPARISON_MENU_CONFIGURE: Final = "Configurar comparaci\u00f3n\u2026"
+COMPARISON_CODE_ACTION: Final = "Comparar c\u00f3digo\u2026"
+COMPARISON_TIP: Final = "Abrir la pesta\u00f1a Comparaci\u00f3n (Ctrl+Shift+R)"
+COMPARISON_CONFIGURE: Final = "Configurar\u2026"
+COMPARISON_CLEAR: Final = "Limpiar"
+COMPARISON_LAYOUT_SIDE_BY_SIDE: Final = "Lado a lado"
+COMPARISON_LAYOUT_STACKED: Final = "Uno tras otro"
+COMPARISON_LAYOUT_TIP_TO_STACKED: Final = (
+    "Vista actual: Lado a lado. Pulse para cambiar a Uno tras otro sin volver a consultar."
+)
+COMPARISON_LAYOUT_TIP_TO_SIDE_BY_SIDE: Final = (
+    "Vista actual: Uno tras otro. Pulse para cambiar a Lado a lado sin volver a consultar."
+)
+
+COMPARISON_EMPTY_NO_PROJECT: Final = "Abra un proyecto para comparar citas codificadas."
+COMPARISON_EMPTY_UNCONFIGURED: Final = (
+    "Use \u00abConfigurar\u2026\u00bb o \u00abComparar c\u00f3digo\u2026\u00bb "
+    "para elegir un c\u00f3digo y entre 2 y 20 segmentos."
+)
+COMPARISON_LOADING: Final = "Comparando citas\u2026"
+COMPARISON_NO_RESULTS: Final = "Ning\u00fan segmento tiene citas coincidentes."
+COMPARISON_SLICE_EMPTY: Final = "Sin citas en este segmento."
+COMPARISON_NO_CODES_TO_COMPARE: Final = "El proyecto no tiene c\u00f3digos para comparar."
+COMPARISON_CLEARED_INVALID: Final = (
+    "La comparaci\u00f3n activa dej\u00f3 de ser v\u00e1lida tras el cambio y se limpi\u00f3 "
+    "(no se muestran citas sin comparar)."
+)
+COMPARISON_RECONCILED_UPDATED: Final = (
+    "Se quitaron grupos inexistentes de la comparaci\u00f3n activa y se actualizaron los resultados."
+)
+COMPARISON_RECONCILED_CLEARED: Final = (
+    "La comparaci\u00f3n activa qued\u00f3 con menos de 2 segmentos v\u00e1lidos y se limpi\u00f3 "
+    "(no se muestran citas sin comparar)."
+)
+COMPARISON_MISMATCH: Final = (
+    "La respuesta de comparaci\u00f3n no corresponde a la solicitud; no se muestran resultados."
+)
+
+COMPARISON_DIALOG_TITLE: Final = "Configurar comparaci\u00f3n"
+COMPARISON_DIALOG_EXPLANATION: Final = (
+    "Compare las citas de un c\u00f3digo entre 2 y 20 segmentos ordenados (grupos de documentos o valores de un "
+    "atributo). Los grupos no incluyen una categor\u00eda sint\u00e9tica \u00abSin grupo\u00bb; en atributos puede "
+    "incluir \u00abSin valor\u00bb."
+)
+COMPARISON_DIALOG_CODE_LABEL: Final = "C\u00f3digo:"
+COMPARISON_DIALOG_AXIS_LABEL: Final = "Comparar por:"
+COMPARISON_AXIS_GROUPS: Final = "Grupos de documentos"
+COMPARISON_AXIS_ATTRIBUTE: Final = "Atributo"
+COMPARISON_DIALOG_ATTRIBUTE_LABEL: Final = "Atributo:"
+COMPARISON_DIALOG_SLICES_LABEL: Final = "Segmentos (entre 2 y 20):"
+COMPARISON_DIALOG_MOVE_UP: Final = "Subir"
+COMPARISON_DIALOG_MOVE_DOWN: Final = "Bajar"
+COMPARISON_DIALOG_NO_GROUPS: Final = "No hay grupos de documentos en el proyecto."
+COMPARISON_DIALOG_NO_ATTRIBUTES: Final = "No hay atributos definidos en el proyecto."
+COMPARISON_DIALOG_NO_CODES: Final = "No hay c\u00f3digos disponibles."
+COMPARISON_DIALOG_ACCEPT: Final = "Comparar"
+COMPARISON_DIALOG_CANCEL: Final = "Cancelar"
+COMPARISON_DIALOG_NO_CODE_SELECTED: Final = "Seleccione un c\u00f3digo."
+COMPARISON_DIALOG_NO_ATTRIBUTE_SELECTED: Final = "Seleccione un atributo."
+COMPARISON_DIALOG_TOO_FEW_SLICES: Final = "Seleccione al menos 2 segmentos."
+COMPARISON_DIALOG_TOO_MANY_SLICES: Final = "Seleccione como m\u00e1ximo 20 segmentos."
+
+
+def comparison_axis_label(axis: str, attribute_name: str | None) -> str:
+    """Short axis description for the comparative retrieval header."""
+    if axis == "attribute":
+        return f"Atributo: {attribute_name}" if attribute_name else COMPARISON_AXIS_ATTRIBUTE
+    return COMPARISON_AXIS_GROUPS
+
+
+def comparison_summary_text(
+    code_name: str,
+    *,
+    include_subcodes: bool,
+    axis: str,
+    attribute_name: str | None,
+    slice_count: int,
+    union_distinct_quotations: int,
+    sum_slice_quotations: int,
+    unfiltered_total_quotations: int,
+    documents_total: int,
+) -> str:
+    """Concise summary line for an active comparative retrieval (no document content or quotation excerpts)."""
+    sub_note = " (+ subc\u00f3digos)" if include_subcodes else ""
+    axis_desc = comparison_axis_label(axis, attribute_name)
+    if sum_slice_quotations != union_distinct_quotations:
+        quotes_part = (
+            f"Citas: {union_distinct_quotations} distintas ({sum_slice_quotations} en segmentos) "
+            f"de {unfiltered_total_quotations}"
+        )
+    else:
+        quotes_part = f"Citas: {union_distinct_quotations} de {unfiltered_total_quotations}"
+    return (
+        f"{code_name}{sub_note} \u00b7 {axis_desc} ({_count(slice_count, 'segmento', 'segmentos')}) "
+        f"\u00b7 {quotes_part} \u00b7 {_count(documents_total, 'documento', 'documentos')}"
+    )
+
+
+def comparison_slice_header_text(label: str, *, is_missing: bool) -> str:
+    """Display heading for one comparative slice."""
+    return NO_VALUE_CHECK if is_missing else label
+
+
+def comparison_slice_meta_text(documents_in_slice: int, documents_with_results: int, total_quotations: int) -> str:
+    """Compact count summary for one slice card."""
+    return f"{_count(total_quotations, 'cita', 'citas')} \u00b7 {documents_with_results}/{documents_in_slice} docs."
+
+
+def comparison_slice_meta_tooltip(documents_in_slice: int, documents_with_results: int, total_quotations: int) -> str:
+    """Full accessible count summary for one slice card."""
+    return (
+        f"{_count(total_quotations, 'cita', 'citas')} en {documents_with_results} "
+        f"de {_count(documents_in_slice, 'documento', 'documentos')} del segmento"
+    )
+
+
+def comparison_overlap_notice(overlapping_documents: int, overlapping_quotations: int) -> str:
+    """Explicit transparency notice when documents belong to multiple selected groups (never silently deduplicated)."""
+    if overlapping_documents <= 0:
+        return ""
+    return (
+        f"Solapamiento entre grupos: {_count(overlapping_documents, 'documento', 'documentos')} "
+        f"en varios segmentos ({_count(overlapping_quotations, 'cita compartida', 'citas compartidas')} "
+        "sin deduplicar)."
+    )
+
+
+def comparison_error_text(
+    error: ContextErrorLike,
+    reason: str | None,
+    *,
+    entity: str | None = None,
+    field: str | None = None,
+) -> str:
+    """Content-free Spanish explanation for a refused or failed comparative retrieval."""
+    if error.category == "internal":
+        return f"Error interno inesperado al comparar las citas. ({error.code})"
+    if error.integrity:
+        if error.code == "INVALID_STORED_RECORD" and reason == "code_hierarchy":
+            return f"{RETRIEVAL_HIERARCHY_DAMAGED} ({error.code})"
+        return f"{CONTEXT_INTEGRITY} ({error.code})"
+    if error.code == "REFERENCE_NOT_FOUND":
+        if entity == "code":
+            return f"El c\u00f3digo seleccionado para comparar ya no existe en el proyecto. ({error.code})"
+        if entity == "document_group":
+            return f"Uno de los grupos seleccionados ya no existe en el proyecto. ({error.code})"
+        if entity == "attribute":
+            return f"El atributo seleccionado ya no existe en el proyecto. ({error.code})"
+        return f"Uno de los elementos de la comparaci\u00f3n ya no existe en el proyecto. ({error.code})"
+    if field == "comparative_query" or reason in ("too_few_slices", "too_many_slices", "duplicate_slice"):
+        if reason == "too_few_slices":
+            return f"{COMPARISON_DIALOG_TOO_FEW_SLICES} ({error.code})"
+        if reason == "too_many_slices":
+            return f"{COMPARISON_DIALOG_TOO_MANY_SLICES} ({error.code})"
+        if reason == "duplicate_slice":
+            return f"La comparaci\u00f3n contiene segmentos repetidos. ({error.code})"
+        return f"La configuraci\u00f3n de la comparaci\u00f3n no es v\u00e1lida. ({error.code})"
+    if field == "comparison_value" and reason is not None and reason in ATTRIBUTE_VALUE_REASONS:
+        return f"{attribute_value_text('', reason)} ({error.code})"
+    detail = CODES.get(error.code, "No se pudo completar la comparaci\u00f3n.")
     return f"{detail} ({error.code})"
