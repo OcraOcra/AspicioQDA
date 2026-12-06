@@ -61,14 +61,24 @@ from aspicioqda.interchange.coded_quotations import (
     Rendered,
     TextWriter,
     base_csv_cells,
+    base_xlsx_cells,
     csv_field,
     md_fence,
     position_text,
     protect_cells,
     text_delimiters,
 )
+from aspicioqda.interchange.xlsx_writer import (
+    CellScalar,
+    PreparedSheet,
+    XlsxWorkbookResult,
+    finalize_workbook_with_summary,
+    prepare_tabular_sheet,
+)
 
 RETRIEVAL_FORMAT_VERSION: Final = 1
+FILTER_SHEET_COLUMNS: Final = ("Tipo", "ID", "Nombre", "Tipo de atributo", "Valores aceptados", "Sin valor")
+FILTER_SHEET_PROTECTED_COLUMNS: Final = frozenset({"Nombre", "Valores aceptados"})
 
 RETRIEVAL_CSV_COLUMNS: Final = (
     *CSV_COLUMNS,
@@ -122,6 +132,7 @@ class RetrievalExportSummary:
     protected_cells: int
     size: int
     sha256: str
+    truncated_cells: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,6 +471,132 @@ def _text_filter(w: TextWriter, export: RetrievalExport) -> None:
             w.lines.append("      Se acepta tambi\u00e9n: sin valor")
 
 
+def build_filter_sheet(flt: ExportFilter, *, sheet_name: str = "Criterios de filtro") -> PreparedSheet:
+    """Build the ``Criterios de filtro`` worksheet for filtered or unfiltered retrieval/search exports."""
+    rows: list[dict[str, CellScalar]] = []
+    if flt.is_empty:
+        rows.append(
+            {
+                "Tipo": "Ninguno",
+                "ID": "",
+                "Nombre": "Sin filtro activo",
+                "Tipo de atributo": "",
+                "Valores aceptados": "",
+                "Sin valor": "",
+            }
+        )
+    else:
+        for item in flt.documents:
+            rows.append(
+                {
+                    "Tipo": "Documento",
+                    "ID": item.ref_id,
+                    "Nombre": item.name,
+                    "Tipo de atributo": "",
+                    "Valores aceptados": "",
+                    "Sin valor": "",
+                }
+            )
+        for item in flt.groups:
+            rows.append(
+                {
+                    "Tipo": "Grupo",
+                    "ID": item.ref_id,
+                    "Nombre": item.name,
+                    "Tipo de atributo": "",
+                    "Valores aceptados": "",
+                    "Sin valor": "",
+                }
+            )
+        for condition in flt.conditions:
+            rows.append(
+                {
+                    "Tipo": "Atributo",
+                    "ID": condition.attribute.ref_id,
+                    "Nombre": condition.attribute.name,
+                    "Tipo de atributo": condition.value_type,
+                    "Valores aceptados": "; ".join(condition.values),
+                    "Sin valor": "s\u00ed" if condition.include_missing else "no",
+                }
+            )
+    return prepare_tabular_sheet(
+        sheet_name,
+        FILTER_SHEET_COLUMNS,
+        rows,
+        protected_columns=FILTER_SHEET_PROTECTED_COLUMNS,
+        auto_filter=True,
+        freeze_header=True,
+    )
+
+
+def render_retrieval_xlsx(export: RetrievalExport) -> XlsxWorkbookResult:
+    """Render ``export`` as a deterministic OOXML ``.xlsx`` workbook (``Resumen``, ``Citas mostradas``,
+    ``Criterios de filtro``)."""
+    filtered = _yes_no(not export.filter.is_empty)
+    criteria = filter_criteria_json(export.filter)
+    rows: list[dict[str, CellScalar]] = []
+    for document in export.documents:
+        for q in document.quotations:
+            for c in q.codings:
+                assert isinstance(c, RetrievedExportCoding)
+                raw = base_xlsx_cells(document, q, c)
+                raw["coincidencia"] = MATCH_CSV[c.match]
+                raw["profundidad_subcodigo"] = c.depth
+                raw["ruta_codigo"] = _path(c)
+                raw["codigo_seleccionado_id"] = export.code_id
+                raw["incluye_subcodigos"] = _yes_no(export.include_subcodes)
+                raw["filtro_activo"] = filtered
+                raw["criterios_filtro"] = criteria
+                rows.append(raw)
+
+    data_sheet = prepare_tabular_sheet(
+        "Citas mostradas",
+        RETRIEVAL_CSV_COLUMNS,
+        rows,
+        protected_columns=RETRIEVAL_PROTECTED_COLUMNS,
+        auto_filter=True,
+        freeze_header=True,
+    )
+    filter_sheet = build_filter_sheet(export.filter)
+
+    summary_rows: list[tuple[str, CellScalar]] = [
+        ("Formato", "Exportaci\u00f3n de citas mostradas (XLSX)"),
+        ("Versi\u00f3n del formato", RETRIEVAL_FORMAT_VERSION),
+        ("Aviso de privacidad", PRIVACY_NOTICE),
+        ("Alcance", SCOPE_NOTE),
+        ("Posiciones", POSITION_NOTE),
+        ("Proyecto", export.project_name),
+        ("Identificador del proyecto", export.project_id),
+    ]
+    if export.project_description:
+        summary_rows.append(("Descripci\u00f3n del proyecto", export.project_description))
+    summary_rows.extend(
+        [
+            ("C\u00f3digo seleccionado", export.code_name),
+            ("Identificador del c\u00f3digo seleccionado", export.code_id),
+            ("Incluye subc\u00f3digos", "s\u00ed" if export.include_subcodes else "no"),
+            ("Subc\u00f3digos descendientes", export.descendant_codes),
+        ]
+    )
+    if not export.code_is_codable:
+        summary_rows.append(("Nota sobre categor\u00eda", NOT_CODABLE_NOTE))
+    summary_rows.extend(
+        [
+            ("Filtro activo", "no" if export.filter.is_empty else "s\u00ed"),
+            ("Reglas del filtro", FILTER_RULES),
+            ("Citas de la recuperaci\u00f3n (exportadas)", export.quotation_count),
+            ("Citas con el c\u00f3digo seleccionado", export.direct_quotations),
+            ("Citas solo por subc\u00f3digos", export.subcode_only_quotations),
+            ("Codificaciones coincidentes (exportadas)", export.coding_count),
+            ("Citas del mismo c\u00f3digo sin filtro", export.unfiltered_total_quotations),
+            ("Documentos en el filtro", export.documents_in_scope),
+            ("Documentos del proyecto", export.documents_total),
+            ("Documentos con citas", export.documents_with_results),
+        ]
+    )
+    return finalize_workbook_with_summary(summary_rows, (data_sheet, filter_sheet))
+
+
 # --- service ---------------------------------------------------------------------------------------------------------
 
 RETRIEVAL_RENDERERS: Final = {
@@ -480,6 +617,22 @@ def export_retrieval(
     filtered = not export.filter.is_empty
     if export.coding_count == 0:
         return NothingRetrieved(export_format, filtered)
+    if export_format is ExportFormat.XLSX:
+        workbook = render_retrieval_xlsx(export)
+        published = write_export(session, target, workbook.data)
+        return RetrievalExportSummary(
+            export_format,
+            len(export.documents),
+            export.quotation_count,
+            export.coding_count,
+            export.direct_quotations,
+            export.subcode_only_quotations,
+            filtered,
+            workbook.protected_cells,
+            published.size,
+            published.sha256,
+            truncated_cells=workbook.truncated_cells,
+        )
     rendered = RETRIEVAL_RENDERERS[export_format](export)
     published = write_export(session, target, rendered.text.encode("utf-8"))
     return RetrievalExportSummary(

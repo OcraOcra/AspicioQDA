@@ -20,7 +20,7 @@ from tests.ui.test_ui_a92c1_retrieval_filter import ACUTE, Env, Info, build, ids
 from tests.ui.test_ui_attributes import Held
 
 from aspicioqda.domain.errors import ErrorCode, IntegrityError
-from aspicioqda.interchange.coded_quotations import ExportFormat
+from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS, ExportFormat
 from aspicioqda.interchange.retrieval_export import RETRIEVAL_CSV_COLUMNS
 from aspicioqda.ui import messages
 from aspicioqda.ui.main_window import CHANGES, ID_ROLE, MainWindow
@@ -161,7 +161,7 @@ def test_the_export_of_a_filtered_retrieval_is_the_filtered_panel(env: Env, tmp_
     env.apply(env.norte())  # Uno and Dos
     shown_ids = ids_of(w)
     assert 0 < len(shown_ids) < 6
-    paths = {fmt: out(tmp_path, f"norte.{fmt.value}") for fmt in ExportFormat}
+    paths = {fmt: out(tmp_path, f"norte.{fmt.value}") for fmt in TEXT_EXPORT_FORMATS}
     for fmt, target in paths.items():
         export_through_window(env, target, fmt)
         assert w.banner.text().startswith("Exportaci\u00f3n completada"), w.banner.text()

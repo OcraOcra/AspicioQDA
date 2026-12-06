@@ -26,6 +26,7 @@ from aspicioqda.app.session import BackupOutcome, ProjectSession, SessionOpened,
 from aspicioqda.domain.errors import AppError, ErrorCode, StorageError
 from aspicioqda.domain.ids import CodeId, CodingId, QuotationId
 from aspicioqda.interchange.coded_quotations import (
+    TEXT_EXPORT_FORMATS,
     ExportFormat,
     ExportSummary,
     NothingToExport,
@@ -219,13 +220,17 @@ def test_exports_follow_the_committed_codings(
     ids = build(session, write_source)
     q2_coding = views(session, ids["doc"])[ids["q2"]].codings[0]
     remove(session, q2_coding, ids["q2"])
-    for fmt in ExportFormat:
+    for fmt in TEXT_EXPORT_FORMATS:
         target = tmp_path / f"despues.{fmt.value}"
         outcome = export_coded_quotations(session, target, fmt)
         assert isinstance(outcome, ExportSummary)
         assert (outcome.quotations, outcome.codings, outcome.uncoded_quotations) == (1, 3, 2)
         data = target.read_text(encoding="utf-8")
         assert ids["q2"] not in data and ids["q1"] in data and q2_coding.coding_id not in data
+    xlsx_target = tmp_path / "despues.xlsx"
+    xlsx_outcome = export_coded_quotations(session, xlsx_target, ExportFormat.XLSX)
+    assert isinstance(xlsx_outcome, ExportSummary)
+    assert (xlsx_outcome.quotations, xlsx_outcome.codings, xlsx_outcome.uncoded_quotations) == (1, 3, 2)
     for coding in views(session, ids["doc"])[ids["q1"]].codings:
         remove(session, coding, ids["q1"])
     outcome = export_coded_quotations(session, tmp_path / "vacio.csv", ExportFormat.CSV)

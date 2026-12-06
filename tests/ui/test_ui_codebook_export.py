@@ -15,7 +15,7 @@ from tests.ui.test_ui_codebook import codebook
 from tests.ui.test_ui_coding_navigation import Project, states
 
 from aspicioqda.interchange import codebook as codebook_module
-from aspicioqda.interchange.coded_quotations import ExportFormat
+from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS, ExportFormat
 from aspicioqda.storage.locking import acquire_project_lock
 from aspicioqda.ui import messages
 from aspicioqda.ui.main_window import MainWindow
@@ -45,7 +45,7 @@ def test_all_three_formats_from_the_codebook_toolbar(
     out = tmp_path / "salida"
     out.mkdir()
     assert window.action_export_codebook.isEnabled()
-    for fmt in ExportFormat:
+    for fmt in TEXT_EXPORT_FORMATS:
         export_codebook(window, prompts, wait, out / f"libro.{fmt.value}", fmt)
         assert window.banner_kind == "info" and window.banner.text().startswith("Libro de c\u00f3digos exportado")
         assert "3 c\u00f3digos (2 en la ra\u00edz, 0 categor\u00edas que no se aplican), 3 codificaciones directas" in (

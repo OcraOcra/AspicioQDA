@@ -21,7 +21,7 @@ from aspicioqda.app import commands, queries
 from aspicioqda.app.session import ProjectSession, SessionOpened
 from aspicioqda.domain.errors import ErrorCode, StorageError
 from aspicioqda.domain.ids import DocumentId
-from aspicioqda.interchange.coded_quotations import ExportFormat
+from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS
 from aspicioqda.storage.locking import acquire_project_lock
 from aspicioqda.ui import messages
 from aspicioqda.ui.main_window import HIGHLIGHT_SELECTED, ID_ROLE, MainWindow
@@ -461,7 +461,7 @@ def test_end_to_end_researcher_journey(qapp: QApplication, prompts: Any, wait: W
         assert p.label(q["a1"]).endswith("C\u00f3digos: Error; Tema")  # inspect: "Error" was applied by mistake
         p.remove(q["a1"], choice=0)
         assert window.banner.text() == messages.CODING_REMOVED and window.coded_quotations.count() == 0
-        for fmt in ExportFormat:
+        for fmt in TEXT_EXPORT_FORMATS:
             prompts.exports.append((out / f"antes.{fmt.value}", fmt))
             window.action_export.trigger()
             p.settle()
@@ -476,7 +476,7 @@ def test_end_to_end_researcher_journey(qapp: QApplication, prompts: Any, wait: W
         assert p.label(q["a1"]).endswith("C\u00f3digos: Tema") and p.label(q["a2"]).endswith("C\u00f3digos: Tema")
         p.show("b.txt")
         assert p.label(q["b2"]).endswith("Sin c\u00f3digo")
-        for fmt in ExportFormat:
+        for fmt in TEXT_EXPORT_FORMATS:
             prompts.exports.append((out / f"despues.{fmt.value}", fmt))
             window.action_export.trigger()
             p.settle()

@@ -50,7 +50,7 @@ from aspicioqda.domain.ids import AttributeId, CodeId, CodingId, DocumentGroupId
 from aspicioqda.domain.offsets import CodePoint
 from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter
 from aspicioqda.interchange import coded_quotations as cq
-from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
+from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS, ExportFormat, export_coded_quotations
 from aspicioqda.interchange.retrieval_export import (
     RETRIEVAL_CSV_COLUMNS,
     NothingRetrieved,
@@ -413,7 +413,7 @@ def test_a_quotation_with_two_matching_codings_has_two_csv_rows_and_one_section(
 
 def test_unrelated_codings_and_quotations_are_never_exported(world: World, tmp_path: Path) -> None:
     shown = shown_for(world, "R", False)  # only Raiz itself: qa1 and qb2
-    for fmt in ExportFormat:
+    for fmt in TEXT_EXPORT_FORMATS:
         content = read(export(world, tmp_path, shown, fmt, name=f"solo-{fmt.value}"))
         assert world.codings[("qa1", "R")] in content and world.codings[("qb2", "R")] in content
         for unrelated in (("qa1", "H"), ("qa1", "O"), ("qb1", "H"), ("qa2", "N"), ("qc1", "H")):
@@ -426,7 +426,7 @@ def test_unrelated_codings_and_quotations_are_never_exported(world: World, tmp_p
 def test_a_filtered_out_document_never_appears(world: World, tmp_path: Path) -> None:
     criteria = RetrievalFilter.of([world.docs["B"]])
     shown = shown_for(world, "R", True, criteria)
-    for fmt in ExportFormat:
+    for fmt in TEXT_EXPORT_FORMATS:
         content = read(export(world, tmp_path, shown, fmt, name=f"b-{fmt.value}"))
         assert world.q["qb1"] in content and world.q["qb2"] in content
         assert world.q["qa1"] not in content and world.q["qc1"] not in content

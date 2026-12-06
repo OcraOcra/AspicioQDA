@@ -51,6 +51,12 @@ from aspicioqda.app.exports import (
 )
 from aspicioqda.app.session import ProjectSession
 from aspicioqda.domain.errors import ErrorCode, ValidationError
+from aspicioqda.interchange.xlsx_writer import (
+    CellScalar,
+    XlsxWorkbookResult,
+    finalize_workbook_with_summary,
+    prepare_tabular_sheet,
+)
 
 FORMAT_VERSION: Final = 1
 
@@ -61,6 +67,15 @@ class ExportFormat(StrEnum):
     MARKDOWN = "md"
     CSV = "csv"
     TEXT = "txt"
+    XLSX = "xlsx"
+
+
+#: UTF-8 text-based export formats (excludes binary ``ExportFormat.XLSX``).
+TEXT_EXPORT_FORMATS: Final[tuple[ExportFormat, ...]] = (
+    ExportFormat.MARKDOWN,
+    ExportFormat.CSV,
+    ExportFormat.TEXT,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +90,7 @@ class ExportSummary:
     protected_cells: int
     size: int
     sha256: str
+    truncated_cells: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,6 +463,69 @@ def render_text(export: CodingExport) -> Rendered:
     return Rendered("\n".join(w.lines) + "\n")
 
 
+def base_xlsx_cells(document: ExportDocument, q: ExportQuotation, c: ExportCoding) -> dict[str, CellScalar]:
+    """The typed cells of one coding record for ``CSV_COLUMNS`` (integers kept numeric for XLSX)."""
+    return {
+        "documento_id": document.document_id,
+        "documento_nombre": document.name,
+        "revision_id": q.revision_id,
+        "revision_numero": q.revision_seq,
+        "revision_texto_sha256": q.revision_text_sha256,
+        "cita_id": q.quotation_id,
+        "inicio_cp": int(q.start),
+        "fin_cp": int(q.end),
+        "longitud_cp": int(q.end - q.start),
+        "cita_texto": q.text_snapshot,
+        "cita_comentario": q.comment,
+        "cita_creada_en": q.created_at,
+        "cita_autoria_id": q.created_by,
+        "cita_autoria_nombre": q.created_by_name,
+        "codigo_id": c.code_id,
+        "codigo_nombre": c.code_name,
+        "codificacion_id": c.coding_id,
+        "codificacion_creada_en": c.created_at,
+        "codificacion_autoria_id": c.created_by,
+        "codificacion_autoria_nombre": c.created_by_name,
+    }
+
+
+def render_xlsx(export: CodingExport) -> XlsxWorkbookResult:
+    """Render ``export`` as a deterministic OOXML ``.xlsx`` workbook (``Resumen`` + ``Citas codificadas``)."""
+    rows: list[dict[str, CellScalar]] = [
+        base_xlsx_cells(document, q, c) for document in export.documents for q in document.quotations for c in q.codings
+    ]
+    data_sheet = prepare_tabular_sheet(
+        "Citas codificadas",
+        CSV_COLUMNS,
+        rows,
+        protected_columns=PROTECTED_COLUMNS,
+        auto_filter=True,
+        freeze_header=True,
+    )
+    uncoded = export.quotation_count - export.coded_quotation_count
+    summary_rows: list[tuple[str, CellScalar]] = [
+        ("Formato", "Exportaci\u00f3n de citas codificadas (XLSX)"),
+        ("Versi\u00f3n del formato", FORMAT_VERSION),
+        ("Aviso de privacidad", PRIVACY_NOTICE),
+        ("Posiciones", POSITION_NOTE),
+        ("Proyecto", export.project_name),
+        ("Identificador del proyecto", export.project_id),
+    ]
+    if export.project_description:
+        summary_rows.append(("Descripci\u00f3n del proyecto", export.project_description))
+    summary_rows.extend(
+        [
+            ("Documentos del proyecto", export.document_count),
+            ("Documentos con citas codificadas", len(export.documents)),
+            ("Citas del proyecto", export.quotation_count),
+            ("Citas codificadas (exportadas)", export.coded_quotation_count),
+            ("Citas sin codificar (no exportadas)", uncoded),
+            ("Codificaciones exportadas (una por cada c\u00f3digo aplicado a una cita)", export.coding_count),
+        ]
+    )
+    return finalize_workbook_with_summary(summary_rows, (data_sheet,))
+
+
 # --- service ---------------------------------------------------------------------------------------------------------
 
 RENDERERS: Final = {
@@ -468,6 +547,20 @@ def export_coded_quotations(session: ProjectSession, target: Path, export_format
     uncoded = export.quotation_count - export.coded_quotation_count
     if export.coding_count == 0:
         return NothingToExport(export_format, export.document_count, uncoded)
+    if export_format is ExportFormat.XLSX:
+        workbook = render_xlsx(export)
+        published = write_export(session, target, workbook.data)
+        return ExportSummary(
+            export_format,
+            len(export.documents),
+            export.coded_quotation_count,
+            export.coding_count,
+            uncoded,
+            workbook.protected_cells,
+            published.size,
+            published.sha256,
+            truncated_cells=workbook.truncated_cells,
+        )
     rendered = render(export, export_format)
     published = write_export(session, target, rendered.text.encode("utf-8"))
     return ExportSummary(

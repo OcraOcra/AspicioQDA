@@ -25,13 +25,14 @@ Key invariants:
 from dataclasses import dataclass
 
 from aspicioqda.app.document_filters import matching_document_ids
-from aspicioqda.app.session import ProjectSession, session_search_cache, session_store
+from aspicioqda.app.session import ProjectSession, SearchViewCache, session_search_cache, session_store
 from aspicioqda.domain.errors import ErrorCode, IntegrityError, ValidationError
 from aspicioqda.domain.ids import DocumentId
 from aspicioqda.domain.offsets import CpRange
 from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter
-from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, SearchQuery, check_search_page
+from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, SearchQuery, check_search_page
 from aspicioqda.storage import repo
+from aspicioqda.storage.repo import Reader
 from aspicioqda.text.context import ContextSide, SplitStatus
 from aspicioqda.text.search import FoldedRevisionView, build_search_view, fold_query_text, search_revision
 
@@ -78,72 +79,85 @@ class SearchResults:
     document_counts: tuple[DocumentHitCount, ...]
 
 
-def search_documents(
-    session: ProjectSession,
+def _check_page_bounds(limit: int, offset: int, max_limit: int) -> None:
+    if max_limit == MAX_SEARCH_LIMIT:
+        check_search_page(limit, offset)
+        return
+    if type(limit) is not int:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "limit", "reason": "not_int"})
+    if limit < 1 or limit > max_limit:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "limit", "reason": "out_of_range"})
+    if type(offset) is not int:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "offset", "reason": "not_int"})
+    if offset < 0:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "offset", "reason": "negative"})
+
+
+def search_documents_in(
+    read: Reader,
+    cache: SearchViewCache,
     query: SearchQuery,
     *,
     criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER,
     limit: int = DEFAULT_SEARCH_LIMIT,
     offset: int = 0,
+    max_limit: int = MAX_SEARCH_LIMIT,
 ) -> SearchResults:
-    """Search current revisions of scoped documents and return a paginated, immutable ``SearchResults``."""
-    store, _author = session_store(session)
-    cache = session_search_cache(session)
+    """Search current revisions inside the caller's open read transaction (never opens or writes a transaction)."""
     if type(query) is not SearchQuery:
         raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "query", "reason": "query_type"})
     if type(criteria) is not RetrievalFilter:
         raise ValidationError(
             ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "retrieval_filter", "reason": "criteria_type"}
         )
-    check_search_page(limit, offset)
+    _check_page_bounds(limit, offset, max_limit)
     fold_query_text(query.text, ignore_case=query.ignore_case, ignore_diacritics=query.ignore_diacritics)
 
-    with store.read() as read:
-        all_docs = repo.list_documents(read)
-        if criteria.document_ids:
-            known_ids = {doc.id for doc in all_docs}
-            for document_id in sorted(criteria.document_ids):
-                if document_id not in known_ids:
-                    raise ValidationError(
-                        ErrorCode.REFERENCE_NOT_FOUND,
-                        entity_ids=(document_id,),
-                        detail={"entity": "document", "reason": "unknown"},
-                    )
-        found = matching_document_ids(read, criteria.documents)
-        passing_ids = set(found.document_ids)
-        if criteria.document_ids:
-            passing_ids &= criteria.document_ids
-        scoped_docs = [doc for doc in all_docs if doc.id in passing_ids]
-
-        scoped_ids = [doc.id for doc in scoped_docs]
-        metas = repo.list_current_revision_metas(read, scoped_ids) if scoped_ids else {}
-        for doc in scoped_docs:
-            if doc.id not in metas:
-                raise IntegrityError(
-                    ErrorCode.INVALID_STORED_RECORD,
-                    entity_ids=(doc.id,),
-                    detail={"entity": "document", "reason": "missing_current_revision"},
+    all_docs = repo.list_documents(read)
+    if criteria.document_ids:
+        known_ids = {doc.id for doc in all_docs}
+        for document_id in sorted(criteria.document_ids):
+            if document_id not in known_ids:
+                raise ValidationError(
+                    ErrorCode.REFERENCE_NOT_FOUND,
+                    entity_ids=(document_id,),
+                    detail={"entity": "document", "reason": "unknown"},
                 )
+    found = matching_document_ids(read, criteria.documents)
+    passing_ids = set(found.document_ids)
+    if criteria.document_ids:
+        passing_ids &= criteria.document_ids
+    scoped_docs = [doc for doc in all_docs if doc.id in passing_ids]
 
-        views: dict[DocumentId, FoldedRevisionView] = {}
-        miss_doc_ids: list[DocumentId] = []
-        for doc in scoped_docs:
-            meta = metas[doc.id]
-            key = (meta.revision_id, meta.text_sha256, query.ignore_case, query.ignore_diacritics)
-            cached = cache.get(key)
-            if (
-                cached is not None
-                and cached.revision_id == meta.revision_id
-                and cached.text_sha256 == meta.text_sha256
-                and cached.cp_length == meta.cp_length
-                and cached.ignore_case == query.ignore_case
-                and cached.ignore_diacritics == query.ignore_diacritics
-            ):
-                views[doc.id] = cached
-            else:
-                miss_doc_ids.append(doc.id)
+    scoped_ids = [doc.id for doc in scoped_docs]
+    metas = repo.list_current_revision_metas(read, scoped_ids) if scoped_ids else {}
+    for doc in scoped_docs:
+        if doc.id not in metas:
+            raise IntegrityError(
+                ErrorCode.INVALID_STORED_RECORD,
+                entity_ids=(doc.id,),
+                detail={"entity": "document", "reason": "missing_current_revision"},
+            )
 
-        text_rows = repo.list_current_revision_texts(read, miss_doc_ids) if miss_doc_ids else {}
+    views: dict[DocumentId, FoldedRevisionView] = {}
+    miss_doc_ids: list[DocumentId] = []
+    for doc in scoped_docs:
+        meta = metas[doc.id]
+        key = (meta.revision_id, meta.text_sha256, query.ignore_case, query.ignore_diacritics)
+        cached = cache.get(key)
+        if (
+            cached is not None
+            and cached.revision_id == meta.revision_id
+            and cached.text_sha256 == meta.text_sha256
+            and cached.cp_length == meta.cp_length
+            and cached.ignore_case == query.ignore_case
+            and cached.ignore_diacritics == query.ignore_diacritics
+        ):
+            views[doc.id] = cached
+        else:
+            miss_doc_ids.append(doc.id)
+
+    text_rows = repo.list_current_revision_texts(read, miss_doc_ids) if miss_doc_ids else {}
 
     for doc_id in miss_doc_ids:
         meta = metas[doc_id]
@@ -224,3 +238,27 @@ def search_documents(
         documents_with_hits=len(document_counts),
         document_counts=tuple(document_counts),
     )
+
+
+def search_documents(
+    session: ProjectSession,
+    query: SearchQuery,
+    *,
+    criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER,
+    limit: int = DEFAULT_SEARCH_LIMIT,
+    offset: int = 0,
+) -> SearchResults:
+    """Search current revisions of scoped documents and return a paginated, immutable ``SearchResults``."""
+    store, _author = session_store(session)
+    cache = session_search_cache(session)
+    if type(query) is not SearchQuery:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "query", "reason": "query_type"})
+    if type(criteria) is not RetrievalFilter:
+        raise ValidationError(
+            ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "retrieval_filter", "reason": "criteria_type"}
+        )
+    check_search_page(limit, offset)
+    fold_query_text(query.text, ignore_case=query.ignore_case, ignore_diacritics=query.ignore_diacritics)
+
+    with store.read() as read:
+        return search_documents_in(read, cache, query, criteria=criteria, limit=limit, offset=offset)

@@ -11,7 +11,7 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 
 from aspicioqda.interchange import coded_quotations
-from aspicioqda.interchange.coded_quotations import ExportFormat
+from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS, ExportFormat
 from aspicioqda.storage.locking import acquire_project_lock
 from aspicioqda.ui import messages
 from aspicioqda.ui.main_window import EXPORT_FILTER_BY_FORMAT, EXPORT_FILTERS, MainWindow, export_choice
@@ -92,7 +92,7 @@ def test_exporting_all_three_formats_from_the_window(
     snapshot = TEXT[TEXT.index("\U0001f600") : TEXT.index("coma") + 4]
     out = tmp_path / "salida"
     out.mkdir()
-    for fmt in ExportFormat:
+    for fmt in TEXT_EXPORT_FORMATS:
         target = out / f"resultados.{fmt.value}"
         export_via_window(window, prompts, wait, target, fmt)
         assert window.banner_kind == "info" and window.banner.text().startswith("Exportaci\u00f3n completada")

@@ -57,6 +57,12 @@ from aspicioqda.interchange.coded_quotations import (
     needs_block,
     text_delimiters,
 )
+from aspicioqda.interchange.xlsx_writer import (
+    CellScalar,
+    XlsxWorkbookResult,
+    finalize_workbook_with_summary,
+    prepare_tabular_sheet,
+)
 
 CODEBOOK_FORMAT_VERSION: Final = 1
 #: Written for an empty description; a description with exactly this text is written in a delimited block instead.
@@ -92,6 +98,7 @@ class CodebookSummary:
     protected_cells: int
     size: int
     sha256: str
+    truncated_cells: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +354,60 @@ def render_codebook_csv(export: CodebookExport) -> Rendered:
     return Rendered("".join(record + "\r\n" for record in records), protected_cells)
 
 
+def render_codebook_xlsx(export: CodebookExport) -> XlsxWorkbookResult:
+    """Render ``export`` as a deterministic OOXML ``.xlsx`` workbook (``Resumen`` + ``Libro de c\u00f3digos``)."""
+    rows: list[dict[str, CellScalar]] = [
+        {
+            "codigo_id": c.code_id,
+            "codigo_superior_id": c.parent_id or "",
+            "numero": c.number,
+            "nivel": c.depth + 1,
+            "codigo_nombre": c.name,
+            "descripcion": c.description,
+            "color": c.color or "",
+            "aplicable": _yes_no(c.is_codable),
+            "subcodigos_directos": c.child_count,
+            "codificaciones_directas": c.direct_codings,
+            "creado_en": c.created_at,
+            "creado_por_id": c.created_by,
+            "creado_por_nombre": c.created_by_name,
+            "modificado_en": c.modified_at,
+            "modificado_por_id": c.modified_by,
+            "modificado_por_nombre": c.modified_by_name,
+        }
+        for c in export.codes
+    ]
+    data_sheet = prepare_tabular_sheet(
+        "Libro de c\u00f3digos",
+        CODEBOOK_COLUMNS,
+        rows,
+        protected_columns=CODEBOOK_PROTECTED_COLUMNS,
+        auto_filter=True,
+        freeze_header=True,
+    )
+    summary_rows: list[tuple[str, CellScalar]] = [
+        ("Formato", "Libro de c\u00f3digos (XLSX)"),
+        ("Versi\u00f3n del formato", CODEBOOK_FORMAT_VERSION),
+        ("Nota de formato", NOT_REFI),
+        ("Aviso de privacidad", CODEBOOK_PRIVACY),
+        ("Orden", ORDER_NOTE),
+        ("Codificaciones directas", DIRECT_NOTE),
+        ("Proyecto", export.project_name),
+        ("Identificador del proyecto", export.project_id),
+    ]
+    if export.project_description:
+        summary_rows.append(("Descripci\u00f3n del proyecto", export.project_description))
+    summary_rows.extend(
+        [
+            ("C\u00f3digos", len(export.codes)),
+            ("C\u00f3digos ra\u00edz", export.root_count),
+            ("Categor\u00edas que no se aplican a citas", export.non_codable_count),
+            ("Codificaciones directas en total", export.direct_coding_count),
+        ]
+    )
+    return finalize_workbook_with_summary(summary_rows, (data_sheet,))
+
+
 # --- service ---------------------------------------------------------------------------------------------------------
 
 CODEBOOK_RENDERERS: Final = {
@@ -363,6 +424,20 @@ def export_codebook(session: ProjectSession, target: Path, export_format: Export
     export = codebook_export(session)
     if not export.codes:
         return EmptyCodebook(export_format)
+    if export_format is ExportFormat.XLSX:
+        workbook = render_codebook_xlsx(export)
+        published = write_export(session, target, workbook.data)
+        return CodebookSummary(
+            export_format,
+            len(export.codes),
+            export.root_count,
+            export.non_codable_count,
+            export.direct_coding_count,
+            workbook.protected_cells,
+            published.size,
+            published.sha256,
+            truncated_cells=workbook.truncated_cells,
+        )
     rendered = CODEBOOK_RENDERERS[export_format](export)
     published = write_export(session, target, rendered.text.encode("utf-8"))
     return CodebookSummary(
