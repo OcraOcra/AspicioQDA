@@ -78,7 +78,7 @@ from aspicioqda.app.queries import QuotationView, _coding_views, _view
 from aspicioqda.app.session import ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import CodeId, CodingId, DocumentId, QuotationId
-from aspicioqda.domain.records import Code, Coding
+from aspicioqda.domain.records import Code, Coding, Quotation
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.storage import repo
 from aspicioqda.storage.repo import Reader
@@ -235,34 +235,38 @@ def _retrieve(
         return _retrieve_in(read, code_id, include_subcodes, criteria)
 
 
-def _retrieve_in(read: Reader, code_id: CodeId, include_subcodes: bool, criteria: RetrievalFilter | None) -> _Core:
-    """``_retrieve`` inside the caller's read transaction (nothing is opened, nothing nests)."""
-    selected = repo.get_code(read, code_id)
-    if selected is None:
-        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(code_id,), detail={"entity": "code"})
-    scope = None if criteria is None else _scope(read, criteria)
+def _matching_codes(
+    read: Reader, selected: Code, include_subcodes: bool
+) -> dict[CodeId, tuple[int, tuple[str, ...], str]]:
     matching: dict[CodeId, tuple[int, tuple[str, ...], str]] = {selected.id: (0, (selected.name,), selected.name)}
     if include_subcodes:
         for code, depth, path in _descendants(repo.list_codes(read), selected):
             matching[code.id] = (depth, path, code.name)
-    matched_rows: list[Coding] = repo.list_codings_for_codes(read, list(matching))
-    quotation_ids: list[QuotationId] = list(dict.fromkeys(c.quotation_id for c in matched_rows))
-    quotations = repo.list_quotations_by_ids(read, quotation_ids) if quotation_ids else []
-    unfiltered_total = len(quotations)
-    if scope is not None:  # keep the quotations of the documents in scope: an ordered subsequence
-        quotations = [q for q in quotations if q.document_id in scope.document_ids]
-        kept = {q.id for q in quotations}
-        matched_rows = [row for row in matched_rows if row.quotation_id in kept]
-        quotation_ids = [q.id for q in quotations]
-    codings = _coding_views(read, repo.list_codings_for_quotations(read, quotation_ids)) if quotation_ids else {}
+    return matching
+
+
+def _build_retrieved_quotations(
+    read: Reader,
+    selected_id: CodeId,
+    matching: dict[CodeId, tuple[int, tuple[str, ...], str]],
+    quotations: list[Quotation],
+    matched_rows: list[Coding],
+) -> tuple[RetrievedQuotation, ...]:
+    if not quotations:
+        return ()
+    quotation_ids = [q.id for q in quotations]
+    kept = set(quotation_ids)
+    codings = _coding_views(read, repo.list_codings_for_quotations(read, quotation_ids))
     matched_by_quotation: dict[QuotationId, list[MatchedCoding]] = {}
     for row in matched_rows:
+        if row.quotation_id not in kept:
+            continue
         depth, path, name = matching[row.code_id]
-        kind = MatchKind.DIRECT if row.code_id == selected.id else MatchKind.SUBCODE
+        kind = MatchKind.DIRECT if row.code_id == selected_id else MatchKind.SUBCODE
         matched_by_quotation.setdefault(row.quotation_id, []).append(
             MatchedCoding(row.id, row.code_id, name, kind, depth, path)
         )
-    results = tuple(
+    return tuple(
         RetrievedQuotation(
             _view(quotation, codings.get(quotation.id, ())),
             tuple(
@@ -271,8 +275,16 @@ def _retrieve_in(read: Reader, code_id: CodeId, include_subcodes: bool, criteria
         )
         for quotation in quotations
     )
+
+
+def _assemble_code_retrieval(
+    selected: Code,
+    include_subcodes: bool,
+    results: tuple[RetrievedQuotation, ...],
+    descendant_codes: int,
+) -> CodeRetrieval:
     direct = sum(1 for r in results if r.has_direct)
-    retrieval = CodeRetrieval(
+    return CodeRetrieval(
         selected.id,
         selected.name,
         selected.is_codable,
@@ -282,8 +294,25 @@ def _retrieve_in(read: Reader, code_id: CodeId, include_subcodes: bool, criteria
         len(results) - direct,
         len(results),
         sum(len(r.matched) for r in results),
-        len(matching) - 1,
+        descendant_codes,
     )
+
+
+def _retrieve_in(read: Reader, code_id: CodeId, include_subcodes: bool, criteria: RetrievalFilter | None) -> _Core:
+    """``_retrieve`` inside the caller's read transaction (nothing is opened, nothing nests)."""
+    selected = repo.get_code(read, code_id)
+    if selected is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(code_id,), detail={"entity": "code"})
+    scope = None if criteria is None else _scope(read, criteria)
+    matching = _matching_codes(read, selected, include_subcodes)
+    matched_rows: list[Coding] = repo.list_codings_for_codes(read, list(matching))
+    quotation_ids: list[QuotationId] = list(dict.fromkeys(c.quotation_id for c in matched_rows))
+    quotations = repo.list_quotations_by_ids(read, quotation_ids) if quotation_ids else []
+    unfiltered_total = len(quotations)
+    if scope is not None:  # keep the quotations of the documents in scope: an ordered subsequence
+        quotations = [q for q in quotations if q.document_id in scope.document_ids]
+    results = _build_retrieved_quotations(read, selected.id, matching, quotations, matched_rows)
+    retrieval = _assemble_code_retrieval(selected, include_subcodes, results, len(matching) - 1)
     return _Core(retrieval, scope, unfiltered_total)
 
 
