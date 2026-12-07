@@ -4,6 +4,7 @@ import csv
 import io
 import sqlite3
 import threading
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from tests.ui.test_ui_codebook import codebook
 from tests.ui.test_ui_coding_navigation import Project, states
 
 from aspicioqda.interchange import codebook as codebook_module
-from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS, ExportFormat
+from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.storage.locking import acquire_project_lock
 from aspicioqda.ui import messages
 from aspicioqda.ui.main_window import MainWindow
@@ -38,25 +39,27 @@ def coding_rows(path: Path) -> list[tuple[Any, ...]]:
         conn.close()
 
 
-def test_all_three_formats_from_the_codebook_toolbar(
+def test_all_four_formats_from_the_codebook_toolbar(
     window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path
 ) -> None:
     p, _q = codebook(window, prompts, wait, tmp_path)
     out = tmp_path / "salida"
     out.mkdir()
     assert window.action_export_codebook.isEnabled()
-    for fmt in TEXT_EXPORT_FORMATS:
+    for fmt in ExportFormat:
         export_codebook(window, prompts, wait, out / f"libro.{fmt.value}", fmt)
         assert window.banner_kind == "info" and window.banner.text().startswith("Libro de c\u00f3digos exportado")
         assert "3 c\u00f3digos (2 en la ra\u00edz, 0 categor\u00edas que no se aplican), 3 codificaciones directas" in (
             window.banner.text()
         )
         assert messages.CODEBOOK_PRIVACY_REMINDER in window.banner.text() and str(out) not in window.banner.text()
-    assert sorted(f.name for f in out.iterdir()) == ["libro.csv", "libro.md", "libro.txt"]
+    assert sorted(f.name for f in out.iterdir()) == ["libro.csv", "libro.md", "libro.txt", "libro.xlsx"]
     rows = list(csv.DictReader(io.StringIO((out / "libro.csv").read_text(encoding="utf-8"), newline="")))
     assert [r["codigo_id"] for r in rows] == window.codes.code_ids()  # the same order as the tree
     assert {r["codigo_id"]: r["codigo_superior_id"] for r in rows}[p.codes["Sub"]] == p.codes["Categoria"]
-    assert [s[-1] for s in states(window, "ExportCodebook")] == ["completed"] * 3
+    with zipfile.ZipFile(out / "libro.xlsx", "r") as zf:
+        assert "xl/worksheets/sheet2.xml" in zf.namelist()
+    assert [s[-1] for s in states(window, "ExportCodebook")] == ["completed"] * 4
 
 
 def test_empty_codebook_existing_destination_and_cancel(

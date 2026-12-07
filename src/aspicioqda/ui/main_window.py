@@ -191,6 +191,7 @@ from aspicioqda.app.commands import (
     QuotationReport,
 )
 from aspicioqda.app.comparative import ComparativeRetrieval
+from aspicioqda.app.comparative_export import ShownComparison, shown_comparison
 from aspicioqda.app.context import QuotationContext
 from aspicioqda.app.document_filters import DocumentFilterOptions, FilteredDocuments, ambiguous_values, include_selected
 from aspicioqda.app.groups import DocumentGroupView, GroupChange, GroupDeletion, MembershipChange
@@ -214,6 +215,7 @@ from aspicioqda.app.queries import AuthorView, CodeNode, DocumentSummary, Quotat
 from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCoding, MatchKind, RetrievalFilterOptions
 from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
 from aspicioqda.app.search import SearchHit, SearchResults
+from aspicioqda.app.search_export import ShownSearch, shown_search
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.comparative import (
     AttributeComparison,
@@ -229,7 +231,11 @@ from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, Retrieval
 from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, SearchQuery
 from aspicioqda.interchange.codebook import CodebookSummary, EmptyCodebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, ExportSummary, NothingToExport
+from aspicioqda.interchange.comparative_export import ComparativeExportSummary, NothingToExportComparison
+from aspicioqda.interchange.memo_export import MemoExportSummary, NothingToExportMemos
+from aspicioqda.interchange.refi_export import RefiExportSummary
 from aspicioqda.interchange.retrieval_export import NothingRetrieved, RetrievalExportSummary
+from aspicioqda.interchange.search_export import NothingToExportSearch, SearchExportSummary
 from aspicioqda.text.errors import PositionError
 from aspicioqda.text.search import fold_query_text
 from aspicioqda.ui import messages
@@ -256,6 +262,7 @@ from aspicioqda.ui.memo_dialogs import (
     UnsavedMemoChoice,
 )
 from aspicioqda.ui.memos_panel import MemosPanel
+from aspicioqda.ui.refi_report_dialog import RefiExportReportDialog
 from aspicioqda.ui.search_panel import SearchPanel
 from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
 from aspicioqda.ui.worker import (
@@ -279,8 +286,12 @@ from aspicioqda.ui.worker import (
     EditQuotationComment,
     ErrorInfo,
     ExportCodebook,
+    ExportComparison,
+    ExportMemos,
+    ExportRefiQda,
     ExportResults,
     ExportRetrieval,
+    ExportSearchResults,
     ImportDocument,
     LinkMemo,
     LoadAttributes,
@@ -350,6 +361,10 @@ CHANGES: Final = (
     ExportResults,
     ExportRetrieval,
     ExportCodebook,
+    ExportMemos,
+    ExportSearchResults,
+    ExportComparison,
+    ExportRefiQda,
     CreateGroup,
     EditGroup,
     SetGroupMembers,
@@ -613,6 +628,26 @@ class Prompts(Protocol):
         """Where and in which format to export the shown retrieval (Stage A9.4), or ``None`` to cancel."""
         ...
 
+    def memo_export_destination(self, parent: QWidget, *, single: bool) -> Path | None:
+        """Where to export one memo or all memos as Markdown (Stage A12.3), or ``None`` to cancel."""
+        ...
+
+    def search_export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        """Where and in which format (XLSX/CSV/MD) to export KWIC search results (Stage A12.3), or ``None``."""
+        ...
+
+    def comparative_export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        """Where and in which format (XLSX/CSV/MD) to export comparative retrieval (Stage A12.3), or ``None``."""
+        ...
+
+    def refi_export_destination(self, parent: QWidget) -> Path | None:
+        """Where to export the REFI-QDA ``.qdpx`` package (Stage A12.3), or ``None`` to cancel."""
+        ...
+
+    def show_refi_export_report(self, parent: QWidget, title: str, text: str, summary: RefiExportSummary) -> None:
+        """Show the modal read-only REFI-QDA export warnings/omissions report (Stage A12.3)."""
+        ...
+
     def confirm_unsaved_memo(self, parent: QWidget) -> UnsavedMemoChoice:
         """Ask how to handle unsaved memo edits: ``save``, ``discard`` or ``cancel`` (Stage A8.3)."""
         ...
@@ -707,6 +742,45 @@ class QtPrompts:
     def retrieval_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
         return self._export_destination(parent, messages.RETRIEVAL_EXPORT_DIALOG_TITLE)
 
+    def memo_export_destination(self, parent: QWidget, *, single: bool) -> Path | None:
+        title = messages.MEMO_EXPORT_DIALOG_TITLE_SINGLE if single else messages.MEMO_EXPORT_DIALOG_TITLE_ALL
+        path, _selected = QFileDialog.getSaveFileName(
+            parent,
+            title,
+            "",
+            MEMO_EXPORT_FILTERS,
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        return single_format_export_path(path, ".md") if path else None
+
+    def search_export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self._tabular_export_destination(parent, messages.SEARCH_EXPORT_DIALOG_TITLE)
+
+    def comparative_export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        return self._tabular_export_destination(parent, messages.COMPARISON_EXPORT_DIALOG_TITLE)
+
+    def refi_export_destination(self, parent: QWidget) -> Path | None:
+        path, _selected = QFileDialog.getSaveFileName(
+            parent,
+            messages.REFI_EXPORT_DIALOG_TITLE,
+            "",
+            REFI_EXPORT_FILTERS,
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        return single_format_export_path(path, ".qdpx") if path else None
+
+    def show_refi_export_report(self, parent: QWidget, title: str, text: str, summary: RefiExportSummary) -> None:
+        del summary
+        dialog = RefiExportReportDialog(parent, title, text)
+        if isinstance(parent, MainWindow):
+            parent._refi_report_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            if isinstance(parent, MainWindow) and parent._refi_report_dialog is dialog:
+                parent._refi_report_dialog = None
+        dialog.deleteLater()
+
     @staticmethod
     def _export_destination(parent: QWidget, title: str) -> tuple[Path, ExportFormat] | None:
         path, selected = QFileDialog.getSaveFileName(
@@ -717,6 +791,26 @@ class QtPrompts:
             options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is refused, never replaced
         )
         return export_choice(path, selected) if path else None
+
+    @staticmethod
+    def _tabular_export_destination(parent: QWidget, title: str) -> tuple[Path, ExportFormat] | None:
+        path, selected = QFileDialog.getSaveFileName(
+            parent,
+            title,
+            "",
+            TABULAR_EXPORT_FILTERS,
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        return (
+            export_choice(
+                path,
+                selected,
+                allowed=TABULAR_EXPORT_FILTER_BY_FORMAT,
+                default_format=ExportFormat.XLSX,
+            )
+            if path
+            else None
+        )
 
     def group_form(self, parent: QWidget, title: str, name: str, description: str) -> tuple[str, str] | None:
         dialog = GroupFormDialog(parent, title, name, description)
@@ -858,26 +952,47 @@ class QtPrompts:
         return dialog.selected_query() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
-#: The export-format selector of the save dialog: one filter per format.
+#: The export-format selector of the save dialog: one filter per format (D3: Markdown, CSV, text, Excel).
 EXPORT_FILTER_BY_FORMAT: Final = {
     ExportFormat.MARKDOWN: "Markdown (*.md)",
     ExportFormat.CSV: "CSV (*.csv)",
     ExportFormat.TEXT: "Texto (*.txt)",
+    ExportFormat.XLSX: "Excel (*.xlsx)",
 }
 EXPORT_FILTERS: Final = ";;".join(EXPORT_FILTER_BY_FORMAT.values())
+TABULAR_EXPORT_FILTER_BY_FORMAT: Final = {
+    ExportFormat.XLSX: "Excel (*.xlsx)",
+    ExportFormat.CSV: "CSV (*.csv)",
+    ExportFormat.MARKDOWN: "Markdown (*.md)",
+}
+TABULAR_EXPORT_FILTERS: Final = ";;".join(TABULAR_EXPORT_FILTER_BY_FORMAT.values())
+MEMO_EXPORT_FILTERS: Final = "Markdown (*.md)"
+REFI_EXPORT_FILTERS: Final = "Paquete REFI-QDA (*.qdpx)"
 
 
-def export_choice(path: str, selected_filter: str) -> tuple[Path, ExportFormat]:
+def export_choice(
+    path: str,
+    selected_filter: str,
+    *,
+    allowed: dict[ExportFormat, str] = EXPORT_FILTER_BY_FORMAT,
+    default_format: ExportFormat = ExportFormat.MARKDOWN,
+) -> tuple[Path, ExportFormat]:
     """The export target and format from the save dialog: a known suffix typed by the user decides the format;
     otherwise the selected filter does, and its suffix is appended."""
     target = Path(path)
-    for export_format in ExportFormat:
+    for export_format in allowed:
         if target.suffix.lower() == f".{export_format.value}":
             return target, export_format
-    chosen = next(
-        (f for f, label in EXPORT_FILTER_BY_FORMAT.items() if label == selected_filter), ExportFormat.MARKDOWN
-    )
+    chosen = next((f for f, label in allowed.items() if label == selected_filter), default_format)
     return target.with_name(f"{target.name}.{chosen.value}"), chosen
+
+
+def single_format_export_path(path: str, suffix: str) -> Path:
+    """Append ``suffix`` unless ``path`` already ends with it (case-insensitive)."""
+    target = Path(path)
+    if target.suffix.lower() == suffix.lower():
+        return target
+    return target.with_name(f"{target.name}{suffix}")
 
 
 @dataclass(slots=True)
@@ -1058,6 +1173,7 @@ class MainWindow(QMainWindow):
         self._search_options_seq = 0
         self._search_criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
         self._search_results: SearchResults | None = None
+        self._search_shown: ShownSearch | None = None
         self._search_loaded_hits: list[SearchHit] = []
         self._search_active_query: SearchQuery | None = None
         self._search_active_criteria: RetrievalFilter = EMPTY_RETRIEVAL_FILTER
@@ -1072,11 +1188,14 @@ class MainWindow(QMainWindow):
         self._comparison_context_seq = 0
         self._comparison_query: ComparativeQuery | None = None
         self._comparison_result: ComparativeRetrieval | None = None
+        self._comparison_shown: ShownComparison | None = None
         self._comparison_options: DocumentFilterOptions | None = None
         self._comparison_dialog_open = False
         self._comparison_dialog_wanted = False
         self._comparison_preselect_code: CodeId | None = None
         self._comparison_context_dialog: ContextDialog | None = None
+        #: Stage A12.3: modal read-only REFI-QDA export report dialog tracked for clean project-close dismissal.
+        self._refi_report_dialog: RefiExportReportDialog | None = None
 
         # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
         # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
@@ -1160,6 +1279,8 @@ class MainWindow(QMainWindow):
         self.memos_panel.link_memo_requested.connect(self.link_current_memo)
         self.memos_panel.open_evidence_requested.connect(self.open_selected_memo_evidence)
         self.memos_panel.unlink_evidence_requested.connect(self.unlink_selected_memo_evidence)
+        self.memos_panel.export_memo_requested.connect(self.export_current_memo)
+        self.memos_panel.export_all_memos_requested.connect(self.export_all_memos)
         self.memos_panel.memo_selection_requested.connect(self._memo_list_selection_requested)
 
         self.search_panel = SearchPanel()
@@ -1169,10 +1290,12 @@ class MainWindow(QMainWindow):
         self.search_panel.scope_clear_requested.connect(self.clear_search_scope)
         self.search_panel.hit_activated.connect(self._navigate_to_search_hit)
         self.search_panel.load_more_requested.connect(self.load_more_search_results)
+        self.search_panel.export_requested.connect(self.export_search_results)
 
         self.comparison_panel = ComparisonPanel()
         self.comparison_panel.configure_requested.connect(self.open_comparison_dialog)
         self.comparison_panel.clear_requested.connect(self.clear_comparison)
+        self.comparison_panel.export_requested.connect(self.export_comparison)
         self.comparison_panel.quotation_activated.connect(self._navigate_from_comparison)
         self.comparison_panel.quotation_context_requested.connect(self._open_comparison_quotation_context)
 
@@ -1237,7 +1360,8 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(preview.body, preview.go_button)
         QWidget.setTabOrder(preview.go_button, preview.back_button)
         QWidget.setTabOrder(preview.back_button, preview.expand_button)
-        QWidget.setTabOrder(self.memos_panel.new_button, self.memos_panel.memo_list)
+        QWidget.setTabOrder(self.memos_panel.new_button, self.memos_panel.export_button)
+        QWidget.setTabOrder(self.memos_panel.export_button, self.memos_panel.memo_list)
         QWidget.setTabOrder(self.memos_panel.memo_list, self.memos_panel.title_edit)
         QWidget.setTabOrder(self.memos_panel.title_edit, self.memos_panel.body_edit)
         QWidget.setTabOrder(self.memos_panel.body_edit, self.memos_panel.save_button)
@@ -1256,8 +1380,10 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(self.search_panel.whole_word_check, self.search_panel.results_table)
         QWidget.setTabOrder(self.search_panel.results_table, self.search_panel.go_to_button)
         QWidget.setTabOrder(self.search_panel.go_to_button, self.search_panel.load_more_button)
+        QWidget.setTabOrder(self.search_panel.load_more_button, self.search_panel.export_button)
         QWidget.setTabOrder(self.comparison_panel.configure_button, self.comparison_panel.clear_button)
-        QWidget.setTabOrder(self.comparison_panel.clear_button, self.comparison_panel.layout_toggle_button)
+        QWidget.setTabOrder(self.comparison_panel.clear_button, self.comparison_panel.export_button)
+        QWidget.setTabOrder(self.comparison_panel.export_button, self.comparison_panel.layout_toggle_button)
 
         toolbar = self.addToolBar("Proyecto")
         self.action_new = self._action(toolbar, "Nuevo proyecto\u2026", self.new_project)
@@ -1325,6 +1451,8 @@ class MainWindow(QMainWindow):
         self.action_code_memos = self._plain_action(messages.CODE_MEMOS, self.open_code_memos)
         self.action_quotation_memos = self._plain_action(messages.QUOTATION_MEMOS, self.open_quotation_memos)
         self.action_quotation_comment = self._plain_action(messages.QUOTATION_COMMENT, self.edit_quotation_comment)
+        self.action_export_memo = self._plain_action(messages.MEMO_EXPORT_CURRENT, self.export_current_memo)
+        self.action_export_all_memos = self._plain_action(messages.MEMO_EXPORT_ALL, self.export_all_memos)
 
         self.memos_menu = QMenu(messages.MEMOS_TAB_TITLE, self)
         self.memos_menu.setObjectName("memosMenu")
@@ -1336,6 +1464,9 @@ class MainWindow(QMainWindow):
         self.memos_menu.addAction(self.action_quotation_memos)
         self.memos_menu.addSeparator()
         self.memos_menu.addAction(self.action_quotation_comment)
+        self.memos_menu.addSeparator()
+        self.memos_menu.addAction(self.action_export_memo)
+        self.memos_menu.addAction(self.action_export_all_memos)
 
         self.memos_menu_button = QToolButton()
         self.memos_menu_button.setObjectName("memosMenuButton")
@@ -1361,12 +1492,16 @@ class MainWindow(QMainWindow):
         self.action_show_search.setToolTip(messages.SEARCH_TIP)
         self.addAction(self.action_show_search)
 
+        self.action_export_search = self._plain_action(messages.SEARCH_EXPORT_MENU_ITEM, self.export_search_results)
+
         self.search_menu = QMenu(messages.SEARCH_TAB_TITLE, self)
         self.search_menu.setObjectName("searchMenu")
         self.search_menu.addAction(self.action_show_search)
         self.search_menu.addSeparator()
         self.search_menu.addAction(self.search_panel.action_scope_filter)
         self.search_menu.addAction(self.search_panel.action_scope_clear)
+        self.search_menu.addSeparator()
+        self.search_menu.addAction(self.action_export_search)
 
         self.search_menu_button = QToolButton()
         self.search_menu_button.setObjectName("searchMenuButton")
@@ -1393,6 +1528,7 @@ class MainWindow(QMainWindow):
             messages.COMPARISON_MENU_CONFIGURE, self.open_comparison_dialog
         )
         self.action_clear_comparison = self._plain_action(messages.COMPARISON_CLEAR, self.clear_comparison)
+        self.action_export_comparison = self._plain_action(messages.COMPARISON_EXPORT_MENU_ITEM, self.export_comparison)
         self.action_compare_code = self._plain_action(messages.COMPARISON_CODE_ACTION, self.compare_selected_code)
 
         self.comparison_menu = QMenu(messages.COMPARISON_TAB_TITLE, self)
@@ -1400,6 +1536,8 @@ class MainWindow(QMainWindow):
         self.comparison_menu.addAction(self.action_show_comparison)
         self.comparison_menu.addAction(self.action_configure_comparison)
         self.comparison_menu.addAction(self.action_clear_comparison)
+        self.comparison_menu.addSeparator()
+        self.comparison_menu.addAction(self.action_export_comparison)
 
         self.comparison_menu_button = QToolButton()
         self.comparison_menu_button.setObjectName("comparisonMenuButton")
@@ -1413,6 +1551,30 @@ class MainWindow(QMainWindow):
         memos_bar.addWidget(self.comparison_menu_button)
         if ref_button is not None:
             self.comparison_menu_button.setFixedHeight(ref_button.sizeHint().height())
+
+        # Stage A12.3: compact Export menu button on memos_bar (no extra QToolBar or toolbar break; never hosts
+        # action_export_retrieval, which stays exclusively in retrieval_filter_button.menu() and coded_quotations).
+        self.action_export_refi_qda = self._plain_action(messages.EXPORT_REFI_QDA, self.export_refi_qda)
+        self.export_menu = QMenu(messages.EXPORT_MENU_BUTTON, self)
+        self.export_menu.setObjectName("exportMenu")
+        self.export_menu.addAction(self.action_export_refi_qda)
+        self.export_menu.addSeparator()
+        self.export_menu.addAction(self.action_export)
+        self.export_menu.addAction(self.action_export_codebook)
+        self.export_menu.addAction(self.action_export_all_memos)
+
+        self.export_menu_button = QToolButton()
+        self.export_menu_button.setObjectName("exportMenuButton")
+        self.export_menu_button.setText(messages.EXPORT_MENU_BUTTON)
+        self.export_menu_button.setAccessibleName(messages.EXPORT_MENU_ACCESSIBLE)
+        self.export_menu_button.setToolTip(messages.EXPORT_MENU_TIP)
+        self.export_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.export_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.export_menu_button.setAutoRaise(True)
+        self.export_menu_button.setMenu(self.export_menu)
+        memos_bar.addWidget(self.export_menu_button)
+        if ref_button is not None:
+            self.export_menu_button.setFixedHeight(ref_button.sizeHint().height())
 
         self.codes.addAction(self.action_compare_code)
         self.codes.addAction(self.action_code_memos)
@@ -1496,6 +1658,28 @@ class MainWindow(QMainWindow):
             or self.include_subcodes.isChecked() != shown.include_subcodes
             or self._retrieval_filter != shown.criteria
         ):
+            return None
+        return shown
+
+    def _exportable_search(self) -> ShownSearch | None:
+        """The displayed KWIC search results, if and only if they may be exported right now (Stage A12.3)."""
+        shown = self._search_shown
+        if shown is None or not self._project_open or self._closing or self.change_pending:
+            return None
+        if any(isinstance(p.request, LoadSearchResults) for p in self._pending.values()):
+            return None
+        if self._search_active_query != shown.query or self._search_criteria != shown.criteria:
+            return None
+        return shown
+
+    def _exportable_comparison(self) -> ShownComparison | None:
+        """The displayed comparative retrieval, if and only if it may be exported right now (Stage A12.3)."""
+        shown = self._comparison_shown
+        if shown is None or not self._project_open or self._closing or self.change_pending:
+            return None
+        if any(isinstance(p.request, (LoadComparativeRetrieval, LoadCodes)) for p in self._pending.values()):
+            return None
+        if self._comparison_query != shown.query or self._comparison_result is not shown.result:
             return None
         return shown
 
@@ -1646,17 +1830,35 @@ class MainWindow(QMainWindow):
         self.action_quotation_memos.setEnabled(readable and active_quotation is not None)
         self.action_quotation_comment.setEnabled(free and is_open and active_quotation is not None)
         self.memos_panel.set_project_state(project_open=is_open, busy=self._closing or self.change_pending)
+        self.action_export_memo.setEnabled(
+            free and is_open and self.memos_panel.mode == "loaded" and self.memos_panel.loaded_detail is not None
+        )
+        self.action_export_all_memos.setEnabled(free and is_open)
+        self.action_export_refi_qda.setEnabled(free and is_open)
+        self.export_menu_button.setEnabled(readable)
         # Stage A10.3: full-corpus search tab
         self.action_show_search.setEnabled(not self._closing)
         self.search_menu_button.setEnabled(not self._closing)
-        self.search_panel.set_project_state(project_open=is_open, closing=self._closing)
+        self.search_panel.set_project_state(
+            project_open=is_open, closing=self._closing, busy=self._closing or self.change_pending
+        )
+        exportable_search = self._exportable_search()
+        can_export_search = exportable_search is not None and not exportable_search.is_empty
+        self.action_export_search.setEnabled(can_export_search)
+        self.search_panel.set_export_enabled(can_export_search)
         # Stage A11.3: comparative retrieval tab
         self.action_show_comparison.setEnabled(not self._closing)
         self.comparison_menu_button.setEnabled(not self._closing)
         self.action_configure_comparison.setEnabled(readable)
         self.action_clear_comparison.setEnabled(readable and self._comparison_query is not None)
         self.action_compare_code.setEnabled(readable and code is not None)
-        self.comparison_panel.set_project_state(project_open=is_open, closing=self._closing)
+        self.comparison_panel.set_project_state(
+            project_open=is_open, closing=self._closing, busy=self._closing or self.change_pending
+        )
+        exportable_comp = self._exportable_comparison()
+        can_export_comp = exportable_comp is not None and not exportable_comp.is_empty
+        self.action_export_comparison.setEnabled(can_export_comp)
+        self.comparison_panel.set_export_enabled(can_export_comp)
 
     def show_document_tab(self) -> None:
         """Activate the document viewer tab in the centre tab host (Stage A9.6)."""
@@ -1817,6 +2019,7 @@ class MainWindow(QMainWindow):
         self._project_open = False
         self._dismiss_memo_evidence_dialog()
         self._dismiss_comparison_context_dialog()
+        self._dismiss_refi_report_dialog()
         self._clear_memos()
         self._binding = None
         self._document_request = None
@@ -4210,7 +4413,7 @@ class MainWindow(QMainWindow):
             self._show("info", messages.NOTHING_TO_EXPORT)
             return
         assert isinstance(value, ExportSummary)
-        self._show("info", messages.export_completed_text(value))
+        self._show("warning" if value.truncated_cells else "info", messages.export_completed_text(value))
 
     def _export_failed(self, error: ErrorInfo) -> None:
         self._show("error" if error.category == "internal" else "refusal", messages.export_error_text(error))
@@ -4247,7 +4450,7 @@ class MainWindow(QMainWindow):
             self._show("info", messages.RETRIEVAL_EXPORT_NOTHING)
             return
         assert isinstance(value, RetrievalExportSummary)
-        self._show("info", messages.retrieval_export_completed_text(value))
+        self._show("warning" if value.truncated_cells else "info", messages.retrieval_export_completed_text(value))
 
     def _retrieval_export_failed(self, error: ErrorInfo) -> None:
         self._show(
@@ -4277,7 +4480,229 @@ class MainWindow(QMainWindow):
             self._show("info", messages.CODEBOOK_EMPTY)
             return
         assert isinstance(value, CodebookSummary)
-        self._show("info", messages.codebook_completed_text(value))
+        self._show("warning" if value.truncated_cells else "info", messages.codebook_completed_text(value))
+
+    def export_current_memo(self) -> None:
+        """Export the currently loaded memo with verified linked evidence to Markdown (Stage A12.3)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        if self.memos_panel.mode != "loaded" or self.memos_panel.loaded_detail is None:
+            self._show("info", messages.MEMO_EXPORT_UNAVAILABLE)
+            return
+        memo_id = self.memos_panel.loaded_detail.memo_id
+
+        def proceed() -> None:
+            if not self._project_open or self._closing or not self._may_start_change():
+                return
+            detail = self.memos_panel.loaded_detail
+            if self.memos_panel.mode != "loaded" or detail is None or detail.memo_id != memo_id:
+                self._show("info", messages.MEMO_EXPORT_UNAVAILABLE)
+                return
+            generation = self._generation
+            path = self.prompts.memo_export_destination(self, single=True)
+            if path is None:
+                return
+            current_detail = self.memos_panel.loaded_detail
+            if (
+                generation != self._generation
+                or not self._project_open
+                or self._closing
+                or self.change_pending
+                or self.memos_panel.mode != "loaded"
+                or current_detail is None
+                or current_detail.memo_id != memo_id
+                or self.memos_panel.is_dirty()
+            ):
+                self._show("info", messages.MEMO_EXPORT_SUPERSEDED)
+                return
+            if self._submit(ExportMemos(path, memo_id=memo_id), self._memos_exported, self._memos_export_failed):
+                self._show("info", messages.MEMO_EXPORT_STARTED)
+
+        self._guard_unsaved_memo(proceed, reload_before_continue=True)
+
+    def export_all_memos(self) -> None:
+        """Export all memos with verified linked evidence to Markdown (Stage A12.3)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+
+        def proceed() -> None:
+            if not self._project_open or self._closing or not self._may_start_change():
+                return
+            generation = self._generation
+            path = self.prompts.memo_export_destination(self, single=False)
+            if path is None:
+                return
+            if generation != self._generation or not self._project_open or self._closing or self.change_pending:
+                self._show("info", messages.MEMO_EXPORT_SUPERSEDED)
+                return
+            if self._submit(ExportMemos(path, memo_id=None), self._memos_exported, self._memos_export_failed):
+                self._show("info", messages.MEMO_EXPORT_STARTED)
+
+        self._guard_unsaved_memo(proceed, reload_before_continue=True)
+
+    def _memos_exported(self, value: object) -> None:
+        if isinstance(value, NothingToExportMemos):
+            self._show("info", messages.MEMO_EXPORT_NOTHING)
+            return
+        assert isinstance(value, MemoExportSummary)
+        self._show("info", messages.memo_export_completed_text(value))
+
+    def _memos_export_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.memo_export_error_text(error, error.reason, entity=error.entity),
+        )
+        if error.code == "REFERENCE_NOT_FOUND" and error.entity == "memo" and self._project_open and not self._closing:
+            self._reload_memos()
+
+    def export_search_results(self) -> None:
+        """Export the shown KWIC search results (XLSX, CSV or Markdown) with post-dialog staleness guard (A12.3)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        shown = self._exportable_search()
+        if shown is None:
+            self._show("info", messages.SEARCH_EXPORT_UNAVAILABLE)
+            return
+        if shown.is_empty:
+            self._show("info", messages.SEARCH_EXPORT_NOTHING)
+            return
+        generation = self._generation
+        choice = self.prompts.search_export_destination(self)
+        if choice is None:
+            return
+        if generation != self._generation or self._exportable_search() is not shown:
+            self._show("info", messages.SEARCH_EXPORT_SUPERSEDED)
+            return
+        path, export_format = choice
+        request = ExportSearchResults(path, export_format, shown)
+        if self._submit(request, self._search_exported, self._search_export_failed) is not None:
+            self._show("info", messages.SEARCH_EXPORT_STARTED)
+
+    def _search_exported(self, value: object) -> None:
+        if isinstance(value, NothingToExportSearch):
+            self._show("info", messages.SEARCH_EXPORT_NOTHING)
+            return
+        assert isinstance(value, SearchExportSummary)
+        kind = "warning" if (value.truncated or value.truncated_cells) else "info"
+        self._show(kind, messages.search_export_completed_text(value))
+
+    def _search_export_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.search_export_error_text(error, error.reason),
+        )
+        if (
+            error.category != "internal"
+            and error.code == "CONSTRAINT_VIOLATION"
+            and error.reason == "search_changed"
+            and self._project_open
+            and not self._closing
+            and self._search_active_query is not None
+        ):
+            self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+
+    def export_comparison(self) -> None:
+        """Export the shown comparative retrieval (XLSX, CSV or Markdown) with post-dialog staleness guard (A12.3)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        shown = self._exportable_comparison()
+        if shown is None:
+            self._show("info", messages.COMPARISON_EXPORT_UNAVAILABLE)
+            return
+        if shown.is_empty:
+            self._show("info", messages.COMPARISON_EXPORT_NOTHING)
+            return
+        generation = self._generation
+        choice = self.prompts.comparative_export_destination(self)
+        if choice is None:
+            return
+        if generation != self._generation or self._exportable_comparison() is not shown:
+            self._show("info", messages.COMPARISON_EXPORT_SUPERSEDED)
+            return
+        path, export_format = choice
+        request = ExportComparison(path, export_format, shown)
+        if self._submit(request, self._comparison_exported, self._comparison_export_failed) is not None:
+            self._show("info", messages.COMPARISON_EXPORT_STARTED)
+
+    def _comparison_exported(self, value: object) -> None:
+        if isinstance(value, NothingToExportComparison):
+            self._show("info", messages.COMPARISON_EXPORT_NOTHING)
+            return
+        assert isinstance(value, ComparativeExportSummary)
+        self._show("warning" if value.truncated_cells else "info", messages.comparative_export_completed_text(value))
+
+    def _comparison_export_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.comparative_export_error_text(error, error.reason),
+        )
+        if (
+            error.category != "internal"
+            and error.code == "CONSTRAINT_VIOLATION"
+            and error.reason == "comparison_changed"
+            and self._project_open
+            and not self._closing
+            and self._comparison_query is not None
+        ):
+            self._submit_comparison(self._comparison_query)
+
+    def export_refi_qda(self) -> None:
+        """Export the strict textual project subset as a REFI-QDA 1.0 ``.qdpx`` package (Stage A12.3)."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        invoker = QApplication.focusWidget()
+        generation = self._generation
+        path = self.prompts.refi_export_destination(self)
+        if path is None:
+            self._restore_focus_widget(invoker)
+            return
+        if generation != self._generation or not self._project_open or self._closing or not self._may_start_change():
+            return
+        if (
+            self._submit(
+                ExportRefiQda(path),
+                lambda value: self._refi_exported(value, invoker),
+                self._refi_export_failed,
+            )
+            is not None
+        ):
+            self._show("info", messages.REFI_EXPORT_STARTED)
+
+    def _refi_exported(self, value: object, invoker: QWidget | None) -> None:
+        assert isinstance(value, RefiExportSummary)
+        self._show("warning" if value.report.has_warnings else "info", messages.refi_export_completed_text(value))
+        if value.report.has_warnings:
+            self._show_refi_report(value, invoker)
+
+    def _show_refi_report(self, summary: RefiExportSummary, invoker: QWidget | None) -> None:
+        if self._closing or not self._project_open:
+            return
+        self._dismiss_refi_report_dialog()
+        report_text = messages.refi_export_report_text(summary)
+        self.prompts.show_refi_export_report(self, messages.REFI_REPORT_TITLE, report_text, summary)
+        self._restore_focus_widget(invoker)
+
+    def _dismiss_refi_report_dialog(self) -> None:
+        dialog = self._refi_report_dialog
+        if dialog is not None:
+            self._refi_report_dialog = None
+            with contextlib.suppress(RuntimeError):
+                dialog.dismiss()
+        for child in self.findChildren(RefiExportReportDialog):
+            with contextlib.suppress(RuntimeError):
+                child.dismiss()
+
+    def _refi_export_failed(self, error: ErrorInfo) -> None:
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.refi_export_error_text(
+                error,
+                error.reason,
+                entity=error.entity,
+                field=error.field,
+                codepoint=error.codepoint,
+            ),
+        )
 
     # --- incidental focus (Stage A9.3c3.2) ---------------------------------------------------------------------------
 
@@ -4479,6 +4904,7 @@ class MainWindow(QMainWindow):
             self.memos_panel.clear_editor()
         elif self.memos_panel.loaded_detail is not None:
             self.memos_panel.show_memo_detail(self.memos_panel.loaded_detail)
+        self._update_actions()
 
     def _memo_list_selection_requested(self, memo_id: MemoId | None) -> None:
         if not self._project_open or self._closing:
@@ -4501,6 +4927,7 @@ class MainWindow(QMainWindow):
             return
         if memo_id is None:
             self.memos_panel.clear_editor()
+            self._update_actions()
         else:
             self._load_memo_detail(memo_id)
 
@@ -4509,7 +4936,12 @@ class MainWindow(QMainWindow):
         if not self._project_open or self._closing:
             return
         self.show_memos_tab()
-        self._guard_unsaved_memo(self.memos_panel.start_new_memo)
+
+        def start_draft() -> None:
+            self.memos_panel.start_new_memo()
+            self._update_actions()
+
+        self._guard_unsaved_memo(start_draft)
 
     def save_memo(self) -> None:
         """Create or update the memo currently open in the Memos panel."""
@@ -5022,6 +5454,7 @@ class MainWindow(QMainWindow):
         self._search_options_seq += 1
         self._search_criteria = EMPTY_RETRIEVAL_FILTER
         self._search_results = None
+        self._search_shown = None
         self._search_loaded_hits = []
         self._search_active_query = None
         self._search_active_criteria = EMPTY_RETRIEVAL_FILTER
@@ -5062,10 +5495,12 @@ class MainWindow(QMainWindow):
             msg = messages.search_query_reason_text(reason)
             self._search_seq += 1
             self._search_results = None
+            self._search_shown = None
             self._search_loaded_hits = []
             self._search_active_query = None
             self.search_panel.show_error(msg)
             self._show("refusal", msg)
+            self._update_actions()
             return
         self._submit_search(query, self._search_criteria, offset=0, append=False)
 
@@ -5090,8 +5525,10 @@ class MainWindow(QMainWindow):
         self._search_active_criteria = criteria
         if not append:
             self._search_results = None
+            self._search_shown = None
             self._search_loaded_hits = []
         self.search_panel.show_loading(append=append)
+        self._update_actions()
         self._submit(
             LoadSearchResults(query, criteria, limit=DEFAULT_SEARCH_LIMIT, offset=offset),
             lambda value: self._search_loaded(seq, generation, query, criteria, offset, append, value),
@@ -5114,11 +5551,13 @@ class MainWindow(QMainWindow):
         if value.query != query or value.criteria != criteria or value.offset != offset:
             return False
         self._search_results = value
+        self._search_shown = shown_search(value)
         if append:
             self._search_loaded_hits.extend(value.hits)
         else:
             self._search_loaded_hits = list(value.hits)
         self.search_panel.show_results(value, append=append)
+        self._update_actions()
         return True
 
     def _search_failed(self, seq: int, generation: int, append: bool, error: ErrorInfo) -> bool:
@@ -5127,9 +5566,11 @@ class MainWindow(QMainWindow):
         msg = messages.search_error_text(error, error.reason, entity=error.entity, field=error.field)
         if not append:
             self._search_results = None
+            self._search_shown = None
             self._search_loaded_hits = []
         self.search_panel.show_error(msg, keep_results=append)
         self._show("error" if error.category == "internal" or error.integrity else "refusal", msg)
+        self._update_actions()
         return True
 
     def clear_search(self) -> None:
@@ -5138,10 +5579,12 @@ class MainWindow(QMainWindow):
             return
         self._search_seq += 1
         self._search_results = None
+        self._search_shown = None
         self._search_loaded_hits = []
         self._search_active_query = None
         self.search_panel.clear_results()
         self.search_panel.focus_query()
+        self._update_actions()
 
     def open_search_scope_dialog(self) -> None:
         """Load fresh ``RetrievalFilterOptions`` and open ``RetrievalFilterDialog`` for the search scope."""
@@ -5160,6 +5603,8 @@ class MainWindow(QMainWindow):
         self._sync_search_scope_ui()
         if self._search_active_query is not None:
             self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+        else:
+            self._update_actions()
 
     def _search_inputs_changed(self) -> None:
         """Reconcile an active search scope after document/group/attribute mutations (zero work when scope is empty)."""
@@ -5168,6 +5613,9 @@ class MainWindow(QMainWindow):
             return
         if self._search_criteria.is_empty and not self._search_scope_dialog_wanted:
             return
+        if not self._search_criteria.is_empty:
+            self._search_shown = None
+            self._update_actions()
         if not self._search_scope_dialog_open:
             self._request_search_options(None)
 
@@ -5239,9 +5687,13 @@ class MainWindow(QMainWindow):
             self._search_criteria = chosen
             self._sync_search_scope_ui()
             if self._search_options is not options and not chosen.is_empty:
+                self._search_shown = None
+                self._update_actions()
                 self._request_search_options(None)
             elif self._search_active_query is not None:
                 self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+            else:
+                self._update_actions()
 
     def _navigate_to_search_hit(self, hit: object) -> None:
         """Jump from a KWIC ``SearchHit`` to its exact verified ``CpRange`` in the Documento tab."""
@@ -5315,6 +5767,7 @@ class MainWindow(QMainWindow):
         self._comparison_context_seq += 1
         self._comparison_query = None
         self._comparison_result = None
+        self._comparison_shown = None
         self._comparison_options = None
         self._comparison_dialog_open = False
         self._comparison_dialog_wanted = False
@@ -5368,6 +5821,7 @@ class MainWindow(QMainWindow):
         self._comparison_context_seq += 1
         self._comparison_query = None
         self._comparison_result = None
+        self._comparison_shown = None
         self.comparison_panel.clear_comparison()
         self._update_actions()
 
@@ -5378,6 +5832,7 @@ class MainWindow(QMainWindow):
         self._comparison_context_seq += 1
         self._comparison_query = None
         self._comparison_result = None
+        self._comparison_shown = None
         self.comparison_panel.clear_comparison(notice=notice)
         current = self.banner.text() if self.banner_kind in ("info", "none") else ""
         self._show("info", f"{current} {notice}".strip())
@@ -5390,6 +5845,9 @@ class MainWindow(QMainWindow):
             return
         if self._comparison_query is None and not self._comparison_dialog_wanted:
             return
+        if self._comparison_query is not None:
+            self._comparison_shown = None
+            self._update_actions()
         if not self._comparison_dialog_open:
             self._request_comparison_options(None)
 
@@ -5451,7 +5909,9 @@ class MainWindow(QMainWindow):
         if self._comparison_query is not None:
             self._dismiss_comparison_context_dialog()
             self._comparison_result = None
+            self._comparison_shown = None
             self.comparison_panel.show_error(msg)
+            self._update_actions()
         self._show("error" if error.category == "internal" or error.integrity else "refusal", msg)
         return True
 
@@ -5521,6 +5981,7 @@ class MainWindow(QMainWindow):
         generation = self._generation
         self._comparison_query = query
         self._comparison_result = None
+        self._comparison_shown = None
         self.comparison_panel.show_loading()
         self._update_actions()
         self._submit(
@@ -5540,11 +6001,13 @@ class MainWindow(QMainWindow):
             return False
         if not isinstance(value, ComparativeRetrieval) or value.query != query:
             self._comparison_result = None
+            self._comparison_shown = None
             self.comparison_panel.show_error(messages.COMPARISON_MISMATCH)
             self._show("error", messages.COMPARISON_MISMATCH)
             self._update_actions()
             return True
         self._comparison_result = value
+        self._comparison_shown = shown_comparison(value)
         self.comparison_panel.show_results(value)
         self._update_actions()
         return True
@@ -5561,6 +6024,7 @@ class MainWindow(QMainWindow):
         msg = messages.comparison_error_text(error, error.reason, entity=error.entity, field=error.field)
         self._dismiss_comparison_context_dialog()
         self._comparison_result = None
+        self._comparison_shown = None
         if error.code == "REFERENCE_NOT_FOUND":
             self._comparison_query = None
             self._comparison_options = None
@@ -5675,6 +6139,7 @@ class MainWindow(QMainWindow):
         self._dismiss_context_dialog()
         self._dismiss_memo_evidence_dialog()
         self._dismiss_comparison_context_dialog()
+        self._dismiss_refi_report_dialog()
         if not self._closing:
             self._closing = True  # from now on nothing new is submitted
             self._show("info", messages.CLOSING)

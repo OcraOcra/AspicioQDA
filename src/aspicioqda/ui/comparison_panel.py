@@ -260,6 +260,7 @@ class ComparisonPanel(QWidget):
 
     configure_requested = Signal()
     clear_requested = Signal()
+    export_requested = Signal()
     quotation_activated = Signal(object)  # QuotationView
     quotation_context_requested = Signal(object, object)  # (QuotationView, QWidget launcher)
 
@@ -271,7 +272,10 @@ class ComparisonPanel(QWidget):
 
         self._project_open = False
         self._closing = False
+        self._busy = False
         self._has_query = False
+        self._has_non_empty_results = False
+        self._export_allowed = False
         self._layout_mode: ComparisonLayoutMode = "side_by_side"
         self._cards: list[_SliceCard] = []
         self._selected_quotation: QuotationView | None = None
@@ -291,9 +295,17 @@ class ComparisonPanel(QWidget):
         self.clear_button = _tool_button(messages.COMPARISON_CLEAR, object_name="comparisonClearButton")
         self.clear_button.clicked.connect(self.clear_requested.emit)
 
+        self.export_button = _tool_button(
+            messages.COMPARISON_EXPORT,
+            object_name="comparisonExportButton",
+            accessible_name=messages.COMPARISON_EXPORT_MENU_ITEM.rstrip("\u2026"),
+            tooltip=messages.COMPARISON_EXPORT_MENU_ITEM.rstrip("\u2026"),
+        )
+        self.export_button.clicked.connect(self.export_requested.emit)
+
         header_row = _compact_row(
             "comparisonHeaderRow",
-            (self.summary_label, self.configure_button, self.clear_button),
+            (self.summary_label, self.configure_button, self.clear_button, self.export_button),
             stretch_index=0,
         )
 
@@ -392,9 +404,16 @@ class ComparisonPanel(QWidget):
 
     # --- state updates (called by MainWindow) ----------------------------------------------------------------------
 
-    def set_project_state(self, *, project_open: bool, closing: bool = False) -> None:
+    def set_project_state(self, *, project_open: bool, closing: bool = False, busy: bool = False) -> None:
         self._project_open = project_open
         self._closing = closing
+        self._busy = busy
+        if not project_open or closing:
+            self._export_allowed = False
+        self._sync_controls()
+
+    def set_export_enabled(self, enabled: bool) -> None:
+        self._export_allowed = enabled
         self._sync_controls()
 
     def focus_default(self) -> None:
@@ -407,6 +426,8 @@ class ComparisonPanel(QWidget):
 
     def show_loading(self) -> None:
         self._has_query = True
+        self._has_non_empty_results = False
+        self._export_allowed = False
         self._clear_cards()
         self.summary_label.set_content(messages.COMPARISON_LOADING, "")
         self.overlap_label.set_content("", "")
@@ -414,6 +435,8 @@ class ComparisonPanel(QWidget):
 
     def show_results(self, result: ComparativeRetrieval) -> None:
         self._has_query = True
+        self._has_non_empty_results = result.union_distinct_quotations > 0
+        self._export_allowed = self._has_non_empty_results
         self._clear_cards()
 
         doc_names = {choice.document_id: choice.name for choice in result.document_names}
@@ -478,6 +501,8 @@ class ComparisonPanel(QWidget):
         self._sync_controls()
 
     def show_error(self, text: str) -> None:
+        self._has_non_empty_results = False
+        self._export_allowed = False
         self._clear_cards()
         self.overlap_label.set_content(text, "")
         if not self._has_query:
@@ -489,6 +514,8 @@ class ComparisonPanel(QWidget):
 
     def clear_comparison(self, *, notice: str = "") -> None:
         self._has_query = False
+        self._has_non_empty_results = False
+        self._export_allowed = False
         self._clear_cards()
         self.summary_label.set_content(
             messages.COMPARISON_EMPTY_UNCONFIGURED if self._project_open else messages.COMPARISON_EMPTY_NO_PROJECT,
@@ -501,7 +528,10 @@ class ComparisonPanel(QWidget):
         """Reset panel state, cards, and layout back to default 'Lado a lado' on project lifecycle change."""
         self._project_open = project_open
         self._closing = False
+        self._busy = False
         self._has_query = False
+        self._has_non_empty_results = False
+        self._export_allowed = False
         self._clear_cards()
         self.set_layout_mode("side_by_side")
         self.summary_label.set_content(
@@ -528,4 +558,7 @@ class ComparisonPanel(QWidget):
         readable = self._project_open and not self._closing
         self.configure_button.setEnabled(readable)
         self.clear_button.setEnabled(readable and self._has_query)
+        self.export_button.setEnabled(
+            readable and not self._busy and self._has_non_empty_results and self._export_allowed
+        )
         self.layout_toggle_button.setEnabled(not self._closing)

@@ -18,12 +18,13 @@ from __future__ import annotations
 from typing import Literal
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QSizePolicy,
     QToolButton,
@@ -129,6 +130,8 @@ class MemosPanel(QWidget):
     link_memo_requested = Signal()
     open_evidence_requested = Signal()
     unlink_evidence_requested = Signal()
+    export_memo_requested = Signal()
+    export_all_memos_requested = Signal()
     memo_selection_requested = Signal(object)  # MemoId | None
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -150,7 +153,27 @@ class MemosPanel(QWidget):
         self.list_title.setObjectName("memosListTitle")
         self.new_button = _tool_button(messages.MEMO_NEW, object_name="memoNewButton")
         self.new_button.clicked.connect(self.new_memo_requested.emit)
-        list_header = _compact_row("memosListHeader", (self.list_title, self.new_button), stretch_index=0)
+        self.action_export_memo = QAction(messages.MEMO_EXPORT_CURRENT, self)
+        self.action_export_memo.triggered.connect(self.export_memo_requested.emit)
+        self.action_export_all_memos = QAction(messages.MEMO_EXPORT_ALL, self)
+        self.action_export_all_memos.triggered.connect(self.export_all_memos_requested.emit)
+        self.export_menu = QMenu(messages.MEMO_EXPORT_BUTTON, self)
+        self.export_menu.setObjectName("memoExportMenu")
+        self.export_menu.addAction(self.action_export_memo)
+        self.export_menu.addAction(self.action_export_all_memos)
+        self.export_button = _tool_button(
+            messages.MEMO_EXPORT_BUTTON,
+            object_name="memoExportButton",
+            accessible_name=messages.MEMO_EXPORT_BUTTON,
+            tooltip=messages.MEMO_EXPORT_ALL.rstrip("\u2026"),
+        )
+        self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.export_button.setMenu(self.export_menu)
+        list_header = _compact_row(
+            "memosListHeader",
+            (self.list_title, self.new_button, self.export_button),
+            stretch_index=0,
+        )
 
         self.empty_label = ElidedLabel(messages.MEMOS_EMPTY_NO_PROJECT)
         self.empty_label.setObjectName("memosEmptyLabel")
@@ -514,6 +537,9 @@ class MemosPanel(QWidget):
         self.title_edit.setEnabled(editing)
         self.body_edit.setEnabled(editing)
         self.new_button.setEnabled(free)
+        self.export_button.setEnabled(free)
+        self.action_export_memo.setEnabled(free and loaded)
+        self.action_export_all_memos.setEnabled(free)
         self.save_button.setEnabled(free and editing and not err)
         self.reload_button.setEnabled(free and (loaded or (self._mode == "new" and dirty)))
         self.delete_button.setEnabled(free and loaded)

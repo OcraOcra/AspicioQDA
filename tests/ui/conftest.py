@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
 from aspicioqda.app.attributes import AttributeValueRow
@@ -34,8 +35,10 @@ from aspicioqda.domain.document_filter import DocumentFilter
 from aspicioqda.domain.ids import AttributeId, CodeId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.coded_quotations import ExportFormat
+from aspicioqda.interchange.refi_export import RefiExportSummary
 from aspicioqda.ui.main_window import MainWindow
 from aspicioqda.ui.memo_dialogs import TargetMemoAction, UnsavedMemoChoice
+from aspicioqda.ui.refi_report_dialog import RefiExportReportDialog
 from aspicioqda.ui.worker import MemoLinkOptions
 
 
@@ -125,6 +128,22 @@ class FakePrompts:
         tuple[tuple[CodeNode, ...], DocumentFilterOptions, ComparativeQuery | None, CodeId | None]
     ] = field(default_factory=list)
     comparison_hook: Callable[[], None] | None = None
+    #: Stage A12.3: scripted answers, modal hooks, and recordings for memo, search, comparative, and REFI-QDA exports.
+    memo_exports: list[Path] = field(default_factory=list)
+    memo_export_asked: list[bool] = field(default_factory=list)
+    memo_destination_hook: Callable[[], None] | None = None
+    search_exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
+    search_export_asked: int = 0
+    search_destination_hook: Callable[[], None] | None = None
+    comparative_exports: list[tuple[Path, ExportFormat]] = field(default_factory=list)
+    comparative_export_asked: int = 0
+    comparative_destination_hook: Callable[[], None] | None = None
+    refi_exports: list[Path] = field(default_factory=list)
+    refi_export_asked: int = 0
+    refi_destination_hook: Callable[[], None] | None = None
+    refi_reports_shown: list[tuple[str, str, RefiExportSummary]] = field(default_factory=list)
+    #: Optional callback receiving the live modal ``RefiExportReportDialog`` to test real modal Exec / Escape / close.
+    refi_report_step: Callable[[RefiExportReportDialog], None] | None = None
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -166,6 +185,46 @@ class FakePrompts:
         if self.retrieval_destination_hook is not None:
             self.retrieval_destination_hook()
         return self.retrieval_exports.pop(0) if self.retrieval_exports else None
+
+    def memo_export_destination(self, parent: QWidget, *, single: bool) -> Path | None:
+        self.memo_export_asked.append(single)
+        if self.memo_destination_hook is not None:
+            self.memo_destination_hook()
+        return self.memo_exports.pop(0) if self.memo_exports else None
+
+    def search_export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        self.search_export_asked += 1
+        if self.search_destination_hook is not None:
+            self.search_destination_hook()
+        return self.search_exports.pop(0) if self.search_exports else None
+
+    def comparative_export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
+        self.comparative_export_asked += 1
+        if self.comparative_destination_hook is not None:
+            self.comparative_destination_hook()
+        return self.comparative_exports.pop(0) if self.comparative_exports else None
+
+    def refi_export_destination(self, parent: QWidget) -> Path | None:
+        self.refi_export_asked += 1
+        if self.refi_destination_hook is not None:
+            self.refi_destination_hook()
+        return self.refi_exports.pop(0) if self.refi_exports else None
+
+    def show_refi_export_report(self, parent: QWidget, title: str, text: str, summary: RefiExportSummary) -> None:
+        self.refi_reports_shown.append((title, text, summary))
+        step = self.refi_report_step
+        if step is None:
+            return
+        dialog = RefiExportReportDialog(parent, title, text)
+        if isinstance(parent, MainWindow):
+            parent._refi_report_dialog = dialog
+        QTimer.singleShot(25, lambda: step(dialog))
+        try:
+            dialog.exec()
+        finally:
+            if isinstance(parent, MainWindow) and parent._refi_report_dialog is dialog:
+                parent._refi_report_dialog = None
+        dialog.deleteLater()
 
     def choose_parent(self, parent: QWidget, labels: tuple[str, ...], current: int) -> int | None:
         self.parents_offered.append((labels, current))

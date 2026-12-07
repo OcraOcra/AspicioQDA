@@ -1,6 +1,7 @@
 """Stage 5.5: "Exportar resultados..." in the window, through the session worker (offscreen; synthetic data only)."""
 
 import threading
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 
 from aspicioqda.interchange import coded_quotations
-from aspicioqda.interchange.coded_quotations import TEXT_EXPORT_FORMATS, ExportFormat
+from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.storage.locking import acquire_project_lock
 from aspicioqda.ui import messages
 from aspicioqda.ui.main_window import EXPORT_FILTER_BY_FORMAT, EXPORT_FILTERS, MainWindow, export_choice
@@ -72,39 +73,57 @@ def lock_is_free(path: Path) -> bool:
         return True
 
 
-def test_the_format_selector_offers_markdown_csv_and_text() -> None:
-    assert EXPORT_FILTERS == "Markdown (*.md);;CSV (*.csv);;Texto (*.txt)"
+def test_the_format_selector_offers_markdown_csv_text_and_xlsx() -> None:
+    assert EXPORT_FILTERS == "Markdown (*.md);;CSV (*.csv);;Texto (*.txt);;Excel (*.xlsx)"
     assert export_choice("C:/x/informe", EXPORT_FILTER_BY_FORMAT[ExportFormat.TEXT]) == (
         Path("C:/x/informe.txt"),
         ExportFormat.TEXT,
+    )
+    assert export_choice("C:/x/libro", EXPORT_FILTER_BY_FORMAT[ExportFormat.XLSX]) == (
+        Path("C:/x/libro.xlsx"),
+        ExportFormat.XLSX,
     )
     assert export_choice("C:/x/tabla.CSV", EXPORT_FILTER_BY_FORMAT[ExportFormat.MARKDOWN]) == (
         Path("C:/x/tabla.CSV"),
         ExportFormat.CSV,
     )  # a suffix the user typed decides
+    assert export_choice("C:/x/hoja.XLSX", EXPORT_FILTER_BY_FORMAT[ExportFormat.MARKDOWN]) == (
+        Path("C:/x/hoja.XLSX"),
+        ExportFormat.XLSX,
+    )
     assert export_choice("C:/x/notas.v2", EXPORT_FILTER_BY_FORMAT[ExportFormat.MARKDOWN])[0].name == "notas.v2.md"
 
 
-def test_exporting_all_three_formats_from_the_window(
+def test_exporting_all_four_formats_from_the_window(
     window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path
 ) -> None:
     coded_project(window, prompts, wait, tmp_path)
     snapshot = TEXT[TEXT.index("\U0001f600") : TEXT.index("coma") + 4]
     out = tmp_path / "salida"
     out.mkdir()
-    for fmt in TEXT_EXPORT_FORMATS:
+    for fmt in ExportFormat:
         target = out / f"resultados.{fmt.value}"
         export_via_window(window, prompts, wait, target, fmt)
         assert window.banner_kind == "info" and window.banner.text().startswith("Exportaci\u00f3n completada")
         assert messages.EXPORT_PRIVACY in window.banner.text() and str(out) not in window.banner.text()
         assert "1 codificaciones de 1 citas en 1 documentos" in window.banner.text()
-        data = target.read_text(encoding="utf-8", newline="")
-        if fmt is ExportFormat.CSV:
-            assert "\"'=1+1" not in data and '""citado""' in data  # the quotation starts with the emoji: no guard
+        if fmt is ExportFormat.XLSX:
+            with zipfile.ZipFile(target, "r") as zf:
+                sheet2 = zf.read("xl/worksheets/sheet2.xml").decode("utf-8")
+            assert snapshot in sheet2
         else:
-            assert f"\n{snapshot}\n" in data  # exact, multi-line, emoji and combining mark kept
-    assert sorted(p.name for p in out.iterdir()) == ["resultados.csv", "resultados.md", "resultados.txt"]
-    assert [s[-1] for s in states(window, "ExportResults")] == ["completed"] * 3
+            data = target.read_text(encoding="utf-8", newline="")
+            if fmt is ExportFormat.CSV:
+                assert "\"'=1+1" not in data and '""citado""' in data  # the quotation starts with the emoji: no guard
+            else:
+                assert f"\n{snapshot}\n" in data  # exact, multi-line, emoji and combining mark kept
+    assert sorted(p.name for p in out.iterdir()) == [
+        "resultados.csv",
+        "resultados.md",
+        "resultados.txt",
+        "resultados.xlsx",
+    ]
+    assert [s[-1] for s in states(window, "ExportResults")] == ["completed"] * 4
 
 
 def test_an_existing_destination_is_refused_in_spanish(

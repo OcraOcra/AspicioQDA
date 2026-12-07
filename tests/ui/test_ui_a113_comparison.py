@@ -843,6 +843,7 @@ def test_keyboard_tab_order_in_comparison_panel_has_no_focus_loop(
     expected_prefix = [
         "comparisonConfigureButton",
         "comparisonClearButton",
+        "comparisonExportButton",
         "comparisonLayoutToggle",
     ]
     assert visited[: len(expected_prefix)] == expected_prefix

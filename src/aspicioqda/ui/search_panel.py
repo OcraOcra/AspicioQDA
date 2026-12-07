@@ -87,6 +87,7 @@ class SearchPanel(QWidget):
     scope_clear_requested = Signal()
     hit_activated = Signal(object)  # SearchHit
     load_more_requested = Signal()
+    export_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -96,9 +97,12 @@ class SearchPanel(QWidget):
 
         self._project_open = False
         self._closing = False
+        self._busy = False
         self._loading = False
         self._truncated = False
         self._has_results = False
+        self._total_hits = 0
+        self._export_allowed = False
         self._scope_active = False
         self._scope_summary = ""
         self._hits: list[SearchHit] = []
@@ -205,13 +209,21 @@ class SearchPanel(QWidget):
         self.load_more_button.clicked.connect(self.load_more_requested.emit)
         self.load_more_button.setVisible(False)
 
+        self.export_button = _tool_button(
+            messages.SEARCH_EXPORT,
+            object_name="searchExportButton",
+            accessible_name=messages.SEARCH_EXPORT_MENU_ITEM.rstrip("\u2026"),
+            tooltip=messages.SEARCH_EXPORT_MENU_ITEM.rstrip("\u2026"),
+        )
+        self.export_button.clicked.connect(self.export_requested.emit)
+
         self.state_label = ElidedLabel(messages.SEARCH_EMPTY_NO_PROJECT)
         self.state_label.setObjectName("searchStateLabel")
 
         footer_row = _compact_row(
             "searchFooterRow",
-            (self.go_to_button, self.load_more_button, self.state_label),
-            stretch_index=2,
+            (self.go_to_button, self.load_more_button, self.export_button, self.state_label),
+            stretch_index=3,
         )
 
         outer = QVBoxLayout(self)
@@ -254,9 +266,16 @@ class SearchPanel(QWidget):
 
     # --- state updates (called by MainWindow) -----------------------------------------------------------------------
 
-    def set_project_state(self, *, project_open: bool, closing: bool = False) -> None:
+    def set_project_state(self, *, project_open: bool, closing: bool = False, busy: bool = False) -> None:
         self._project_open = project_open
         self._closing = closing
+        self._busy = busy
+        if not project_open or closing:
+            self._export_allowed = False
+        self._sync_controls()
+
+    def set_export_enabled(self, enabled: bool) -> None:
+        self._export_allowed = enabled
         self._sync_controls()
 
     def focus_query(self) -> None:
@@ -266,10 +285,12 @@ class SearchPanel(QWidget):
 
     def show_loading(self, *, append: bool = False) -> None:
         self._loading = True
+        self._export_allowed = False
         if not append:
             self._clear_table()
             self._truncated = False
             self._has_results = False
+            self._total_hits = 0
             self._update_idle_summary()
         self.state_label.set_content(messages.SEARCH_LOADING, "")
         self._sync_controls()
@@ -277,6 +298,8 @@ class SearchPanel(QWidget):
     def show_results(self, results: SearchResults, *, append: bool = False) -> None:
         self._loading = False
         self._has_results = True
+        self._total_hits = results.total_hits
+        self._export_allowed = results.total_hits > 0
         self._truncated = results.truncated
         keep_row = self.results_table.currentRow() if append else -1
 
@@ -313,6 +336,8 @@ class SearchPanel(QWidget):
             self._clear_table()
             self._truncated = False
             self._has_results = False
+            self._total_hits = 0
+            self._export_allowed = False
             self._update_idle_summary()
         self.state_label.set_content(text, "")
         self._sync_controls()
@@ -334,6 +359,8 @@ class SearchPanel(QWidget):
         self._loading = False
         self._truncated = False
         self._has_results = False
+        self._total_hits = 0
+        self._export_allowed = False
         self.query_edit.clear()
         self._clear_table()
         self._update_idle_summary()
@@ -346,9 +373,12 @@ class SearchPanel(QWidget):
         """Reset all search controls, options, scope indicator and table for a new project lifecycle state."""
         self._project_open = project_open
         self._closing = False
+        self._busy = False
         self._loading = False
         self._truncated = False
         self._has_results = False
+        self._total_hits = 0
+        self._export_allowed = False
         self._scope_active = False
         self._scope_summary = ""
         self.query_edit.clear()
@@ -441,3 +471,12 @@ class SearchPanel(QWidget):
         can_more = readable and self._truncated and not self._loading
         self.load_more_button.setVisible(self._truncated and self._project_open)
         self.load_more_button.setEnabled(can_more)
+        can_export = (
+            readable
+            and not self._busy
+            and not self._loading
+            and self._has_results
+            and self._total_hits > 0
+            and self._export_allowed
+        )
+        self.export_button.setEnabled(can_export)

@@ -48,6 +48,7 @@ from aspicioqda.app.commands import (
     remove_coding,
 )
 from aspicioqda.app.comparative import ComparativeRetrieval, retrieve_comparative
+from aspicioqda.app.comparative_export import ShownComparison
 from aspicioqda.app.context import QuotationContext, quotation_context
 from aspicioqda.app.document_filters import document_filter_options, filter_documents
 from aspicioqda.app.groups import (
@@ -99,6 +100,7 @@ from aspicioqda.app.retrieval import (
 )
 from aspicioqda.app.retrieval_export import ShownRetrieval
 from aspicioqda.app.search import SearchResults, search_documents
+from aspicioqda.app.search_export import ShownSearch
 from aspicioqda.app.session import (
     BackupOutcome,
     BackupWarning,
@@ -128,7 +130,11 @@ from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, SearchQuery
 from aspicioqda.interchange.codebook import export_codebook
 from aspicioqda.interchange.coded_quotations import ExportFormat, export_coded_quotations
+from aspicioqda.interchange.comparative_export import export_comparative_retrieval
+from aspicioqda.interchange.memo_export import export_memos_markdown
+from aspicioqda.interchange.refi_export import export_refi_qda
 from aspicioqda.interchange.retrieval_export import export_retrieval
+from aspicioqda.interchange.search_export import export_search_results
 
 # --- requests (immutable; built on the GUI thread) ------------------------------------------------------------
 
@@ -504,6 +510,39 @@ class LoadComparativeRetrieval:
     query: ComparativeQuery
 
 
+@dataclass(frozen=True, slots=True)
+class ExportMemos:
+    """Export one memo or all memos with verified linked evidence to Markdown (Stage A12.3); read-only."""
+
+    path: Path
+    memo_id: MemoId | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExportSearchResults:
+    """Export the shown KWIC search results to XLSX, CSV or Markdown (Stage A12.3); read-only."""
+
+    path: Path
+    export_format: ExportFormat
+    shown: ShownSearch
+
+
+@dataclass(frozen=True, slots=True)
+class ExportComparison:
+    """Export the shown comparative retrieval to XLSX, CSV or Markdown (Stage A12.3); read-only."""
+
+    path: Path
+    export_format: ExportFormat
+    shown: ShownComparison
+
+
+@dataclass(frozen=True, slots=True)
+class ExportRefiQda:
+    """Export the strict textual project subset as a REFI-QDA 1.0 ``.qdpx`` package (Stage A12.3); read-only."""
+
+    path: Path
+
+
 type Request = (
     CreateProject
     | OpenProject
@@ -557,6 +596,10 @@ type Request = (
     | EditQuotationComment
     | LoadSearchResults
     | LoadComparativeRetrieval
+    | ExportMemos
+    | ExportSearchResults
+    | ExportComparison
+    | ExportRefiQda
 )
 
 # --- results ------------------------------------------------------------------------------------------------------
@@ -615,6 +658,8 @@ class ErrorInfo:
     #: Fixed entity/field identifier tokens from ``AppError.detail`` (never user text; Stage A8.3).
     entity: str | None = None
     field: str | None = None
+    #: Optional numeric Unicode code point from ``UnsupportedContent.detail["codepoint"]`` (never user text; A12.3).
+    codepoint: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -640,6 +685,10 @@ _DETAIL_TOKEN_REQUESTS: Final = (
     EditQuotationComment,
     LoadSearchResults,
     LoadComparativeRetrieval,
+    ExportMemos,
+    ExportSearchResults,
+    ExportComparison,
+    ExportRefiQda,
 )
 
 
@@ -727,6 +776,7 @@ class SessionWorker(QThread):
                     _reason(exc),
                     entity=_detail_token(exc, "entity") if include_tokens else None,
                     field=_detail_token(exc, "field") if include_tokens else None,
+                    codepoint=_detail_int(exc, "codepoint") if include_tokens else None,
                 ),
             )
         except IntegrityError as exc:  # a damaged project, never to be mistaken for a stale request
@@ -742,6 +792,7 @@ class SessionWorker(QThread):
                     True,
                     entity=_detail_token(exc, "entity") if include_tokens else None,
                     field=_detail_token(exc, "field") if include_tokens else None,
+                    codepoint=_detail_int(exc, "codepoint") if include_tokens else None,
                 ),
             )
         except AppError as exc:
@@ -755,6 +806,7 @@ class SessionWorker(QThread):
                     _reason(exc),
                     entity=_detail_token(exc, "entity") if include_tokens else None,
                     field=_detail_token(exc, "field") if include_tokens else None,
+                    codepoint=_detail_int(exc, "codepoint") if include_tokens else None,
                 ),
             )
         except Exception as exc:  # reported content-free; the worker keeps serving
@@ -1003,6 +1055,14 @@ class SessionWorker(QThread):
             case LoadComparativeRetrieval():
                 comparative: ComparativeRetrieval = retrieve_comparative(self._require(), request.query)
                 return comparative
+            case ExportMemos():
+                return export_memos_markdown(self._require(), request.path, memo_id=request.memo_id)
+            case ExportSearchResults():
+                return export_search_results(self._require(), request.path, request.export_format, request.shown)
+            case ExportComparison():
+                return export_comparative_retrieval(self._require(), request.path, request.export_format, request.shown)
+            case ExportRefiQda():
+                return export_refi_qda(self._require(), request.path)
 
 
 def _reason(exc: AppError) -> str | None:
@@ -1012,3 +1072,8 @@ def _reason(exc: AppError) -> str | None:
 def _detail_token(exc: AppError, key: str) -> str | None:
     value = exc.detail.get(key)
     return value if isinstance(value, str) else None
+
+
+def _detail_int(exc: AppError, key: str) -> int | None:
+    value = exc.detail.get(key)
+    return value if type(value) is int else None
