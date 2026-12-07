@@ -1,6 +1,6 @@
 # AspicioQDA Increment A12.3 Evidence Record
 
-Status: **Implemented and self-verified (`tools/check.py` 8/8 PASS, exit code 0; focused native Windows `tests/ui/test_ui_a123_exports.py` 10/10 PASS; whole-directory native Windows `tests/ui` 1011 passed, 12 skipped, 1 pre-existing Win32 clipboard failure); left uncommitted on `OcraOcra/a12-3` over `d6f377e` for independent read-only audit by `Aspicio-Auditor` and owner acceptance.**
+Status: **ACCEPTED WITH EXPLICIT LIMITATIONS — accepted and closed locally on `OcraOcra/a12-3` (implementation commit `dcfa4a0`; independently audited clean by `Aspicio-Auditor`: `APPROVE`, 0 blocking findings, 0 non-blocking findings; formally accepted by owner on 2026-12-07 after `8/8 PASS` manual native Windows desktop QA, closing Milestone `A12` / `M6 — Export`).**
 
 ## 1. Baseline and Workspace Verification
 
@@ -148,5 +148,28 @@ Result: **Exit code 0 — 8/8 PASS** (wall time `20m26s`):
 - `docs/evidence/a12-3/A123_EVIDENCE.md`
 
 ## 5. Known Limitations / Verification Notes
-- Live manual screen-reader checks (Narrator/NVDA), high-contrast themes, and 200% DPI scaling across the new export menus and `RefiExportReportDialog` remain carried forward to cross-cutting `A13`/`A14` verification (alongside owner manual native Windows desktop QA).
+- Live manual screen-reader checks (Narrator/NVDA), high-contrast themes, and 200% DPI scaling across the new export menus and `RefiExportReportDialog` remain carried forward to cross-cutting `A13`/`A14` verification.
 - Automated whole-directory native Windows `tests/ui` encountered the pre-existing host Win32 clipboard lock (`OpenClipboard GetLastError=5`) on `tests/ui/test_ui_a93c2b3_expanded_context.py::test_the_text_has_the_focus_and_the_keyboard_reads_selects_and_copies_it` (unrelated to `A12.3`; passed offscreen in `tools/check.py`).
+- REFI-QDA 1.0 `.qdpx` export intentionally excludes document groups (`<Sets>`) and typed document attributes (`<Variables>`) per owner decision `D7` (reporting exact omitted counts in `RefiExportReport` / `RefiExportReportDialog`) and omits standalone `.qdc` export per `D4` (the full `<CodeBook>` is exported inside `.qdpx`).
+
+## 6. Owner Acceptance & Manual Windows Desktop QA Sign-Off (2026-12-07)
+
+- **Independent read-only audit (`Aspicio-Auditor`):** **`Verdict: APPROVE (0 blocking findings, 0 non-blocking findings)`** on `A12.3` (`dcfa4a0`), following independent read-only audits on `A12.1` (`2ee2ffe`, all 3 non-blocking findings remediated and re-verified `8/8 PASS`) and `A12.2` (`d6f377e`).
+- **Local linear milestone stack on `OcraOcra/a12-3` descending from `dfecb05` (A11 closeout):**
+  - `dfecb05` (`dfecb05645169761452724538d884383546e33bb`) — A11 closeout (`docs(a11): record Windows desktop QA sign-off and close A11`).
+  - `2ee2ffe` (`2ee2ffeae5ab439713156edf87bed43ab926e746`) — `A12.1`: pure-stdlib deterministic XLSX writer, tabular exports, Memo Markdown export, KWIC & comparative exports (`feat(export): add stdlib XLSX writer, tabular exports, and Memo Markdown export (A12.1)`).
+  - `d6f377e` (`d6f377e6dabc96fbe0dc162a978195d3600cd01f`) — `A12.2`: REFI-QDA 1.0 `.qdpx` export, `RefiExportReport`, structural + offline local `Project.xsd` 1.0 validation (`feat(export): add REFI-QDA 1.0 .qdpx export, RefiExportReport, and XSD validation (A12.2)`).
+  - `dcfa4a0` (`dcfa4a07160974d7f6286a205eae84a9f5040a61`) — `A12.3`: Export UI integration, `RefiExportReportDialog`, native Windows verification, and evidence (`feat(ui): integrate A12 exports, RefiExportReportDialog, and native Windows QA (A12.3)`).
+  - Followed by this authorized local closeout commit on `OcraOcra/a12-3` (local-only; no `git push` or remote pull request).
+- **Owner manual native Windows desktop QA (2026-12-07, `.venv\Scripts\python.exe -I -m aspicioqda.ui`):** **`8/8 PASS`**:
+  1. Minimum main window `479x545` with all 5 central tabs intact (`Documento`, `Citas codificadas`, `Memos`, `Búsqueda`, `Comparación`; alongside project/document navigation panels).
+  2. `.xlsx` tabular exports (codebook / `Libro de códigos`, coded quotations / `Citas`, filtered retrieval / `Citas mostradas`, KWIC search / `Búsqueda KWIC`, and comparative retrieval / `Comparación`) opening cleanly without spreadsheet repair warnings and protecting leading formula characters (`quotePrefix` / `celdas_protegidas` in `.xlsx`; leading `'` in `.csv`).
+  3. Memo Markdown export with clean structured metadata header, unsaved-editor guard (`Guardar`/`Descartar`/`Cancelar` prompt before export), and strictly delimited bounded context.
+  4. KWIC Search export preserving active query, scope, filter, context mode, and exact current tabular results.
+  5. Comparative export (`.xlsx`) preserving matrix/counts, empty slices, and multi-group overlap transparency notice.
+  6. REFI-QDA 1.0 `.qdpx` export (`Exportar -> Exportar paquete REFI-QDA (.qdpx)…`) and content-free, honest `RefiExportReportDialog` (accurately showing included vs. omitted/flagged items, validating cleanly offline against local `Project.xsd` 1.0).
+  7. Overwrite/existing-target protection and read-only target protection showing clean non-crashing error dialogs without leaving empty or corrupt output files.
+  8. Milestone stack verification on `OcraOcra/a12-3`: `dfecb05` (A11 closeout) → `2ee2ffe` (`A12.1`) → `d6f377e` (`A12.2`) → `dcfa4a0` (`A12.3`) → closeout commit.
+- **Formal acceptance and concurrent scope decision (2026-12-07):**
+  - On `2026-12-07`, the owner formally accepted increment `A12.3` and closed **Milestone `A12` (`M6 — Export`)** with the explicit limitations recorded in §5, authorizing a single local closeout commit on `OcraOcra/a12-3` (local-only; no `git push` or remote pull request).
+  - Concurrently on `2026-12-07`, the owner explicitly authorized moving **`A3` (`.docx` text extraction / ingestion)** out of mandatory **Tier A** MVP scope to **Tier B / post-MVP** for a future public release open to external collaboration, recorded in `docs/product/MVP_SCOPE.md`, `docs/roadmap/ROADMAP.md`, and `docs/development/PROJECT_HANDOFF.md`.

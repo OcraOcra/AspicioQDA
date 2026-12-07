@@ -1,6 +1,6 @@
 # MVP scope and acceptance criteria
 
-Status: approved by the user 2026-11-01 (plan revision 3). This is the single authoritative scope file.
+Status: approved by the user 2026-11-01 (plan revision 3); amended by explicit owner scope decision on 2026-12-07 moving `A3` (`.docx` extraction / ingestion) from mandatory Tier A MVP scope to **Tier B / post-MVP** for a future public release open to external collaboration. This is the single authoritative scope file.
 Requirement IDs (FR-*, TR-*, IR-*, AT-*) refer to the research baseline `ATLASti_Recon/06_specs/REQUIREMENTS_V0.1.md` and `INTEROPERABILITY_REQUIREMENTS.md`. That baseline is not edited from here; proposed changes to it are listed in §6.
 
 ## 1. Product
@@ -21,7 +21,7 @@ Target methods: interview and transcript analysis, thematic and content analysis
 |---|---|---|
 | A1 | Create, open and reopen a project. Autosave per command, backups + restore, integrity check on open, future schema version refused | FR-PRJ-001/002/003, TR-INT-001…004, TR-MIG-001…003 |
 | A2 | Import several UTF-8 `.txt` and `.md` files at once. Markdown is source text: no rendering, no offset-changing transforms. BOM/EOL handling reported; invalid encoding rejected with an explanation | FR-DOC-001/002/003, FR-TXT-001…007 |
-| A3 | Basic `.docx` text extraction: reliably extractable body text only. Original file preserved; omitted content (images, comments, footnotes, tracked changes, fields, text boxes, etc.) reported per document | FR-DOC-002, FR-DOC-005 (narrowed), TR-ERR-002 |
+| ~~A3~~ *(deferred to Tier B / post-MVP, 2026-12-07)* | Moved out of mandatory Tier A MVP scope by explicit owner decision (2026-12-07) to **Tier B / post-MVP** for a future public release open to external collaboration (see Tier B below). Does not block MVP acceptance | FR-DOC-002, FR-DOC-005 (deferred), TR-ERR-002 |
 | A4 | Read-only document viewer. Every character visible (placeholder for missing glyphs). Overlapping and nested quotations are distinguishable; clicking a position lists the quotations there; a quotations panel navigates between them | FR-TXT-006, FR-QUO-004 |
 | A5 | Quotations: create from a selection, comment, delete. Zero-length rejected. Boundaries inside a grapheme cluster stored exactly and flagged | FR-QUO-001…006, TR-OFF-003/007 |
 | A6 | Codes: create, rename, colour, description, **hierarchy** (move with cycle refusal), delete policy. Keyboard code picker; remove a coding | FR-COD-*, FR-HIER-*, FR-ATTR-*, FR-MULTI-001/002 |
@@ -37,7 +37,10 @@ Target methods: interview and transcript analysis, thematic and content analysis
 
 **Status note on A9 (informational; it changes neither the scope nor any acceptance criterion).** Retrieval by code with subcodes, the session-only filter by document, document group and attribute, and the quotation context (overview, **Ampliar contexto** window, jump to the document; Stage A9.3) are implemented. Stage A9.3 was accepted with explicit limitations (`docs/evidence/a9-3d/A93D_ACCEPTANCE.md`): the human-reported functional walkthrough passed, while screen-reader, high-contrast, 200 % scaling, small-display and several physical-input checks are not verified. The export of the shown (optionally filtered) retrieval (Stage A9.4) is implemented and was accepted with explicit limitations (`docs/evidence/a9-4/A94_EVIDENCE.md`, section K). **A9 as a whole is not complete** and is not accepted: still open are the retrieval as a tab over the centre area and the rest of the A9 acceptance. Comparative retrieval is A11.
 
-**Tier B — planned in MVP milestones; may slip to the first update without blocking acceptance**
+**Status note on A12 and A3 (2026-12-07, informational except where recording the owner's explicit scope amendment).** Milestone `A12` (`M6 — Export`: stdlib XLSX tabular exports, Memo Markdown, KWIC & comparative exports, offline `Project.xsd` 1.0-validated REFI-QDA 1.0 `.qdpx` export, and UI integration) was formally accepted and closed on `2026-12-07` (`docs/evidence/a12-3/A123_EVIDENCE.md`). On the same date (`2026-12-07`), the owner explicitly moved `A3` (`.docx` extraction / ingestion) out of mandatory Tier A MVP scope to **Tier B / post-MVP** for a future public release open to external collaboration.
+
+**Tier B — planned in MVP milestones or deferred to post-MVP / future updates; none blocks MVP acceptance**
+- **A3 — Basic `.docx` text extraction / ingestion (deferred from Tier A MVP to Tier B / post-MVP by explicit owner decision on 2026-12-07):** reliably extractable body text only, original file preserved, omitted content (images, comments, footnotes, tracked changes, fields, text boxes, etc.) reported per document (`FR-DOC-002`, `FR-DOC-005` narrowed, `TR-ERR-002`). Deferred from mandatory Tier A MVP scope for a future public release open to external collaboration; does not block MVP acceptance.
 - Labelled coding margin (brackets with code names). Accepted as B because A4 keeps overlaps distinguishable and navigable.
 - HTML evidence report.
 - Code groups (FR-GRP-001…003). Code hierarchy stays in Tier A.
@@ -63,7 +66,7 @@ The MVP is accepted only when **all** of the following pass. Database tests alon
 
 **4.1 End-to-end scenario (GUI).** A deterministic synthetic Spanish corpus is generated by a test script and never changes:
 - 4 interview transcripts: one CRLF, one with a UTF-8 BOM, one NFD-decomposed, one with emoji, ZWJ sequences and flags;
-- 3 institutional documents (one ~200 KB, one `.md`, one `.docx`).
+- 3 institutional documents (`.txt`/`.md`, including one ~200 KB and one `.md`; the original `.docx` fixture slot was deferred to Tier B / post-MVP alongside `A3` by explicit owner decision on 2026-12-07).
 
 A person completes J1–J3 following a written checklist. Automated UI tests cover the same steps where the stack allows.
 
@@ -97,6 +100,6 @@ Text editing after coding, media and PDF-region anchors, networks, co-occurrence
 | FR-GRP-004 | Could → Must for document groups | Corpus organization and comparison (A7, A11) |
 | FR-GRP-001…003 | Must → Tier B for code groups | Accepted scope change 2026-11-01 |
 | FR-MEMO-003 | Could → Must | Evidence traceability (A8) |
-| FR-DOC-005 | DOCX plain-text extraction in scope; other types stay out | A3 |
+| FR-DOC-005 | DOCX plain-text extraction deferred from mandatory Tier A MVP to Tier B / post-MVP (2026-12-07 owner decision for a future public release open to external collaboration); other binary types stay out | A3 (Tier B / post-MVP) |
 | §5 out of scope | Search, retrieval and typed document attributes move into scope | A7, A9, A10 |
 | new | `.md` import as plain source text | A2 |
