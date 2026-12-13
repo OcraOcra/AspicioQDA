@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from typing import Final
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -32,11 +32,11 @@ from PySide6.QtWidgets import (
 
 from aspicioqda.app.search import SearchHit, SearchResults
 from aspicioqda.text.context import SideStatus
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.filter_dialog import ElidedLabel
 
 HIT_ROLE: Final = Qt.ItemDataRole.UserRole
-MATCH_TINT: Final = QColor(255, 214, 102, 110)
+MATCH_TINT: Final = theme.MATCH_TINT
 
 
 def sanitize_single_line(text: str) -> str:
@@ -200,6 +200,7 @@ class SearchPanel(QWidget):
         self.results_table.addAction(self.action_go_to_text)
         self.results_table.itemActivated.connect(self._on_item_activated)
         self.results_table.currentCellChanged.connect(lambda *_args: self._sync_controls())
+        self.results_table.installEventFilter(self)
 
         # --- Footer row ---------------------------------------------------------------------------------------------
         self.go_to_button = _tool_button(messages.SEARCH_GO_TO_TEXT, object_name="searchGoToButton")
@@ -329,6 +330,7 @@ class SearchPanel(QWidget):
         self.summary_label.set_content(summary, self._scope_summary)
         self.state_label.set_content(messages.SEARCH_NO_HITS if results.total_hits == 0 else "", "")
         self._sync_controls()
+        accessibility.announce(self.summary_label, summary, assertive=False)
 
     def show_error(self, text: str, *, keep_results: bool = False) -> None:
         self._loading = False
@@ -425,10 +427,7 @@ class SearchPanel(QWidget):
         before_item.setToolTip(kwic_tip)
 
         match_item = QTableWidgetItem(match_display)
-        match_font = match_item.font()
-        match_font.setBold(True)
-        match_item.setFont(match_font)
-        match_item.setBackground(MATCH_TINT)
+        self._apply_match_item_style(match_item)
         match_item.setToolTip(kwic_tip)
 
         after_item = QTableWidgetItem(after_display)
@@ -441,6 +440,46 @@ class SearchPanel(QWidget):
 
         for col, item in enumerate((doc_item, before_item, match_item, after_item, pos_item)):
             self.results_table.setItem(row, col, item)
+
+    def _apply_match_item_style(self, item: QTableWidgetItem) -> None:
+        style = theme.match_cell_style(
+            self.results_table.palette(),
+            high_contrast=theme.is_high_contrast(self.results_table),
+        )
+        font = item.font()
+        font.setBold(style.bold)
+        font.setUnderline(style.underline)
+        item.setFont(font)
+        item.setBackground(style.background)
+        if style.foreground is None:
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+        else:
+            item.setForeground(style.foreground)
+
+    def refresh_theme(self) -> None:
+        """Restyle loaded KWIC match cells for the active palette/contrast theme (Stage A13.2)."""
+        for row in range(self.results_table.rowCount()):
+            item = self.results_table.item(row, 2)
+            if item is not None:
+                self._apply_match_item_style(item)
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_theme()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # Qt override
+        if watched is self.results_table and event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_theme()
+        return super().eventFilter(watched, event)
 
     def _update_idle_summary(self) -> None:
         self.summary_label.set_content(self._scope_summary if self._scope_active else "", "")

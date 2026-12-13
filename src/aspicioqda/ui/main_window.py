@@ -127,19 +127,20 @@ from typing import Final, Literal, Protocol
 
 from PySide6.QtCore import QCollator, QEvent, QEventLoop, QLocale, QObject, QSize, Qt
 from PySide6.QtGui import (
+    QAccessibilityHints,
     QAction,
     QCloseEvent,
-    QColor,
     QCursor,
     QFocusEvent,
     QFontMetrics,
     QFontMetricsF,
+    QGuiApplication,
     QKeySequence,
     QPainter,
     QPaintEvent,
     QPalette,
     QShortcut,
-    QTextCharFormat,
+    QStyleHints,
     QTextCursor,
 )
 from PySide6.QtWidgets import (
@@ -164,6 +165,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -239,7 +241,7 @@ from aspicioqda.interchange.retrieval_export import NothingRetrieved, RetrievalE
 from aspicioqda.interchange.search_export import NothingToExportSearch, SearchExportSummary
 from aspicioqda.text.errors import PositionError
 from aspicioqda.text.search import fold_query_text
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.comparison_dialog import ComparisonDialog
@@ -384,9 +386,9 @@ CHANGES: Final = (
 #: Requests that start or end a project generation; their replies are always applied.
 LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject)
 
-HIGHLIGHT: Final = QColor(255, 214, 102, 120)
-HIGHLIGHT_SELECTED: Final = QColor(255, 140, 0, 170)
-HIGHLIGHT_SEARCH: Final = QColor(120, 200, 255, 130)
+HIGHLIGHT: Final = theme.HIGHLIGHT
+HIGHLIGHT_SELECTED: Final = theme.HIGHLIGHT_SELECTED
+HIGHLIGHT_SEARCH: Final = theme.HIGHLIGHT_SEARCH
 
 
 def _fitted_text(metrics: QFontMetrics, whole: str, abridged: str, width: int) -> str:
@@ -455,6 +457,9 @@ class _CountsLabel(QLabel):
     def __init__(self) -> None:
         super().__init__("")
         self.setObjectName("codedCounts")
+        self.setProperty(accessibility.NONREDUNDANT_LABEL_PROPERTY, True)
+        self.setProperty(accessibility.FALLBACK_NAME_PROPERTY, messages.CODED_COUNTS_ACCESSIBLE)
+        accessibility.ensure_accessible_factory()
         self.setWordWrap(True)
         self._abridged = ""
 
@@ -511,6 +516,7 @@ class _RetrievalDetailsDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("retrievalDetailsDialog")
         self.setWindowTitle(title)
+        self.setAccessibleName(title)
         self.setModal(True)
         self.text = QPlainTextEdit(text)
         self.text.setObjectName("retrievalDetailsText")
@@ -522,6 +528,7 @@ class _RetrievalDetailsDialog(QDialog):
         )
         self.close_button = QPushButton(messages.RETRIEVAL_DETAILS_CLOSE)
         self.close_button.setObjectName("retrievalDetailsClose")
+        self.close_button.setAccessibleName(messages.RETRIEVAL_DETAILS_CLOSE)
         self.close_button.setDefault(True)
         self.close_button.clicked.connect(self.reject)
         row = QHBoxLayout()
@@ -1199,6 +1206,10 @@ class MainWindow(QMainWindow):
         self._comparison_context_dialog: ContextDialog | None = None
         #: Stage A12.3: modal read-only REFI-QDA export report dialog tracked for clean project-close dismissal.
         self._refi_report_dialog: RefiExportReportDialog | None = None
+        #: Stage A13.2: keep references to Qt 6.12 styleHints/accessibilityHints to prevent shiboken6 lifetime crash.
+        self._style_hints: QStyleHints | None = None
+        self._accessibility_hints: QAccessibilityHints | None = None
+        self._last_center_tab_index: int = 0
 
         # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
         # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
@@ -1209,16 +1220,26 @@ class MainWindow(QMainWindow):
         self.busy_indicator.setObjectName("busyIndicator")
         self.author_combo = QComboBox()
         self.author_combo.setObjectName("actingAuthor")
+        self.author_combo.setAccessibleName(messages.AUTHOR_ACCESSIBLE)
         self.author_combo.setToolTip(messages.AUTHOR_HINT)
+        self.banner_icon = QLabel()
+        self.banner_icon.setObjectName("messageBannerIcon")
+        self.banner_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.banner_icon.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.banner_icon.setVisible(False)
         self.banner = QLabel("")
         self.banner.setObjectName("messageBanner")
+        self.banner.setAccessibleName(messages.BANNER_ACCESSIBLE)
         self.banner.setWordWrap(True)
         self.banner_kind = "none"
         self.documents = DocumentList()  # hidden rows can never be chosen with the keyboard (Stage A7.6)
         self.documents.setObjectName("documents")
+        self.documents.setAccessibleName(messages.DOCUMENTS_ACCESSIBLE)
         self.documents.setMinimumHeight(36)  # Stage A13.1 (D6(B)): reclaim vertical headroom for QMenuBar & 200% DPI
         self.text_view = QPlainTextEdit()
         self.text_view.setObjectName("documentText")
+        self.text_view.setAccessibleName(messages.DOCUMENT_TEXT_ACCESSIBLE)
+        self.text_view.setAccessibleDescription(messages.DOCUMENT_TEXT_ACCESSIBLE_DESCRIPTION)
         self.text_view.setReadOnly(True)
         self.text_view.setTabChangesFocus(True)
         # Keep the viewport width constant across document switches (Stage 6a). With the default "as needed" policy
@@ -1230,33 +1251,42 @@ class MainWindow(QMainWindow):
         )
         self.document_quotations = QListWidget()
         self.document_quotations.setObjectName("documentQuotations")
+        self.document_quotations.setAccessibleName(messages.DOCUMENT_QUOTATIONS_ACCESSIBLE)
         self.codes = CodeTree()  # Stage 5.8: the codebook hierarchy
         self.codes.setObjectName("codes")
+        self.codes.setAccessibleName(messages.CODES_TREE_ACCESSIBLE)
         self.coded_quotations = QListWidget()
         self.coded_quotations.setObjectName("codedQuotations")
+        self.coded_quotations.setAccessibleName(messages.RETRIEVAL_TAB_TITLE)
         self.coded_quotations.setWordWrap(True)  # Stage 6b: the match description must not be cut off
         self.include_subcodes = QCheckBox(messages.INCLUDE_SUBCODES)  # Stage 6b: unchecked by default, session only
         self.include_subcodes.setObjectName("includeSubcodes")
         self.coded_counts = _CountsLabel()  # whole text wrapped without a filter; one abridged line with one (A9.2e)
         self.groups = QListWidget()  # Stage A7.3: the document groups, with their member counts
         self.groups.setObjectName("groups")
+        self.groups.setAccessibleName(messages.GROUPS_TITLE)
         self.groups.setMinimumHeight(36)
         self.groups.setWordWrap(True)  # a long name wraps, so the member count at its end is never cut off
         self.groups.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.groups.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.group_members = QListWidget()  # the members of the selected group
         self.group_members.setObjectName("groupMemberList")
+        self.group_members.setAccessibleName(messages.GROUP_MEMBERS_TITLE)
         self.group_members.setMinimumHeight(36)
         self.group_hint = QLabel("")
         self.group_hint.setObjectName("groupHint")
         self.group_hint.setWordWrap(True)
         self.attributes = self._attribute_table(("Nombre", "Tipo", "Valores"), "attributes")
+        self.attributes.setAccessibleName(messages.ATTRIBUTES_TITLE)
         self.doc_attribute_table = self._attribute_table(("Atributo", "Tipo", "Valor"), "documentAttributes")
+        self.doc_attribute_table.setAccessibleName(messages.DOCUMENT_ATTRIBUTES_TITLE)
         self.attribute_hint = QLabel("")
         self.attribute_hint.setObjectName("attributeHint")
+        self.attribute_hint.setBuddy(self.attributes)
         self._fixed_hint(self.attribute_hint)
         self.doc_attribute_hint = QLabel("")
         self.doc_attribute_hint.setObjectName("documentAttributeHint")
+        self.doc_attribute_hint.setBuddy(self.doc_attribute_table)
         self._fixed_hint(self.doc_attribute_hint)
 
         self.right_panel = QWidget()
@@ -1266,7 +1296,9 @@ class MainWindow(QMainWindow):
             ("Citas del documento", self.document_quotations),
             ("C\u00f3digos", self.codes),
         ):
-            right_layout.addWidget(QLabel(title))
+            pane_label = QLabel(title)
+            pane_label.setBuddy(widget)
+            right_layout.addWidget(pane_label)
             right_layout.addWidget(widget)
 
         self.retrieval_panel = QWidget()
@@ -1326,6 +1358,7 @@ class MainWindow(QMainWindow):
         self.center_tabs.addTab(self.memos_panel, messages.MEMOS_TAB_TITLE)
         self.center_tabs.addTab(self.search_panel, messages.SEARCH_TAB_TITLE)
         self.center_tabs.addTab(self.comparison_panel, messages.COMPARISON_TAB_TITLE)
+        self._last_center_tab_index = self.center_tabs.currentIndex()
         self.center_tabs.currentChanged.connect(self._center_tab_changed)
 
         left = QWidget()
@@ -1334,9 +1367,13 @@ class MainWindow(QMainWindow):
         left_layout.setSpacing(3)
         left_layout.addLayout(self._build_documents_heading())
         left_layout.addWidget(self.documents)
-        left_layout.addWidget(QLabel(messages.GROUPS_TITLE))
+        groups_label = QLabel(messages.GROUPS_TITLE)
+        groups_label.setBuddy(self.groups)
+        left_layout.addWidget(groups_label)
         left_layout.addWidget(self.groups)
-        left_layout.addWidget(QLabel(messages.GROUP_MEMBERS_TITLE))
+        members_label = QLabel(messages.GROUP_MEMBERS_TITLE)
+        members_label.setBuddy(self.group_members)
+        left_layout.addWidget(members_label)
         left_layout.addWidget(self.group_hint)
         left_layout.addWidget(self.group_members)
         splitter = QSplitter()
@@ -1346,13 +1383,20 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 3)
         header = QHBoxLayout()
         header.addWidget(self.status_label, 1)
-        header.addWidget(QLabel("Autor\u00eda activa:"))
+        author_label = QLabel("Autor\u00eda activa:")
+        author_label.setBuddy(self.author_combo)
+        header.addWidget(author_label)
         header.addWidget(self.author_combo)
         header.addWidget(self.busy_indicator)
+        banner_row = QHBoxLayout()
+        banner_row.setContentsMargins(0, 0, 0, 0)
+        banner_row.setSpacing(4)
+        banner_row.addWidget(self.banner_icon, 0, Qt.AlignmentFlag.AlignTop)
+        banner_row.addWidget(self.banner, 1)
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.addLayout(header)
-        layout.addWidget(self.banner)
+        layout.addLayout(banner_row)
         rows = QSplitter(Qt.Orientation.Vertical)  # the attribute panels under the document panes (Stage A7.4)
         rows.addWidget(splitter)
         rows.addWidget(self._build_bottom_stack())
@@ -1608,6 +1652,14 @@ class MainWindow(QMainWindow):
         for bar in (toolbar, codebook, groups_bar, memos_bar):
             self._label_toolbar_overflow(bar)
         self._build_menu_bar()
+        with contextlib.suppress(RuntimeError, AttributeError):
+            hints = QGuiApplication.styleHints()
+            if hints is not None:
+                acc = hints.accessibility()
+                if acc is not None:
+                    self._style_hints = hints
+                    self._accessibility_hints = acc
+                    acc.contrastPreferenceChanged.connect(self._on_contrast_preference_changed)
 
         self.documents.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the keyboard menu key
         self.documents.addAction(self.action_filter_documents)
@@ -1625,6 +1677,7 @@ class MainWindow(QMainWindow):
         self.coded_quotations.addAction(self.action_export_retrieval)
 
         self.documents.installEventFilter(self)  # Stage A9.3c3.2: see ``eventFilter``
+        self.text_view.installEventFilter(self)  # Stage A13.2: re-render highlights after child palette updates
         self.documents.currentItemChanged.connect(self._document_selected)
         self.attributes.currentCellChanged.connect(lambda *_args: self._update_actions())
         self.groups.currentItemChanged.connect(self._group_selected)
@@ -2018,7 +2071,7 @@ class MainWindow(QMainWindow):
         if after is None or not after.isVisible() or (after is not current and not current.isAncestorOf(after)):
             self.center_tabs.tabBar().setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def _center_tab_changed(self, _index: int) -> None:
+    def _center_tab_changed(self, index: int) -> None:
         if self.is_memos_tab_active() and self._project_open and not self._closing and not self._memos_loaded_once:
             self._reload_memos()
         self._update_actions()
@@ -2032,6 +2085,14 @@ class MainWindow(QMainWindow):
             and not current.isAncestorOf(focused)
         ):
             self._focus_active_center_tab(current)
+        if index != self._last_center_tab_index:
+            self._last_center_tab_index = index
+            if 0 <= index < self.center_tabs.count() and self.center_tabs.isVisible():
+                accessibility.announce(
+                    self.center_tabs,
+                    messages.active_tab_announcement(self.center_tabs.tabText(index)),
+                    assertive=False,
+                )
 
     def show_memos_tab(self, *, focus_widget: bool = False) -> None:
         """Activate the single non-closable Memos central tab at index 2 (Stage A8.3; Ctrl+M)."""
@@ -2072,9 +2133,63 @@ class MainWindow(QMainWindow):
         """Whether the central Comparison tab (index 4) is currently active."""
         return self.center_tabs.currentWidget() is self.comparison_panel
 
+    def _sync_banner_icon(self) -> None:
+        text = self.banner.text().strip()
+        if self.banner_kind == "none" or not text:
+            self.banner_icon.clear()
+            self.banner_icon.setVisible(False)
+            self.banner_icon.setAccessibleName("")
+            self.banner_icon.setToolTip("")
+            return
+        if self.banner_kind in ("error", "refusal"):
+            pixmap_kind = QStyle.StandardPixmap.SP_MessageBoxCritical
+            severity = messages.BANNER_SEVERITY_ERROR
+        elif self.banner_kind in ("warning", "partial"):
+            pixmap_kind = QStyle.StandardPixmap.SP_MessageBoxWarning
+            severity = messages.BANNER_SEVERITY_WARNING
+        else:
+            pixmap_kind = QStyle.StandardPixmap.SP_MessageBoxInformation
+            severity = messages.BANNER_SEVERITY_INFO
+        side = max(12, min(16, self.banner.fontMetrics().height()))
+        self.banner_icon.setFixedSize(side, side)
+        self.banner_icon.setPixmap(self.style().standardIcon(pixmap_kind).pixmap(side, side))
+        self.banner_icon.setAccessibleName(severity)
+        self.banner_icon.setToolTip(severity)
+        self.banner_icon.setVisible(True)
+
+    def _on_contrast_preference_changed(self, _preference: Qt.ContrastPreference) -> None:
+        self._refresh_theme_visuals()
+
+    def _refresh_theme_visuals(self) -> None:
+        if self._closing or not hasattr(self, "text_view") or not hasattr(self, "context_preview"):
+            return
+        self._render_highlights()
+        self._sync_banner_icon()
+        self.codes.refresh_swatches()
+        self.memos_panel.refresh_theme()
+        self.search_panel.refresh_theme()
+        self.context_preview.refresh_theme()
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._refresh_theme_visuals()
+
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
         self.banner.setText(text)
+        self.banner.setAccessibleDescription(text)
+        self._sync_banner_icon()
+        if kind != "none" and text.strip():
+            accessibility.announce(
+                self.banner,
+                text,
+                assertive=kind in ("error", "refusal", "warning", "partial"),
+            )
 
     @staticmethod
     def _error_text(error: ErrorInfo) -> str:
@@ -2355,7 +2470,9 @@ class MainWindow(QMainWindow):
         self.filter_button.setMenu(menu)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(ElidedLabel("Documentos", natural=True))  # shrinkable: the row adds no minimum width
+        docs_heading = ElidedLabel("Documentos", natural=True)
+        docs_heading.setBuddy(self.documents)
+        row.addWidget(docs_heading)  # shrinkable: the row adds no minimum width
         row.addWidget(self.filter_summary, 1)
         row.addWidget(self.filter_button)
         return row
@@ -2615,6 +2732,8 @@ class MainWindow(QMainWindow):
     def _render_highlights(self) -> None:
         selected = self._selected_id(self.document_quotations)
         ordered = sorted(self._quotations.values(), key=lambda v: v.quotation_id == selected)  # selected last
+        pal = self.text_view.palette()
+        hc = theme.is_high_contrast(self.text_view)
         selections = []
         for view in ordered:
             shown = self._displayed_range(view)
@@ -2623,11 +2742,13 @@ class MainWindow(QMainWindow):
             cursor = QTextCursor(self.text_view.document())
             cursor.setPosition(shown.start)
             cursor.setPosition(shown.end, QTextCursor.MoveMode.KeepAnchor)
-            text_format = QTextCharFormat()
-            text_format.setBackground(HIGHLIGHT_SELECTED if view.quotation_id == selected else HIGHLIGHT)
             extra = QTextEdit.ExtraSelection()
             extra.cursor = cursor
-            extra.format = text_format
+            extra.format = theme.highlight_format(
+                "selected" if view.quotation_id == selected else "quotation",
+                pal,
+                high_contrast=hc,
+            )
             selections.append(extra)
         if self._search_highlight is not None:
             search_shown = self._displayed_anchor_range(*self._search_highlight)
@@ -2635,11 +2756,9 @@ class MainWindow(QMainWindow):
                 cursor = QTextCursor(self.text_view.document())
                 cursor.setPosition(search_shown.start)
                 cursor.setPosition(search_shown.end, QTextCursor.MoveMode.KeepAnchor)
-                text_format = QTextCharFormat()
-                text_format.setBackground(HIGHLIGHT_SEARCH)
                 extra = QTextEdit.ExtraSelection()
                 extra.cursor = cursor
-                extra.format = text_format
+                extra.format = theme.highlight_format("search", pal, high_contrast=hc)
                 selections.append(extra)
         self.text_view.setExtraSelections(selections)
 
@@ -3004,6 +3123,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self.action_export_retrieval)
         self.retrieval_filter_button.setMenu(menu)
         heading = _AbridgedLabel(title, natural=True)  # wants its text's width (rounded up) but can shrink
+        heading.setBuddy(self.coded_quotations)
         height = QLabel(title).sizeHint().height()  # the height of the plain title label the panel always had
         for widget in (heading, self.retrieval_filter_summary, self.retrieval_filter_button):
             widget.setFixedHeight(height)  # so the row is no taller than that label alone
@@ -3741,9 +3861,11 @@ class MainWindow(QMainWindow):
         row.setObjectName(name)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        for action in actions:
+        for index, action in enumerate(actions):
             button = QToolButton()
+            button.setObjectName(f"{name}Button_{index}")
             button.setDefaultAction(action)
+            button.setAccessibleName(action.text().rstrip("\u2026"))
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             button.setAutoRaise(True)
@@ -4931,6 +5053,13 @@ class MainWindow(QMainWindow):
         ):
             QAbstractScrollArea.focusInEvent(self.documents, event)  # the view's focus-in minus the automatic choice
             return True
+        if watched is self.text_view and event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._render_highlights()
+            return False
         return super().eventFilter(watched, event)
 
     # --- analytic memos, linked evidence and quotation comments (Stage A8.3) -----------------------------------------
@@ -6360,6 +6489,11 @@ class MainWindow(QMainWindow):
         self._dismiss_refi_report_dialog()
         if not self._closing:
             self._closing = True  # from now on nothing new is submitted
+            if self._accessibility_hints is not None:
+                with contextlib.suppress(RuntimeError, TypeError):
+                    self._accessibility_hints.contrastPreferenceChanged.disconnect(self._on_contrast_preference_changed)
+                self._accessibility_hints = None
+                self._style_hints = None
             self._show("info", messages.CLOSING)
             self._refresh()
             self.worker.begin_shutdown()

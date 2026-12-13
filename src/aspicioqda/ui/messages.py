@@ -2203,3 +2203,72 @@ TAB_SCROLL_RIGHT_ACCESSIBLE: Final = "Desplazar pesta\u00f1as a la derecha"
 def toolbar_overflow_accessible(toolbar_title: str) -> str:
     """Spanish accessible name for a ``QToolBar`` overflow button (``qt_toolbar_ext_button``)."""
     return f"M\u00e1s acciones de la barra {toolbar_title}"
+
+
+# --- screen reader accessibility & live announcements (Stage A13.2) -------------------------------------------------
+
+AUTHOR_ACCESSIBLE: Final = "Autor\u00eda activa"
+DOCUMENTS_ACCESSIBLE: Final = "Documentos"
+DOCUMENT_TEXT_ACCESSIBLE: Final = "Texto del documento (solo lectura)"
+DOCUMENT_TEXT_ACCESSIBLE_DESCRIPTION: Final = "Visor de solo lectura del documento activo"
+DOCUMENT_QUOTATIONS_ACCESSIBLE: Final = "Citas del documento"
+CODES_TREE_ACCESSIBLE: Final = "\u00c1rbol de c\u00f3digos"
+CODED_COUNTS_ACCESSIBLE: Final = "Conteo de citas codificadas"
+BANNER_ACCESSIBLE: Final = "Aviso de estado"
+BANNER_SEVERITY_ERROR: Final = "Error"
+BANNER_SEVERITY_WARNING: Final = "Advertencia"
+BANNER_SEVERITY_INFO: Final = "Informaci\u00f3n"
+
+CODE_EDIT_NAME_ACCESSIBLE: Final = "Nombre del c\u00f3digo"
+CODE_EDIT_DESCRIPTION_ACCESSIBLE: Final = "Descripci\u00f3n del c\u00f3digo"
+CODE_EDIT_COLOR_ACCESSIBLE: Final = "Color actual del c\u00f3digo"
+CODE_EDIT_CHOOSE_COLOR_ACCESSIBLE: Final = "Elegir color del c\u00f3digo"
+CODE_EDIT_CLEAR_COLOR_ACCESSIBLE: Final = "Quitar color del c\u00f3digo"
+
+MEMO_BODY_ACCESSIBLE: Final = "Texto del memo"
+MEMO_LINK_KIND_ACCESSIBLE: Final = "Tipo de evidencia"
+MEMO_LINK_TARGETS_ACCESSIBLE: Final = "Elementos disponibles para vincular"
+MEMO_TARGET_LINKED_ACCESSIBLE: Final = "Memos vinculados"
+MEMO_TARGET_EXISTING_ACCESSIBLE: Final = "Memo existente para vincular"
+
+ATTRIBUTE_FORM_NAME_ACCESSIBLE: Final = "Nombre del atributo"
+ATTRIBUTE_FORM_TYPE_ACCESSIBLE: Final = "Tipo de atributo"
+ATTRIBUTE_FORM_DESCRIPTION_ACCESSIBLE: Final = "Descripci\u00f3n del atributo"
+
+GROUP_FORM_NAME_ACCESSIBLE: Final = "Nombre del grupo"
+GROUP_FORM_DESCRIPTION_ACCESSIBLE: Final = "Descripci\u00f3n del grupo"
+GROUP_MEMBERS_LIST_ACCESSIBLE: Final = "Documentos del grupo"
+
+COMPARISON_MOVE_UP_ACCESSIBLE: Final = "Subir segmento"
+COMPARISON_MOVE_DOWN_ACCESSIBLE: Final = "Bajar segmento"
+
+
+def active_tab_announcement(tab_title: str) -> str:
+    """Polite live announcement when the active central workspace tab changes."""
+    return f"Pesta\u00f1a activa: {tab_title}"
+
+
+def attribute_no_value_accessible(attribute_name: str) -> str:
+    """Distinct accessible name for each row's 'Sin valor' check box."""
+    return f"Sin valor para {attribute_name}"
+
+
+def comparison_results_announcement(
+    *,
+    union_distinct_quotations: int,
+    slice_count: int,
+    axis: str,
+    overlapping_documents: int,
+) -> str:
+    """Strictly content-free live announcement for comparative retrieval results (counts only)."""
+    if axis == "attribute":
+        singular, plural = "valor de atributo", "valores de atributo"
+    else:
+        singular, plural = "grupo", "grupos"
+    text = (
+        f"Comparaci\u00f3n lista: {_count(union_distinct_quotations, 'cita', 'citas')} "
+        f"en {_count(slice_count, singular, plural)}."
+    )
+    if overlapping_documents > 0:
+        text += f" {_count(overlapping_documents, 'documento solapado', 'documentos solapados')}."
+    return text

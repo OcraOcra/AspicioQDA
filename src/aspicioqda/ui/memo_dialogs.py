@@ -17,8 +17,7 @@ from dataclasses import dataclass
 from functools import cmp_to_key
 from typing import Literal
 
-from PySide6.QtCore import QCollator, QLocale, Qt
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QCollator, QEvent, QLocale, Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -40,18 +39,12 @@ from aspicioqda.app.queries import QuotationView
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import MemoId
 from aspicioqda.domain.memos import check_memo_body, check_memo_title, check_quotation_comment
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.worker import MemoLinkOptions
 
 type UnsavedMemoChoice = Literal["save", "discard", "cancel"]
 
 _DATA_ROLE = Qt.ItemDataRole.UserRole
-
-
-def _swatch(color: str | None) -> QIcon:
-    pixmap = QPixmap(12, 12)
-    pixmap.fill(QColor(color) if color else QColor(0, 0, 0, 0))
-    return QIcon(pixmap)
 
 
 def sort_memos_spanish(memos: tuple[MemoSummary, ...]) -> list[MemoSummary]:
@@ -93,6 +86,7 @@ class QuotationCommentDialog(QDialog):
         self.snippet_view.setMaximumHeight(90)
         self.snippet_view.setPlainText(view.text_snapshot)
         self.snippet_view.setAccessibleName(messages.QUOTATION_COMMENT_SNIPPET)
+        range_label.setBuddy(self.snippet_view)
 
         editor_label = QLabel(messages.QUOTATION_COMMENT_LABEL)
         editor_label.setWordWrap(True)
@@ -102,6 +96,8 @@ class QuotationCommentDialog(QDialog):
         self.comment_edit.setTabChangesFocus(True)
         self.comment_edit.setPlainText(view.comment)
         self.comment_edit.setAccessibleName(messages.QUOTATION_COMMENT_TITLE)
+        self.comment_edit.setAccessibleDescription(messages.QUOTATION_COMMENT_HINT)
+        editor_label.setBuddy(self.comment_edit)
 
         self.hint_label = QLabel(messages.QUOTATION_COMMENT_HINT)
         self.hint_label.setObjectName("quotationCommentHint")
@@ -110,6 +106,7 @@ class QuotationCommentDialog(QDialog):
         self.error_label = QLabel("")
         self.error_label.setObjectName("quotationCommentError")
         self.error_label.setWordWrap(True)
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.error_label, self)
 
         self.buttons = QDialogButtonBox()
         self.save_button = self.buttons.addButton(messages.MEMO_SAVE, QDialogButtonBox.ButtonRole.AcceptRole)
@@ -128,6 +125,7 @@ class QuotationCommentDialog(QDialog):
 
         self.comment_edit.textChanged.connect(self._validate)
         self._validate()
+        self._validation_announcer.reset(self.error_label.text())
         self.resize(500, 340)
         self.comment_edit.setFocus()
 
@@ -135,11 +133,14 @@ class QuotationCommentDialog(QDialog):
         try:
             check_quotation_comment(self.comment_edit.toPlainText())
         except ValidationError as exc:
-            self.error_label.setText(messages.quotation_comment_reason_text(str(exc.detail.get("reason", ""))))
+            err = messages.quotation_comment_reason_text(str(exc.detail.get("reason", "")))
+            self.error_label.setText(err)
             self.save_button.setEnabled(False)
+            self._validation_announcer.notify(err)
         else:
             self.error_label.setText("")
             self.save_button.setEnabled(True)
+            self._validation_announcer.notify("")
 
     def comment_text(self) -> str:
         """The comment text verbatim (zero trimming, zero Unicode normalization)."""
@@ -162,15 +163,18 @@ class MemoLinkDialog(QDialog):
         self.setModal(True)
         self._options = options
         self._already_linked = already_linked
+        self._code_colors = {str(node.code_id): node.color for node in options.codes}
 
         self.kind_combo = QComboBox()
         self.kind_combo.setObjectName("memoLinkKind")
+        self.kind_combo.setAccessibleName(messages.MEMO_LINK_KIND_ACCESSIBLE)
         self.kind_combo.addItem("Documentos", "document")
         self.kind_combo.addItem("Citas", "quotation")
         self.kind_combo.addItem("C\u00f3digos", "code")
 
         self.target_list = QListWidget()
         self.target_list.setObjectName("memoLinkTargetList")
+        self.target_list.setAccessibleName(messages.MEMO_LINK_TARGETS_ACCESSIBLE)
         self.target_list.setWordWrap(True)
 
         self.empty_label = QLabel("")
@@ -183,8 +187,10 @@ class MemoLinkDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
+        kind_label = QLabel("Tipo de evidencia:")
+        kind_label.setBuddy(self.kind_combo)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Tipo de evidencia:"))
+        layout.addWidget(kind_label)
         layout.addWidget(self.kind_combo)
         layout.addWidget(self.empty_label)
         layout.addWidget(self.target_list, 1)
@@ -207,12 +213,14 @@ class MemoLinkDialog(QDialog):
                 item.setData(_DATA_ROLE, target)
                 self.target_list.addItem(item)
         elif kind == "code":
+            pal = self.palette()
+            dpr = self.devicePixelRatioF()
             for node in self._options.codes:
                 target = MemoTarget.code(node.code_id)
                 indent = "    " * node.depth
                 suffix = f" ({messages.MEMO_LINK_ALREADY})" if target in self._already_linked else ""
                 item = QListWidgetItem(f"{indent}{node.name} ({messages.color_text(node.color)}){suffix}")
-                item.setIcon(_swatch(node.color))
+                item.setIcon(theme.code_swatch(node.color, pal, dpr))
                 item.setData(_DATA_ROLE, target)
                 self.target_list.addItem(item)
         else:
@@ -238,6 +246,25 @@ class MemoLinkDialog(QDialog):
         if self.selected_target() is not None:
             self.accept()
 
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if (
+            event.type()
+            in (
+                QEvent.Type.ApplicationPaletteChange,
+                QEvent.Type.PaletteChange,
+                QEvent.Type.StyleChange,
+            )
+            and str(self.kind_combo.currentData()) == "code"
+        ):
+            pal = self.palette()
+            dpr = self.devicePixelRatioF()
+            for row in range(self.target_list.count()):
+                item = self.target_list.item(row)
+                data = item.data(_DATA_ROLE)
+                if isinstance(data, MemoTarget) and data.kind == "code":
+                    item.setIcon(theme.code_swatch(self._code_colors.get(str(data.target_id)), pal, dpr))
+
     def selected_target(self) -> MemoTarget | None:
         item: QListWidgetItem | None = self.target_list.currentItem()
         if item is None:
@@ -258,14 +285,17 @@ class MemoCreateDialog(QDialog):
 
         self.title_edit = QLineEdit()
         self.title_edit.setObjectName("memoCreateTitle")
+        self.title_edit.setAccessibleName(messages.MEMO_TITLE_PLACEHOLDER)
         self.title_edit.setPlaceholderText(messages.MEMO_TITLE_PLACEHOLDER)
 
         self.hint_label = QLabel("")
         self.hint_label.setObjectName("memoCreateHint")
         self.hint_label.setWordWrap(True)
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.hint_label, self)
 
         self.body_edit = QPlainTextEdit()
         self.body_edit.setObjectName("memoCreateBody")
+        self.body_edit.setAccessibleName(messages.MEMO_BODY_ACCESSIBLE)
         self.body_edit.setTabChangesFocus(True)
         self.body_edit.setPlaceholderText(messages.MEMO_BODY_PLACEHOLDER)
 
@@ -278,16 +308,21 @@ class MemoCreateDialog(QDialog):
         caption = QLabel(f"Se vincular\u00e1 a: {target_caption}")
         caption.setWordWrap(True)
 
+        title_label = QLabel("T\u00edtulo:")
+        title_label.setBuddy(self.title_edit)
+        body_label = QLabel("Texto:")
+        body_label.setBuddy(self.body_edit)
         form = QFormLayout(self)
         form.addRow(caption)
-        form.addRow("T\u00edtulo:", self.title_edit)
+        form.addRow(title_label, self.title_edit)
         form.addRow("", self.hint_label)
-        form.addRow("Texto:", self.body_edit)
+        form.addRow(body_label, self.body_edit)
         form.addRow(self.buttons)
 
         self.title_edit.textChanged.connect(self._validate)
         self.body_edit.textChanged.connect(self._validate)
         self._validate()
+        self._validation_announcer.reset(self.hint_label.text())
         self.resize(480, 320)
         self.title_edit.setFocus()
 
@@ -295,17 +330,22 @@ class MemoCreateDialog(QDialog):
         try:
             check_memo_title(self.title_edit.text())
         except ValidationError as exc:
-            self.hint_label.setText(messages.memo_title_reason_text(str(exc.detail.get("reason", ""))))
+            err = messages.memo_title_reason_text(str(exc.detail.get("reason", "")))
+            self.hint_label.setText(err)
             self.save_button.setEnabled(False)
+            self._validation_announcer.notify(err)
             return
         try:
             check_memo_body(self.body_edit.toPlainText())
         except ValidationError as exc:
-            self.hint_label.setText(messages.memo_body_reason_text(str(exc.detail.get("reason", ""))))
+            err = messages.memo_body_reason_text(str(exc.detail.get("reason", "")))
+            self.hint_label.setText(err)
             self.save_button.setEnabled(False)
+            self._validation_announcer.notify(err)
             return
         self.hint_label.setText("")
         self.save_button.setEnabled(True)
+        self._validation_announcer.notify("")
 
     def values(self) -> tuple[str, str]:
         """Title and body verbatim (zero trimming, zero Unicode normalization)."""
@@ -350,7 +390,9 @@ class TargetMemosDialog(QDialog):
 
         self.linked_list = QListWidget()
         self.linked_list.setObjectName("targetLinkedMemos")
+        self.linked_list.setAccessibleName(messages.MEMO_TARGET_LINKED_ACCESSIBLE)
         self.linked_list.setWordWrap(True)
+        header.setBuddy(self.linked_list)
         for memo in sort_memos_spanish(linked_memos):
             badge = messages.memo_counts_badge(memo.document_links, memo.quotation_links, memo.code_links)
             item = QListWidgetItem(f"{memo.title} \u2014 {badge}")
@@ -368,6 +410,7 @@ class TargetMemosDialog(QDialog):
 
         self.existing_combo = QComboBox()
         self.existing_combo.setObjectName("targetExistingMemoCombo")
+        self.existing_combo.setAccessibleName(messages.MEMO_TARGET_EXISTING_ACCESSIBLE)
         linked_ids = {m.memo_id for m in linked_memos}
         ordered_all = sort_memos_spanish(all_memos)
         for memo in ordered_all:
@@ -396,11 +439,13 @@ class TargetMemosDialog(QDialog):
         footer.addStretch(1)
         footer.addWidget(self.close_button)
 
+        existing_label = QLabel("Vincular a un memo existente:")
+        existing_label.setBuddy(self.existing_combo)
         layout = QVBoxLayout(self)
         layout.addWidget(header)
         layout.addWidget(self.empty_label)
         layout.addWidget(self.linked_list, 1)
-        layout.addWidget(QLabel("Vincular a un memo existente:"))
+        layout.addWidget(existing_label)
         layout.addLayout(link_row)
         layout.addLayout(footer)
 

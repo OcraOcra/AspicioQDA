@@ -17,9 +17,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QIcon, QPalette
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLineEdit,
     QListWidget,
@@ -43,7 +44,7 @@ from aspicioqda.app.memos import (
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import MemoId
 from aspicioqda.domain.memos import check_memo_body, check_memo_title
-from aspicioqda.ui import messages
+from aspicioqda.ui import messages, theme
 from aspicioqda.ui.filter_dialog import ElidedLabel
 from aspicioqda.ui.memo_dialogs import sort_memos_spanish
 
@@ -51,12 +52,6 @@ type EditorMode = Literal["none", "new", "loaded"]
 
 MEMO_ID_ROLE = Qt.ItemDataRole.UserRole
 LINK_ROLE = Qt.ItemDataRole.UserRole
-
-
-def _swatch(color: str | None) -> QIcon:
-    pixmap = QPixmap(12, 12)
-    pixmap.fill(QColor(color) if color else QColor(0, 0, 0, 0))
-    return QIcon(pixmap)
 
 
 def _snippet(text: str, limit: int = 70) -> str:
@@ -98,7 +93,9 @@ def _compact_row(name: str, widgets: tuple[QWidget, ...], *, stretch_index: int 
     return container
 
 
-def format_evidence_item(link: MemoLinkView) -> tuple[str, str, QIcon | None]:
+def format_evidence_item(
+    link: MemoLinkView, palette: QPalette | None = None, dpr: float = 1.0
+) -> tuple[str, str, QIcon | None]:
     """Display text, tooltip and optional icon for one ``MemoLinkView``."""
     if isinstance(link, DocumentMemoLink):
         label = f"[Documento] {link.document_name}"
@@ -107,7 +104,12 @@ def format_evidence_item(link: MemoLinkView) -> tuple[str, str, QIcon | None]:
         color_desc = messages.color_text(link.code_color)
         suffix = f"; {messages.NOT_CODABLE_SUFFIX}" if not link.is_codable else ""
         label = f"[C\u00f3digo] {link.code_name} ({color_desc}{suffix})"
-        return label, label, _swatch(link.code_color)
+        if palette is None:
+            app = QApplication.instance()
+            pal = app.palette() if isinstance(app, QApplication) else QPalette()
+        else:
+            pal = palette
+        return label, label, theme.code_swatch(link.code_color, pal, dpr)
     assert isinstance(link, QuotationMemoLink)
     rev_badge = (
         f"{messages.MEMO_REVISION_CURRENT} (n.\u00ba {link.revision_seq})"
@@ -186,6 +188,7 @@ class MemosPanel(QWidget):
         self.memo_list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.memo_list.setMinimumSize(0, 0)
         self.memo_list.currentItemChanged.connect(self._on_list_selection_changed)
+        self.list_title.setBuddy(self.memo_list)
 
         left_col = QVBoxLayout()
         left_col.setContentsMargins(0, 0, 0, 0)
@@ -272,6 +275,7 @@ class MemosPanel(QWidget):
         self.evidence_list.setMinimumSize(0, 48)
         self.evidence_list.currentItemChanged.connect(lambda *_args: self._sync_controls())
         self.evidence_list.itemActivated.connect(lambda _item: self.open_evidence_requested.emit())
+        self.evidence_title.setBuddy(self.evidence_list)
 
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 0, 0, 0)
@@ -454,6 +458,25 @@ class MemosPanel(QWidget):
         elif self.new_button.isEnabled():
             self.new_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def refresh_theme(self) -> None:
+        """Rebuild code-evidence color swatches for the current palette and DPR (Stage A13.2)."""
+        pal = self.palette()
+        dpr = self.devicePixelRatioF()
+        for row in range(self.evidence_list.count()):
+            item = self.evidence_list.item(row)
+            link = item.data(LINK_ROLE)
+            if isinstance(link, CodeMemoLink):
+                item.setIcon(theme.code_swatch(link.code_color, pal, dpr))
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_theme()
+
     # --- internals --------------------------------------------------------------------------------------------------
 
     def _set_editor_fields(self, title: str, body: str) -> None:
@@ -470,8 +493,10 @@ class MemosPanel(QWidget):
         self.evidence_list.blockSignals(True)
         self.evidence_list.clear()
         selected_row = -1
+        pal = self.palette()
+        dpr = self.devicePixelRatioF()
         for index, link in enumerate(links):
-            label, tip, icon = format_evidence_item(link)
+            label, tip, icon = format_evidence_item(link, pal, dpr)
             item = QListWidgetItem(label)
             item.setData(LINK_ROLE, link)
             item.setToolTip(tip)

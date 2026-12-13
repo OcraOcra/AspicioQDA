@@ -8,8 +8,8 @@ cannot be applied. Expansion survives refreshes: codes are expanded unless the u
 
 from typing import Final
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QColorDialog,
     QDialog,
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from aspicioqda.app.queries import CodeNode
-from aspicioqda.ui import messages
+from aspicioqda.ui import messages, theme
 
 ID_ROLE: Final = Qt.ItemDataRole.UserRole
 
@@ -37,12 +37,6 @@ def code_label(node: CodeNode) -> str:
     if not node.is_codable:
         parts.append(messages.NOT_CODABLE_SUFFIX)
     return f"{node.name} ({'; '.join(parts)})"
-
-
-def _swatch(color: str | None) -> QIcon:
-    pixmap = QPixmap(12, 12)
-    pixmap.fill(QColor(color) if color else QColor(0, 0, 0, 0))
-    return QIcon(pixmap)
 
 
 def _item_id(item: QTreeWidgetItem | None) -> str | None:
@@ -69,11 +63,13 @@ class CodeTree(QTreeWidget):
         try:
             self.clear()
             self._nodes, self._items, self._order = {}, {}, []
+            pal = self.palette()
+            dpr = self.devicePixelRatioF()
             for node in nodes:
                 parent = self._items.get(node.parent_id) if node.parent_id is not None else None
                 item = QTreeWidgetItem([code_label(node)])
                 item.setData(0, ID_ROLE, node.code_id)
-                item.setIcon(0, _swatch(node.color))
+                item.setIcon(0, theme.code_swatch(node.color, pal, dpr))
                 if node.description:
                     item.setToolTip(0, node.description)
                 if parent is None:
@@ -96,6 +92,24 @@ class CodeTree(QTreeWidget):
             self._nodes, self._items, self._order = {}, {}, []
         finally:
             self.blockSignals(False)
+
+    def refresh_swatches(self) -> None:
+        """Rebuild code swatches for the active palette and DPR (Stage A13.2)."""
+        pal = self.palette()
+        dpr = self.devicePixelRatioF()
+        for code_id, item in self._items.items():
+            node = self._nodes.get(code_id)
+            if node is not None:
+                item.setIcon(0, theme.code_swatch(node.color, pal, dpr))
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_swatches()
 
     # --- lookups by id ---------------------------------------------------------------------------------------------
 
@@ -177,23 +191,37 @@ class CodeEditDialog(QDialog):
 
     def __init__(self, parent: QWidget | None, name: str, description: str, color: str | None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(messages.EDIT_CODE.rstrip("\u2026"))
+        self.setObjectName("codeEditDialog")
+        title = messages.EDIT_CODE.rstrip("\u2026")
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
         self.name = QLineEdit(name)
+        self.name.setAccessibleName(messages.CODE_EDIT_NAME_ACCESSIBLE)
         self.description = QPlainTextEdit(description)
         self.description.setTabChangesFocus(True)
+        self.description.setAccessibleName(messages.CODE_EDIT_DESCRIPTION_ACCESSIBLE)
         self.color: str | None = color
         self.color_label = QLabel()
+        self.color_label.setAccessibleName(messages.CODE_EDIT_COLOR_ACCESSIBLE)
         choose = QPushButton("Elegir color\u2026")
+        choose.setAccessibleName(messages.CODE_EDIT_CHOOSE_COLOR_ACCESSIBLE)
         clear = QPushButton("Quitar color")
+        clear.setAccessibleName(messages.CODE_EDIT_CLEAR_COLOR_ACCESSIBLE)
         choose.clicked.connect(self._choose)
         clear.clicked.connect(lambda: self._set_color(None))
         row = QHBoxLayout()
         for widget in (self.color_label, choose, clear):
             row.addWidget(widget)
+        name_label = QLabel("Nombre:")
+        name_label.setBuddy(self.name)
+        desc_label = QLabel("Descripci\u00f3n:")
+        desc_label.setBuddy(self.description)
+        color_title = QLabel("Color:")
+        color_title.setBuddy(choose)
         form = QFormLayout(self)
-        form.addRow("Nombre:", self.name)
-        form.addRow("Descripci\u00f3n:", self.description)
-        form.addRow("Color:", row)
+        form.addRow(name_label, self.name)
+        form.addRow(desc_label, self.description)
+        form.addRow(color_title, row)
         buttons = QDialogButtonBox()
         buttons.addButton("Guardar", QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
@@ -204,10 +232,13 @@ class CodeEditDialog(QDialog):
 
     def _set_color(self, color: str | None) -> None:
         self.color = color
-        self.color_label.setText(messages.color_text(color))
+        text = messages.color_text(color)
+        self.color_label.setText(text)
+        self.color_label.setAccessibleDescription(text)
 
     def _choose(self) -> None:
-        chosen = QColorDialog.getColor(QColor(self.color) if self.color else QColor("#ffffff"), self, "Color")
+        initial = QColor(self.color) if self.color else self.palette().color(QPalette.ColorRole.Highlight)
+        chosen = QColorDialog.getColor(initial, self, "Color")
         if chosen.isValid():
             self._set_color(chosen.name().lower())  # "#rrggbb", the stored form
 

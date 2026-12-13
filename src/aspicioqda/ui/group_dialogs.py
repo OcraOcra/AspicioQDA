@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.groups import check_group_name
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages
 
 
 class GroupFormDialog(QDialog):
@@ -30,19 +30,27 @@ class GroupFormDialog(QDialog):
     def __init__(self, parent: QWidget | None, title: str, name: str, description: str) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
+        self.setAccessibleName(title)
         self.setObjectName("groupForm")
         self.name_edit = QLineEdit(name)
         self.name_edit.setObjectName("groupName")
+        self.name_edit.setAccessibleName(messages.GROUP_FORM_NAME_ACCESSIBLE)
         self.description_edit = QPlainTextEdit(description)
         self.description_edit.setObjectName("groupDescription")
+        self.description_edit.setAccessibleName(messages.GROUP_FORM_DESCRIPTION_ACCESSIBLE)
         self.description_edit.setTabChangesFocus(True)
         self.hint = QLabel("")
         self.hint.setObjectName("groupNameHint")
         self.hint.setWordWrap(True)
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.hint, self)
+        name_label = QLabel("Nombre:")
+        name_label.setBuddy(self.name_edit)
+        desc_label = QLabel("Descripci\u00f3n (opcional):")
+        desc_label.setBuddy(self.description_edit)
         form = QFormLayout(self)
-        form.addRow("Nombre:", self.name_edit)
+        form.addRow(name_label, self.name_edit)
         form.addRow("", self.hint)
-        form.addRow("Descripci\u00f3n (opcional):", self.description_edit)
+        form.addRow(desc_label, self.description_edit)
         self.buttons = QDialogButtonBox()
         self.save = self.buttons.addButton("Guardar", QDialogButtonBox.ButtonRole.AcceptRole)
         self.buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
@@ -51,16 +59,22 @@ class GroupFormDialog(QDialog):
         form.addRow(self.buttons)
         self.name_edit.textChanged.connect(self._validate)
         self._validate()
+        self._validation_announcer.reset(self.hint.text())
 
     def _validate(self) -> None:
         try:
             check_group_name(self.name_edit.text())
         except ValidationError as exc:
-            self.hint.setText(messages.group_name_text(str(exc.detail.get("reason", ""))))
+            text = messages.group_name_text(str(exc.detail.get("reason", "")))
+            self.hint.setText(text)
+            self.name_edit.setAccessibleDescription(text)
             self.save.setEnabled(False)
+            self._validation_announcer.notify(text)
         else:
             self.hint.setText("")
+            self.name_edit.setAccessibleDescription("")
             self.save.setEnabled(True)
+            self._validation_announcer.notify("")
 
     def values(self) -> tuple[str, str]:
         """The name and the description exactly as typed (never trimmed or normalized)."""
@@ -74,10 +88,13 @@ class GroupMembersDialog(QDialog):
         self, parent: QWidget | None, group_name: str, labels: tuple[str, ...], checked: frozenset[int]
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(messages.GROUP_MEMBERS.rstrip("\u2026"))
+        title = messages.GROUP_MEMBERS.rstrip("\u2026")
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
         self.setObjectName("groupMembers")
         self.items = QListWidget()
         self.items.setObjectName("groupMemberChoices")
+        self.items.setAccessibleName(messages.GROUP_MEMBERS_LIST_ACCESSIBLE)
         for index, label in enumerate(labels):
             item = QListWidgetItem(label)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -85,8 +102,10 @@ class GroupMembersDialog(QDialog):
             self.items.addItem(item)
         self.summary = QLabel("")
         self.summary.setObjectName("groupMemberSummary")
+        prompt_label = QLabel(messages.group_members_prompt(group_name))
+        prompt_label.setBuddy(self.items)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(messages.group_members_prompt(group_name)))
+        layout.addWidget(prompt_label)
         layout.addWidget(self.items)
         layout.addWidget(self.summary)
         buttons = QDialogButtonBox()

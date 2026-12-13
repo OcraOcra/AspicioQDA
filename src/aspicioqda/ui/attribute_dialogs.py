@@ -38,7 +38,7 @@ from aspicioqda.domain.attribute_values import AttributeType, check_canonical
 from aspicioqda.domain.attributes import check_attribute_name
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages
 
 _COMMA_DECIMAL: Final = re.compile(r"-?[0-9]+,[0-9]+")
 #: Characters a ``QPlainTextEdit`` silently changes when it hands its text back (no-break space becomes a space,
@@ -64,27 +64,36 @@ class AttributeFormDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
+        self.setAccessibleName(title)
         self.setObjectName("attributeForm")
         self.setMinimumWidth(460)
         self.name_edit = QLineEdit(name)
         self.name_edit.setObjectName("attributeName")
+        self.name_edit.setAccessibleName(messages.ATTRIBUTE_FORM_NAME_ACCESSIBLE)
         self.description_edit = QPlainTextEdit(description)
         self.description_edit.setObjectName("attributeDescription")
+        self.description_edit.setAccessibleName(messages.ATTRIBUTE_FORM_DESCRIPTION_ACCESSIBLE)
         self.description_edit.setTabChangesFocus(True)
         self.hint = QLabel("")
         self.hint.setObjectName("attributeNameHint")
         self.hint.setWordWrap(True)
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.hint, self)
         self.type_combo: QComboBox | None = None
         self._fixed_type = value_type
         form = QFormLayout(self)
-        form.addRow("Nombre:", self.name_edit)
+        name_label = QLabel("Nombre:")
+        name_label.setBuddy(self.name_edit)
+        form.addRow(name_label, self.name_edit)
         form.addRow("", self.hint)
         if value_type is None:
             self.type_combo = QComboBox()
             self.type_combo.setObjectName("attributeType")
+            self.type_combo.setAccessibleName(messages.ATTRIBUTE_FORM_TYPE_ACCESSIBLE)
             for kind in AttributeType:
                 self.type_combo.addItem(messages.attribute_type_label(kind), kind.value)
-            form.addRow("Tipo:", self.type_combo)
+            type_label = QLabel("Tipo:")
+            type_label.setBuddy(self.type_combo)
+            form.addRow(type_label, self.type_combo)
             note = QLabel(messages.ATTRIBUTE_TYPE_FIXED_NOTE)
         else:
             shown = QLabel(messages.attribute_type_label(value_type))
@@ -93,7 +102,9 @@ class AttributeFormDialog(QDialog):
             note = QLabel(messages.ATTRIBUTE_TYPE_LOCKED_NOTE)
         note.setWordWrap(True)
         form.addRow("", note)
-        form.addRow("Descripci\u00f3n (opcional):", self.description_edit)
+        desc_label = QLabel("Descripci\u00f3n (opcional):")
+        desc_label.setBuddy(self.description_edit)
+        form.addRow(desc_label, self.description_edit)
         self.buttons = QDialogButtonBox()
         self.save = self.buttons.addButton("Guardar", QDialogButtonBox.ButtonRole.AcceptRole)
         self.buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
@@ -102,16 +113,22 @@ class AttributeFormDialog(QDialog):
         form.addRow(self.buttons)
         self.name_edit.textChanged.connect(self._validate)
         self._validate()
+        self._validation_announcer.reset(self.hint.text())
 
     def _validate(self) -> None:
         try:
             check_attribute_name(self.name_edit.text())
         except ValidationError as exc:
-            self.hint.setText(messages.attribute_name_text(str(exc.detail.get("reason", ""))))
+            text = messages.attribute_name_text(str(exc.detail.get("reason", "")))
+            self.hint.setText(text)
+            self.name_edit.setAccessibleDescription(text)
             self.save.setEnabled(False)
+            self._validation_announcer.notify(text)
         else:
             self.hint.setText("")
+            self.name_edit.setAccessibleDescription("")
             self.save.setEnabled(True)
+            self._validation_announcer.notify("")
 
     def values(self) -> tuple[str, str, AttributeType]:
         """The name and the description exactly as typed (never trimmed or normalized) and the type."""
@@ -237,12 +254,16 @@ class DocumentAttributesDialog(QDialog):
     def __init__(self, parent: QWidget | None, document_name: str, rows: tuple[AttributeValueRow, ...]) -> None:
         super().__init__(parent)
         self.setWindowTitle(messages.EDIT_DOCUMENT_ATTRIBUTES.rstrip("\u2026"))
+        self.setAccessibleName(messages.EDIT_DOCUMENT_ATTRIBUTES.rstrip("\u2026"))
         self.setObjectName("documentAttributes")
         self.setMinimumSize(780, 520)
         self._rows = [_Row(row, self) for row in rows]
         self.banner = QLabel("")
         self.banner.setObjectName("attributeBanner")
+        self.banner.setAccessibleName(messages.BANNER_ACCESSIBLE)
         self.banner.setWordWrap(True)
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.banner, self)
+        self._last_error = ""
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(12)
@@ -253,6 +274,10 @@ class DocumentAttributesDialog(QDialog):
             title.setToolTip(entry.row.description or entry.row.name)
             title.setAlignment(Qt.AlignmentFlag.AlignTop)
             title.setFixedWidth(230)
+            title.setBuddy(entry.editor)
+            type_label = messages.attribute_type_label(entry.kind)
+            entry.editor.setAccessibleName(f"{entry.row.name} ({type_label})")
+            entry.none.setAccessibleName(messages.attribute_no_value_accessible(entry.row.name))
             cell = QVBoxLayout()
             cell.addWidget(entry.editor)
             cell.addWidget(entry.message)
@@ -277,30 +302,43 @@ class DocumentAttributesDialog(QDialog):
         layout.addWidget(scroll)
         layout.addWidget(self.buttons)
         self.refresh()
+        self._validation_announcer.reset(self._last_error)
 
     def refresh(self) -> None:
         """Validate every row, show what would be stored or why not, and enable **Guardar** only if all are valid."""
         all_valid = True
+        first_error = ""
         for entry in self._rows:
             entry.editor.setEnabled(not entry.none.isChecked())
             candidate = entry.candidate()
             if candidate is None:
                 entry.message.setText(messages.NO_VALUE_NOTE)
+                entry.editor.setAccessibleDescription(messages.NO_VALUE_NOTE)
                 continue
             try:
                 check_canonical(entry.kind, candidate)
             except ValidationError as exc:
-                entry.message.setText(messages.attribute_value_text(entry.kind, str(exc.detail.get("reason", ""))))
+                err_text = messages.attribute_value_text(entry.kind, str(exc.detail.get("reason", "")))
+                entry.message.setText(err_text)
+                entry.editor.setAccessibleDescription(err_text)
+                if not first_error:
+                    first_error = err_text
                 all_valid = False
                 continue
             raw = entry.raw()
-            entry.message.setText(
+            note_text = (
                 messages.attribute_canonical_note(entry.kind, candidate, converted=candidate != raw)
                 if entry.kind in (AttributeType.NUMBER, AttributeType.DATE)
                 else (entry.notice or entry.readonly_note)
             )
+            entry.message.setText(note_text)
+            entry.editor.setAccessibleDescription(note_text)
+            if entry.notice and not first_error:
+                first_error = entry.notice
             entry.notice = ""  # a refused character is reported once, until the next change
 
+        self._last_error = first_error
+        self._validation_announcer.notify(first_error)
         self.save.setEnabled(all_valid)
 
     def _accept(self) -> None:
@@ -311,6 +349,8 @@ class DocumentAttributesDialog(QDialog):
                 assert isinstance(entry.editor, QLineEdit)
                 entry.editor.setText(str(entry.candidate()))
             self.banner.setText(messages.ATTRIBUTE_CONVERTED_BANNER)
+            self.banner.setAccessibleDescription(messages.ATTRIBUTE_CONVERTED_BANNER)
+            accessibility.announce(self.banner, messages.ATTRIBUTE_CONVERTED_BANNER, assertive=False)
             return
         self.accept()
 

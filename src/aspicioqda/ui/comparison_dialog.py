@@ -46,7 +46,7 @@ from aspicioqda.domain.comparative import (
 )
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, CodeId, DocumentGroupId
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages
 from aspicioqda.ui.code_tree import code_label
 from aspicioqda.ui.filter_dialog import sorted_by_name
 
@@ -89,6 +89,7 @@ class ComparisonDialog(QDialog):
         self.code_combo = QComboBox()
         self.code_combo.setObjectName("comparisonCodeCombo")
         self.code_combo.setAccessibleName(messages.COMPARISON_DIALOG_CODE_LABEL.rstrip(":"))
+        code_label_widget.setBuddy(self.code_combo)
         self._fill_codes(preselected_code_id)
 
         self.include_subcodes_check = QCheckBox(messages.INCLUDE_SUBCODES)
@@ -117,6 +118,7 @@ class ComparisonDialog(QDialog):
         self.attribute_combo = QComboBox()
         self.attribute_combo.setObjectName("comparisonAttributeCombo")
         self.attribute_combo.setAccessibleName(messages.COMPARISON_DIALOG_ATTRIBUTE_LABEL.rstrip(":"))
+        self.attribute_label.setBuddy(self.attribute_combo)
         self._fill_attributes()
         attr_row = QHBoxLayout()
         attr_row.addWidget(self.attribute_label)
@@ -127,8 +129,10 @@ class ComparisonDialog(QDialog):
         slices_label.setTextFormat(Qt.TextFormat.PlainText)
         self.move_up_button = QPushButton(messages.COMPARISON_DIALOG_MOVE_UP)
         self.move_up_button.setObjectName("comparisonSliceUp")
+        self.move_up_button.setAccessibleName(messages.COMPARISON_MOVE_UP_ACCESSIBLE)
         self.move_down_button = QPushButton(messages.COMPARISON_DIALOG_MOVE_DOWN)
         self.move_down_button.setObjectName("comparisonSliceDown")
+        self.move_down_button.setAccessibleName(messages.COMPARISON_MOVE_DOWN_ACCESSIBLE)
         self.move_up_button.clicked.connect(lambda: self._move_current_slice(-1))
         self.move_down_button.clicked.connect(lambda: self._move_current_slice(1))
         slices_header = QHBoxLayout()
@@ -145,6 +149,7 @@ class ComparisonDialog(QDialog):
         self.slices_list = QListWidget()
         self.slices_list.setObjectName("comparisonSlicesList")
         self.slices_list.setAccessibleName(messages.COMPARISON_DIALOG_SLICES_LABEL.rstrip(":"))
+        slices_label.setBuddy(self.slices_list)
         self.slices_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.slices_list.setMinimumWidth(360)
         self.slices_list.setMinimumHeight(200)
@@ -153,6 +158,7 @@ class ComparisonDialog(QDialog):
         self.validation_label.setObjectName("comparisonValidationLabel")
         self.validation_label.setTextFormat(Qt.TextFormat.PlainText)
         self.validation_label.setWordWrap(True)
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.validation_label, self)
 
         self.buttons = QDialogButtonBox()
         self.accept_button = self.buttons.addButton(
@@ -191,6 +197,7 @@ class ComparisonDialog(QDialog):
         else:
             self.groups_radio.setChecked(True)
         self._rebuild_slices()
+        self._validation_announcer.reset(self.validation_label.text())
         QWidget.setTabOrder(self.code_combo, self.include_subcodes_check)
         QWidget.setTabOrder(self.include_subcodes_check, self.groups_radio)
         QWidget.setTabOrder(self.groups_radio, self.attribute_radio)
@@ -246,6 +253,7 @@ class ComparisonDialog(QDialog):
     def _on_axis_toggled(self, checked: bool) -> None:
         if checked:
             self._rebuild_slices()
+        self._validation_announcer.reset(self.validation_label.text())
 
     def _rebuild_slices(self) -> None:
         self._rebuilding = True
@@ -459,6 +467,7 @@ class ComparisonDialog(QDialog):
         self.validation_label.setText(error)
         self.validation_label.setVisible(bool(error))
         self.accept_button.setEnabled(not error)
+        self._validation_announcer.notify(error)
 
     def accept(self) -> None:  # Qt override
         if self.selected_query() is not None:

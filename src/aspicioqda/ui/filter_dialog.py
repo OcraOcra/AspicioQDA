@@ -42,7 +42,7 @@ from aspicioqda.domain.document_filter import AttributeCondition, DocumentFilter
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, DocumentGroupId, DocumentId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages
 
 #: Item data of a choice: ``("group", id)``, ``("value", attribute id, value)`` or ``("missing", attribute id)``.
 CHOICE_ROLE: Final = Qt.ItemDataRole.UserRole
@@ -68,6 +68,8 @@ class ElidedLabel(QLabel):
         (a summary) it asks for nothing and takes whatever space is left."""
         super().__init__(parent)
         self._natural = natural
+        self.setProperty(accessibility.NONREDUNDANT_LABEL_PROPERTY, True)
+        accessibility.ensure_accessible_factory()
         self.setWordWrap(False)
         policy = QSizePolicy.Policy.Preferred if natural else QSizePolicy.Policy.Ignored
         self.setSizePolicy(policy, QSizePolicy.Policy.Fixed)
@@ -122,6 +124,7 @@ class DocumentFilterDialog(QDialog):
     def __init__(self, parent: QWidget | None, options: DocumentFilterOptions, selected: DocumentFilter) -> None:
         super().__init__(parent)
         self.setWindowTitle(messages.FILTER_DIALOG_TITLE)
+        self.setAccessibleName(messages.FILTER_DIALOG_TITLE)
         self.setObjectName("documentFilter")
         self.options = options
         explanation = QLabel(messages.FILTER_DIALOG_EXPLANATION)
@@ -135,6 +138,7 @@ class DocumentFilterDialog(QDialog):
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.setAccessibleName(messages.FILTER_CHOICES_ACCESSIBLE)
+        explanation.setBuddy(self.tree)
         self.tree.setMinimumWidth(360)
         self.tree.setMinimumHeight(280)
         self._fill(selected)
@@ -358,7 +362,9 @@ class RetrievalFilterDialog(DocumentFilterDialog):
         super().__init__(parent, include_selected(options.filters, available_selection), available_selection)
         self.retrieval_options = options
         self.setWindowTitle(RETRIEVAL_TITLE)
+        self.setAccessibleName(RETRIEVAL_TITLE)
         self.setObjectName("retrievalFilter")
+        self._validation_announcer = accessibility.ValidationAnnouncer(self.explanation, self)
         self.explanation.setText(RETRIEVAL_EXPLANATION)
         self.tree.setAccessibleName(RETRIEVAL_CHOICES_ACCESSIBLE)
         known_groups = self.options.group_ids
@@ -384,11 +390,13 @@ class RetrievalFilterDialog(DocumentFilterDialog):
     def _update_incompatible_selection(self) -> None:
         conflict = self._has_incompatible_selection()
         self.apply_button.setEnabled(not conflict)
-        self.explanation.setText(
+        text = (
             "Desmarque la condici\u00f3n incompatible o las opciones nuevas de ese atributo para poder aplicar."
             if conflict
             else RETRIEVAL_EXPLANATION
         )
+        self.explanation.setText(text)
+        self._validation_announcer.notify(text if conflict else "")
 
     def accept(self) -> None:
         if not self._has_incompatible_selection():

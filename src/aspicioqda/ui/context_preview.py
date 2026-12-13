@@ -31,7 +31,7 @@ import html
 from dataclasses import dataclass
 from typing import Final
 
-from PySide6.QtCore import QMimeData, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QTextCharFormat, QTextCursor, QTextOption
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -298,12 +298,9 @@ class ContextPreview(QWidget):
         # accessible name and, with the explanation, the tooltip.
         self.expand_button = QPushButton()
         self.expand_button.setObjectName("contextExpand")
-        self.expand_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton))
-        side = self.go_button.sizeHint().height()
-        self.expand_button.setFixedSize(side, side)
-        self.expand_button.setIconSize(QSize(min(16, side - 6), min(16, side - 6)))  # inside the frame, never clipped
         self.expand_button.setAccessibleName(EXPAND_CONTEXT)
         self.expand_button.clicked.connect(self.expand_requested)
+        self.refresh_theme()
 
         first_row = QHBoxLayout()
         first_row.setSpacing(6)
@@ -322,6 +319,22 @@ class ContextPreview(QWidget):
         self.setTabOrder(self.go_button, self.back_button)
         self.setTabOrder(self.back_button, self.expand_button)
         self.show_empty()
+
+    def refresh_theme(self) -> None:
+        """Refresh the icon-only expand button for palette/style changes while keeping text empty (D5(A))."""
+        self.expand_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton))
+        side = self.go_button.sizeHint().height()
+        self.expand_button.setFixedSize(side, side)
+        self.expand_button.setIconSize(QSize(min(16, side - 6), min(16, side - 6)))  # inside the frame, never clipped
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_theme()
 
     # --- what is shown --------------------------------------------------------------------------------------------
 

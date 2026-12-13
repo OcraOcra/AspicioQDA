@@ -38,7 +38,7 @@ from aspicioqda.app.queries import QuotationView
 from aspicioqda.app.retrieval import MatchKind
 from aspicioqda.domain.comparative import ComparisonAxis
 from aspicioqda.domain.ids import DocumentId
-from aspicioqda.ui import messages
+from aspicioqda.ui import accessibility, messages
 from aspicioqda.ui.filter_dialog import ElidedLabel
 
 type ComparisonLayoutMode = Literal["side_by_side", "stacked"]
@@ -499,6 +499,13 @@ class ComparisonPanel(QWidget):
         self._cards_layout.invalidate()
         self._cards_layout.activate()
         self._sync_controls()
+        announcement = messages.comparison_results_announcement(
+            union_distinct_quotations=result.union_distinct_quotations,
+            slice_count=len(result.slices),
+            axis=str(result.axis),
+            overlapping_documents=result.overlapping_documents,
+        )
+        accessibility.announce(self.summary_label, announcement, assertive=False)
 
     def show_error(self, text: str) -> None:
         self._has_non_empty_results = False
