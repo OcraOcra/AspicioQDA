@@ -5,7 +5,7 @@ guarantee. The name form disables its confirmation button while the name breaks 
 says why, in Spanish, without ever changing what was typed.
 """
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.groups import check_group_name
 from aspicioqda.ui import accessibility, messages
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 
 
 class GroupFormDialog(QDialog):
@@ -60,6 +61,8 @@ class GroupFormDialog(QDialog):
         self.name_edit.textChanged.connect(self._validate)
         self._validate()
         self._validation_announcer.reset(self.hint.text())
+        hint = self.sizeHint()
+        fit_dialog_to_screen(self, QSize(max(420, hint.width()), max(280, hint.height())), minimum=QSize(320, 200))
 
     def _validate(self) -> None:
         try:
@@ -116,6 +119,8 @@ class GroupMembersDialog(QDialog):
         layout.addWidget(buttons)
         self.items.itemChanged.connect(lambda _item: self._summarize())
         self._summarize()
+        hint = self.sizeHint()
+        fit_dialog_to_screen(self, QSize(max(440, hint.width()), max(360, hint.height())), minimum=QSize(340, 220))
 
     def checked(self) -> frozenset[int]:
         return frozenset(

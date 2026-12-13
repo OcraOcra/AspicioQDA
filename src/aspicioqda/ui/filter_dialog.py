@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from functools import cmp_to_key
 from typing import Final
 
-from PySide6.QtCore import QCollator, QLocale, QSize, Qt
+from PySide6.QtCore import QCollator, QEvent, QLocale, QSize, Qt
 from PySide6.QtGui import QPainter, QPaintEvent, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -43,6 +43,7 @@ from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, DocumentGroupId, DocumentId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.ui import accessibility, messages
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 
 #: Item data of a choice: ``("group", id)``, ``("value", attribute id, value)`` or ``("missing", attribute id)``.
 CHOICE_ROLE: Final = Qt.ItemDataRole.UserRole
@@ -68,13 +69,33 @@ class ElidedLabel(QLabel):
         (a summary) it asks for nothing and takes whatever space is left."""
         super().__init__(parent)
         self._natural = natural
+        self._auto_height = True
         self.setProperty(accessibility.NONREDUNDANT_LABEL_PROPERTY, True)
         accessibility.ensure_accessible_factory()
         self.setWordWrap(False)
         policy = QSizePolicy.Policy.Preferred if natural else QSizePolicy.Policy.Ignored
         self.setSizePolicy(policy, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(self.fontMetrics().height() + 4)
+        self._sync_height()
         self.setText(text)  # also the tooltip and the accessible name
+
+    def set_auto_height(self, enabled: bool) -> None:
+        """Enable or disable automatic single-line fixed-height scaling on font/style changes."""
+        self._auto_height = enabled
+
+    def _sync_height(self) -> None:
+        if self._auto_height:
+            self.setFixedHeight(self.fontMetrics().height() + 4)
+        self.updateGeometry()
+        self.update()
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._sync_height()
 
     def minimumSizeHint(self) -> QSize:  # Qt override: the text never sets a minimum width
         return QSize(0, self.height())
@@ -140,7 +161,7 @@ class DocumentFilterDialog(QDialog):
         self.tree.setAccessibleName(messages.FILTER_CHOICES_ACCESSIBLE)
         explanation.setBuddy(self.tree)
         self.tree.setMinimumWidth(360)
-        self.tree.setMinimumHeight(280)
+        self.tree.setMinimumHeight(160)
         self._fill(selected)
         self.buttons = QDialogButtonBox()
         self.apply_button = self.buttons.addButton(messages.FILTER_APPLY, QDialogButtonBox.ButtonRole.AcceptRole)
@@ -156,7 +177,7 @@ class DocumentFilterDialog(QDialog):
         self.setTabOrder(self.tree, self.apply_button)
         self.setTabOrder(self.apply_button, self.cancel_button)
         self.setTabOrder(self.cancel_button, self.clear_button)
-        self.resize(540, 560)
+        fit_dialog_to_screen(self, QSize(540, 560), minimum=QSize(380, 260))
 
     # --- building ---------------------------------------------------------------------------------------------------
 
@@ -379,6 +400,7 @@ class RetrievalFilterDialog(DocumentFilterDialog):
             self.tree.setCurrentItem(first)
         if self._stale_conditions:
             self.tree.itemChanged.connect(self._update_incompatible_selection)
+        fit_dialog_to_screen(self, QSize(540, 560), minimum=QSize(380, 260))
 
     def _has_incompatible_selection(self) -> bool:
         selected = self.criteria().attribute_ids

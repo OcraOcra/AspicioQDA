@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -23,12 +23,14 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -49,6 +51,7 @@ from aspicioqda.domain.ids import AttributeId, CodeId, DocumentGroupId
 from aspicioqda.ui import accessibility, messages
 from aspicioqda.ui.code_tree import code_label
 from aspicioqda.ui.filter_dialog import sorted_by_name
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 
 #: Item data for one slice row: ``("group", group_id)``, ``("value", canonical_value)`` or ``("missing", None)``.
 SLICE_ROLE: Final = Qt.ItemDataRole.UserRole
@@ -127,6 +130,7 @@ class ComparisonDialog(QDialog):
         # --- Ordered slice checklist & reorder controls -----------------------------------------------------------
         slices_label = QLabel(messages.COMPARISON_DIALOG_SLICES_LABEL)
         slices_label.setTextFormat(Qt.TextFormat.PlainText)
+        slices_label.setWordWrap(True)
         self.move_up_button = QPushButton(messages.COMPARISON_DIALOG_MOVE_UP)
         self.move_up_button.setObjectName("comparisonSliceUp")
         self.move_up_button.setAccessibleName(messages.COMPARISON_MOVE_UP_ACCESSIBLE)
@@ -136,8 +140,7 @@ class ComparisonDialog(QDialog):
         self.move_up_button.clicked.connect(lambda: self._move_current_slice(-1))
         self.move_down_button.clicked.connect(lambda: self._move_current_slice(1))
         slices_header = QHBoxLayout()
-        slices_header.addWidget(slices_label)
-        slices_header.addStretch(1)
+        slices_header.addWidget(slices_label, 1)
         slices_header.addWidget(self.move_up_button)
         slices_header.addWidget(self.move_down_button)
 
@@ -152,7 +155,7 @@ class ComparisonDialog(QDialog):
         slices_label.setBuddy(self.slices_list)
         self.slices_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.slices_list.setMinimumWidth(360)
-        self.slices_list.setMinimumHeight(200)
+        self.slices_list.setMinimumHeight(120)
 
         self.validation_label = QLabel("")
         self.validation_label.setObjectName("comparisonValidationLabel")
@@ -172,16 +175,30 @@ class ComparisonDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
+        inner = QWidget()
+        body = QVBoxLayout(inner)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.addWidget(explanation)
+        body.addWidget(code_label_widget)
+        body.addWidget(self.code_combo)
+        body.addWidget(self.include_subcodes_check)
+        body.addLayout(axis_row)
+        body.addLayout(attr_row)
+        body.addLayout(slices_header)
+        body.addWidget(self.slices_hint)
+        body.addWidget(self.slices_list, 1)
+
+        scroll = QScrollArea()
+        scroll.setObjectName("comparisonDialogScroll")
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidgetResizable(True)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.setWidget(inner)
+
         layout = QVBoxLayout(self)
-        layout.addWidget(explanation)
-        layout.addWidget(code_label_widget)
-        layout.addWidget(self.code_combo)
-        layout.addWidget(self.include_subcodes_check)
-        layout.addLayout(axis_row)
-        layout.addLayout(attr_row)
-        layout.addLayout(slices_header)
-        layout.addWidget(self.slices_hint)
-        layout.addWidget(self.slices_list, 1)
+        layout.addWidget(scroll, 1)
         layout.addWidget(self.validation_label)
         layout.addWidget(self.buttons)
 
@@ -207,7 +224,8 @@ class ComparisonDialog(QDialog):
         QWidget.setTabOrder(self.move_up_button, self.move_down_button)
         QWidget.setTabOrder(self.move_down_button, self.accept_button)
         QWidget.setTabOrder(self.accept_button, self.cancel_button)
-        self.resize(520, 560)
+        preferred_width = max(520, inner.minimumSizeHint().width() + 28)
+        fit_dialog_to_screen(self, QSize(preferred_width, 560), minimum=QSize(380, 320))
 
     # --- population -----------------------------------------------------------------------------------------------
 

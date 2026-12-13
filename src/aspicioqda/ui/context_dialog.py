@@ -21,7 +21,7 @@ oracle, fail-closed on a text Qt cannot hold) is the one the overview uses and i
 from typing import Final
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QGuiApplication, QShowEvent
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from aspicioqda.app.context import QuotationContext
@@ -32,6 +32,7 @@ from aspicioqda.ui.context_preview import (
     ContextPreviewState,
     describe_context,
 )
+from aspicioqda.ui.layout_utils import keep_inside_area, usable_screen_area
 
 DIALOG_TITLE: Final = "Ampliar contexto de la cita"
 CLOSE: Final = "Cerrar"
@@ -50,10 +51,7 @@ FALLBACK_AREA: Final = QRect(0, 0, 1024, 576)
 
 
 def _usable_area(widget: QWidget | None) -> QRect:
-    screen = widget.screen() if widget is not None else None
-    if screen is None:
-        screen = QGuiApplication.primaryScreen()
-    return screen.availableGeometry() if screen is not None else FALLBACK_AREA
+    return usable_screen_area(widget, fallback=FALLBACK_AREA)
 
 
 def initial_size(area: QRect) -> QSize:
@@ -185,9 +183,4 @@ class ContextDialog(QDialog):
 
     def _fit_to_screen(self) -> None:
         """Keep the whole window (frame included) inside the usable area of the screen it is on."""
-        area = _usable_area(self)
-        frame = self.frameGeometry()
-        left = min(max(frame.left(), area.left()), max(area.right() - frame.width() + 1, area.left()))
-        top = min(max(frame.top(), area.top()), max(area.bottom() - frame.height() + 1, area.top()))
-        if (left, top) != (frame.left(), frame.top()):
-            self.move(left, top)
+        keep_inside_area(self, _usable_area(self))

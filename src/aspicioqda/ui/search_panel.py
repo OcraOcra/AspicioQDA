@@ -34,9 +34,12 @@ from aspicioqda.app.search import SearchHit, SearchResults
 from aspicioqda.text.context import SideStatus
 from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.filter_dialog import ElidedLabel
+from aspicioqda.ui.layout_utils import scaled_px
 
 HIT_ROLE: Final = Qt.ItemDataRole.UserRole
 MATCH_TINT: Final = theme.MATCH_TINT
+DEFAULT_DOC_COLUMN_WIDTH: Final = 120
+DEFAULT_MATCH_COLUMN_WIDTH: Final = 120
 
 
 def sanitize_single_line(text: str) -> str:
@@ -191,8 +194,7 @@ class SearchPanel(QWidget):
         header.setSectionResizeMode(2, resize.Interactive)
         header.setSectionResizeMode(3, resize.Stretch)
         header.setSectionResizeMode(4, resize.ResizeToContents)
-        self.results_table.setColumnWidth(0, 120)
-        self.results_table.setColumnWidth(2, 120)
+        self.refresh_metrics()
 
         self.action_go_to_text = QAction(messages.SEARCH_GO_TO_TEXT, self)
         self.action_go_to_text.triggered.connect(self._emit_selected_hit)
@@ -463,22 +465,43 @@ class SearchPanel(QWidget):
             if item is not None:
                 self._apply_match_item_style(item)
 
+    def refresh_metrics(self) -> None:
+        """Scale initial KWIC column widths proportionally to font metrics (Stage A13.3)."""
+        metrics = self.results_table.fontMetrics()
+        self.results_table.setColumnWidth(0, scaled_px(metrics, DEFAULT_DOC_COLUMN_WIDTH))
+        self.results_table.setColumnWidth(2, scaled_px(metrics, DEFAULT_MATCH_COLUMN_WIDTH))
+
     def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
-        if event.type() in (
+        kind = event.type()
+        if kind in (
             QEvent.Type.ApplicationPaletteChange,
             QEvent.Type.PaletteChange,
             QEvent.Type.StyleChange,
         ):
             self.refresh_theme()
+        if kind in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_metrics()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # Qt override
-        if watched is self.results_table and event.type() in (
-            QEvent.Type.ApplicationPaletteChange,
-            QEvent.Type.PaletteChange,
-            QEvent.Type.StyleChange,
-        ):
-            self.refresh_theme()
+        if watched is self.results_table:
+            kind = event.type()
+            if kind in (
+                QEvent.Type.ApplicationPaletteChange,
+                QEvent.Type.PaletteChange,
+                QEvent.Type.StyleChange,
+            ):
+                self.refresh_theme()
+            if kind in (
+                QEvent.Type.FontChange,
+                QEvent.Type.ApplicationFontChange,
+                QEvent.Type.StyleChange,
+            ):
+                self.refresh_metrics()
         return super().eventFilter(watched, event)
 
     def _update_idle_summary(self) -> None:

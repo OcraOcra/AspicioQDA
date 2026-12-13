@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Final, Literal
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -40,6 +40,7 @@ from aspicioqda.domain.comparative import ComparisonAxis
 from aspicioqda.domain.ids import DocumentId
 from aspicioqda.ui import accessibility, messages
 from aspicioqda.ui.filter_dialog import ElidedLabel
+from aspicioqda.ui.layout_utils import scaled_px
 
 type ComparisonLayoutMode = Literal["side_by_side", "stacked"]
 
@@ -141,6 +142,7 @@ class _SliceCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self.slice_data = slice_data
+        self._layout_mode: ComparisonLayoutMode = layout_mode
         self.setObjectName(f"comparisonSliceCard_{slice_data.index}")
         self.setFrameShape(QFrame.Shape.StyledPanel)
 
@@ -213,16 +215,34 @@ class _SliceCard(QFrame):
         self.set_layout_mode(layout_mode)
         self._sync_actions()
 
+    def stacked_min_height(self) -> int:
+        """Minimum height of a stacked slice card scaled by font line spacing (Stage A13.3)."""
+        return max(STACKED_CARD_MIN_HEIGHT, self.fontMetrics().lineSpacing() * 8)
+
     def set_layout_mode(self, mode: ComparisonLayoutMode) -> None:
+        self._layout_mode = mode
         if mode == "side_by_side":
-            self.setMinimumWidth(SIDE_BY_SIDE_CARD_MIN_WIDTH)
+            self.setMinimumWidth(scaled_px(self.fontMetrics(), SIDE_BY_SIDE_CARD_MIN_WIDTH))
             self.setMinimumHeight(0)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         else:
             self.setMinimumWidth(0)
-            self.setMinimumHeight(STACKED_CARD_MIN_HEIGHT)
+            self.setMinimumHeight(self.stacked_min_height())
             self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.updateGeometry()
+
+    def refresh_metrics(self) -> None:
+        """Reapply layout sizing after font or style changes."""
+        self.set_layout_mode(self._layout_mode)
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_metrics()
 
     def selected_quotation(self) -> QuotationView | None:
         item: QListWidgetItem | None = self.quotations_list.currentItem()
@@ -356,6 +376,23 @@ class ComparisonPanel(QWidget):
     def minimumSizeHint(self) -> QSize:  # Qt override
         """Keep the central tab host's minimum geometry unchanged (<= 479 x 545 main window)."""
         return QSize(120, 120)
+
+    def refresh_metrics(self) -> None:
+        """Recompute slice card metrics on font/style changes without altering panel minimumSizeHint."""
+        for card in self._cards:
+            card.refresh_metrics()
+        self._cards_layout.invalidate()
+        self._cards_layout.activate()
+        self.cards_container.updateGeometry()
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_metrics()
 
     # --- state queries ---------------------------------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ cannot be applied. Expansion survives refreshes: codes are expanded unless the u
 
 from typing import Final
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from aspicioqda.app.queries import CodeNode
 from aspicioqda.ui import messages, theme
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 
 ID_ROLE: Final = Qt.ItemDataRole.UserRole
 
@@ -229,6 +230,8 @@ class CodeEditDialog(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
         self._set_color(color)
+        hint = self.sizeHint()
+        fit_dialog_to_screen(self, QSize(max(460, hint.width()), max(300, hint.height())), minimum=QSize(360, 220))
 
     def _set_color(self, color: str | None) -> None:
         self.color = color

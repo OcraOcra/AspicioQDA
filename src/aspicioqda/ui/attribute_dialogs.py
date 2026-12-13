@@ -15,7 +15,7 @@ guarantee. Nothing typed is ever changed silently:
 import re
 from typing import Final
 
-from PySide6.QtCore import QDate, QMimeData, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QMimeData, QSize, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -39,6 +39,7 @@ from aspicioqda.domain.attributes import check_attribute_name
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId
 from aspicioqda.ui import accessibility, messages
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen, usable_screen_area
 
 _COMMA_DECIMAL: Final = re.compile(r"-?[0-9]+,[0-9]+")
 #: Characters a ``QPlainTextEdit`` silently changes when it hands its text back (no-break space becomes a space,
@@ -66,7 +67,6 @@ class AttributeFormDialog(QDialog):
         self.setWindowTitle(title)
         self.setAccessibleName(title)
         self.setObjectName("attributeForm")
-        self.setMinimumWidth(460)
         self.name_edit = QLineEdit(name)
         self.name_edit.setObjectName("attributeName")
         self.name_edit.setAccessibleName(messages.ATTRIBUTE_FORM_NAME_ACCESSIBLE)
@@ -114,6 +114,8 @@ class AttributeFormDialog(QDialog):
         self.name_edit.textChanged.connect(self._validate)
         self._validate()
         self._validation_announcer.reset(self.hint.text())
+        hint = self.sizeHint()
+        fit_dialog_to_screen(self, QSize(max(460, hint.width()), max(300, hint.height())), minimum=QSize(460, 220))
 
     def _validate(self) -> None:
         try:
@@ -148,6 +150,21 @@ class ExactTextEdit(QPlainTextEdit):
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self.setTabChangesFocus(True)
+        self.refresh_height()
+
+    def refresh_height(self) -> None:
+        """Scale fixed editor height with font line spacing (Stage A13.3)."""
+        self.setFixedHeight(max(56, self.fontMetrics().lineSpacing() * 3 + 12))
+        self.updateGeometry()
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.refresh_height()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if any(char in _UNREPRESENTABLE for char in event.text()):
@@ -180,7 +197,6 @@ class _Row:
         self.editor: QWidget
         if self.kind is AttributeType.TEXT:
             text = ExactTextEdit(row.value or "")
-            text.setFixedHeight(56)
             text.textChanged.connect(owner.refresh)
             text.refused.connect(lambda: self._refused(owner))
             self.editor = text
@@ -256,8 +272,10 @@ class DocumentAttributesDialog(QDialog):
         self.setWindowTitle(messages.EDIT_DOCUMENT_ATTRIBUTES.rstrip("\u2026"))
         self.setAccessibleName(messages.EDIT_DOCUMENT_ATTRIBUTES.rstrip("\u2026"))
         self.setObjectName("documentAttributes")
-        self.setMinimumSize(780, 520)
         self._rows = [_Row(row, self) for row in rows]
+        self._title_labels: list[QLabel] = []
+        area = usable_screen_area(parent or self)
+        title_width = min(230, max(140, area.width() // 4))
         self.banner = QLabel("")
         self.banner.setObjectName("attributeBanner")
         self.banner.setAccessibleName(messages.BANNER_ACCESSIBLE)
@@ -273,8 +291,9 @@ class DocumentAttributesDialog(QDialog):
             title.setObjectName("attributeRowTitle")
             title.setToolTip(entry.row.description or entry.row.name)
             title.setAlignment(Qt.AlignmentFlag.AlignTop)
-            title.setFixedWidth(230)
+            title.setFixedWidth(title_width)
             title.setBuddy(entry.editor)
+            self._title_labels.append(title)
             type_label = messages.attribute_type_label(entry.kind)
             entry.editor.setAccessibleName(f"{entry.row.name} ({type_label})")
             entry.none.setAccessibleName(messages.attribute_no_value_accessible(entry.row.name))
@@ -296,13 +315,16 @@ class DocumentAttributesDialog(QDialog):
         self.buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
         self.buttons.accepted.connect(self._accept)
         self.buttons.rejected.connect(self.reject)
+        prompt_label = QLabel(messages.attribute_editor_prompt(document_name))
+        prompt_label.setWordWrap(True)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(messages.attribute_editor_prompt(document_name)))
+        layout.addWidget(prompt_label)
         layout.addWidget(self.banner)
         layout.addWidget(scroll)
         layout.addWidget(self.buttons)
         self.refresh()
         self._validation_announcer.reset(self._last_error)
+        fit_dialog_to_screen(self, QSize(780, 520), minimum=QSize(460, 320))
 
     def refresh(self) -> None:
         """Validate every row, show what would be stored or why not, and enable **Guardar** only if all are valid."""

@@ -257,6 +257,7 @@ from aspicioqda.ui.filter_dialog import (
     sorted_by_name,
 )
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen, scaled_px
 from aspicioqda.ui.memo_dialogs import (
     MemoLinkDialog,
     QuotationCommentDialog,
@@ -538,8 +539,22 @@ class _RetrievalDetailsDialog(QDialog):
         layout.addWidget(self.text, 1)
         layout.addLayout(row)
         self.setTabOrder(self.text, self.close_button)
-        self.resize(560, 320)
+        fit_dialog_to_screen(self, QSize(560, 320), minimum=QSize(360, 200))
         self.text.setFocus()
+
+
+class _FixedHintLabel(QLabel):
+    """One-line hint label that updates its fixed height when font or style changes (Stage A13.3)."""
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.setFixedHeight(self.fontMetrics().height() + 4)
+            self.updateGeometry()
 
 
 class Prompts(Protocol):
@@ -1280,11 +1295,11 @@ class MainWindow(QMainWindow):
         self.attributes.setAccessibleName(messages.ATTRIBUTES_TITLE)
         self.doc_attribute_table = self._attribute_table(("Atributo", "Tipo", "Valor"), "documentAttributes")
         self.doc_attribute_table.setAccessibleName(messages.DOCUMENT_ATTRIBUTES_TITLE)
-        self.attribute_hint = QLabel("")
+        self.attribute_hint = _FixedHintLabel("")
         self.attribute_hint.setObjectName("attributeHint")
         self.attribute_hint.setBuddy(self.attributes)
         self._fixed_hint(self.attribute_hint)
-        self.doc_attribute_hint = QLabel("")
+        self.doc_attribute_hint = _FixedHintLabel("")
         self.doc_attribute_hint.setObjectName("documentAttributeHint")
         self.doc_attribute_hint.setBuddy(self.doc_attribute_table)
         self._fixed_hint(self.doc_attribute_hint)
@@ -1501,6 +1516,7 @@ class MainWindow(QMainWindow):
 
         # Stage A8.3: Memos toolbar on the same second toolbar row (no extra toolbar break, zero added height)
         memos_bar = self.addToolBar(messages.MEMOS_TAB_TITLE)
+        self._memos_bar = memos_bar
         self.action_show_memos = self._plain_action(
             messages.SHOW_MEMOS_MENU_ITEM, lambda: self.show_memos_tab(focus_widget=True)
         )
@@ -1542,9 +1558,6 @@ class MainWindow(QMainWindow):
         self.memos_menu_button.setMenu(self.memos_menu)
         memos_bar.addWidget(self.memos_menu_button)
         memos_bar.addAction(self.action_quotation_comment)
-        ref_button = memos_bar.widgetForAction(self.action_quotation_comment)
-        if ref_button is not None:
-            self.memos_menu_button.setFixedHeight(ref_button.sizeHint().height())
 
         # Stage A10.3: Search menu button on the same second toolbar row (no extra toolbar break, zero added height)
         self.action_show_search = self._plain_action(
@@ -1577,8 +1590,6 @@ class MainWindow(QMainWindow):
         self.search_menu_button.setAutoRaise(True)
         self.search_menu_button.setMenu(self.search_menu)
         memos_bar.addWidget(self.search_menu_button)
-        if ref_button is not None:
-            self.search_menu_button.setFixedHeight(ref_button.sizeHint().height())
 
         # Stage A11.3: Comparative retrieval menu button on the same second toolbar row (no extra toolbar break)
         self.action_show_comparison = self._plain_action(
@@ -1614,8 +1625,6 @@ class MainWindow(QMainWindow):
         self.comparison_menu_button.setAutoRaise(True)
         self.comparison_menu_button.setMenu(self.comparison_menu)
         memos_bar.addWidget(self.comparison_menu_button)
-        if ref_button is not None:
-            self.comparison_menu_button.setFixedHeight(ref_button.sizeHint().height())
 
         # Stage A12.3: compact Export menu button on memos_bar (no extra QToolBar or toolbar break; never hosts
         # action_export_retrieval, which stays exclusively in retrieval_filter_button.menu() and coded_quotations).
@@ -1639,8 +1648,7 @@ class MainWindow(QMainWindow):
         self.export_menu_button.setAutoRaise(True)
         self.export_menu_button.setMenu(self.export_menu)
         memos_bar.addWidget(self.export_menu_button)
-        if ref_button is not None:
-            self.export_menu_button.setFixedHeight(ref_button.sizeHint().height())
+        self._sync_memos_bar_button_heights()
 
         self.codes.addAction(self.action_compare_code)
         self.codes.addAction(self.action_code_memos)
@@ -2150,12 +2158,59 @@ class MainWindow(QMainWindow):
         else:
             pixmap_kind = QStyle.StandardPixmap.SP_MessageBoxInformation
             severity = messages.BANNER_SEVERITY_INFO
-        side = max(12, min(16, self.banner.fontMetrics().height()))
+        side = max(12, min(32, self.banner.fontMetrics().height()))
         self.banner_icon.setFixedSize(side, side)
         self.banner_icon.setPixmap(self.style().standardIcon(pixmap_kind).pixmap(side, side))
         self.banner_icon.setAccessibleName(severity)
         self.banner_icon.setToolTip(severity)
         self.banner_icon.setVisible(True)
+
+    def _sync_memos_bar_button_heights(self) -> None:
+        if not hasattr(self, "_memos_bar"):
+            return
+        ref_button: QWidget | None = self._memos_bar.widgetForAction(self.action_quotation_comment)
+        if ref_button is None:
+            return
+        target_height = ref_button.sizeHint().height()
+        for button in (
+            self.memos_menu_button,
+            self.search_menu_button,
+            self.comparison_menu_button,
+            self.export_menu_button,
+        ):
+            button.setFixedHeight(target_height)
+            button.updateGeometry()
+
+    def _sync_retrieval_heading_height(self) -> None:
+        if not hasattr(self, "_retrieval_heading_label"):
+            return
+        probe = QLabel(self._retrieval_heading_title)
+        probe.setFont(self._retrieval_heading_label.font())
+        height = max(probe.sizeHint().height(), self._retrieval_heading_label.fontMetrics().height())
+        for widget in (
+            self._retrieval_heading_label,
+            self.retrieval_filter_summary,
+            self.retrieval_filter_button,
+        ):
+            widget.setFixedHeight(height)
+            widget.updateGeometry()
+
+    def _sync_attribute_table_columns(self) -> None:
+        if hasattr(self, "doc_attribute_table"):
+            self.doc_attribute_table.setColumnWidth(0, scaled_px(self.doc_attribute_table.fontMetrics(), 250))
+
+    def _refresh_font_metrics(self) -> None:
+        if self._closing or not hasattr(self, "attribute_hint"):
+            return
+        self._fixed_hint(self.attribute_hint)
+        self._fixed_hint(self.doc_attribute_hint)
+        self._sync_retrieval_heading_height()
+        self._sync_memos_bar_button_heights()
+        self._sync_banner_icon()
+        self._sync_attribute_table_columns()
+        self.context_preview.refresh_theme()
+        self.search_panel.refresh_metrics()
+        self.comparison_panel.refresh_metrics()
 
     def _on_contrast_preference_changed(self, _preference: Qt.ContrastPreference) -> None:
         self._refresh_theme_visuals()
@@ -2172,12 +2227,19 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
-        if event.type() in (
+        kind = event.type()
+        if kind in (
             QEvent.Type.ApplicationPaletteChange,
             QEvent.Type.PaletteChange,
             QEvent.Type.StyleChange,
         ):
             self._refresh_theme_visuals()
+        if kind in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._refresh_font_metrics()
 
     def _show(self, kind: str, text: str) -> None:
         self.banner_kind = kind
@@ -3124,9 +3186,11 @@ class MainWindow(QMainWindow):
         self.retrieval_filter_button.setMenu(menu)
         heading = _AbridgedLabel(title, natural=True)  # wants its text's width (rounded up) but can shrink
         heading.setBuddy(self.coded_quotations)
-        height = QLabel(title).sizeHint().height()  # the height of the plain title label the panel always had
-        for widget in (heading, self.retrieval_filter_summary, self.retrieval_filter_button):
-            widget.setFixedHeight(height)  # so the row is no taller than that label alone
+        heading.set_auto_height(False)
+        self.retrieval_filter_summary.set_auto_height(False)
+        self._retrieval_heading_title = title
+        self._retrieval_heading_label = heading
+        self._sync_retrieval_heading_height()
         container = QWidget()
         container.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         row = QHBoxLayout(container)
@@ -3845,7 +3909,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(1, resize.ResizeToContents)
         header.setSectionResizeMode(2, resize.Stretch if is_values else resize.ResizeToContents)
         if is_values:
-            table.setColumnWidth(0, 250)
+            table.setColumnWidth(0, scaled_px(table.fontMetrics(), 250))
         return table
 
     def _plain_action(self, label: str, slot: Callable[[], None]) -> QAction:

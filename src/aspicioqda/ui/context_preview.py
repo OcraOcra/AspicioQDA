@@ -50,6 +50,7 @@ from aspicioqda.text.context import ContextSide, SideStatus, SplitStatus
 from aspicioqda.text.errors import PositionError
 from aspicioqda.text.positions import PositionMap
 from aspicioqda.ui.filter_dialog import ElidedLabel
+from aspicioqda.ui.layout_utils import scaled_px
 from aspicioqda.ui.text_bridge import expected_raw_text
 
 # User-facing texts. Fixed sentences only: nothing here, and nothing a caller passes as a failure explanation, may
@@ -151,10 +152,19 @@ class _TextArea(QPlainTextEdit):
         self.copy_refusal: str | None = None
 
     def sizeHint(self) -> QSize:  # Qt override
-        return QSize(0, BODY_HEIGHT)
+        return QSize(0, max(BODY_HEIGHT, self.fontMetrics().lineSpacing() * 4 + 8))
 
     def minimumSizeHint(self) -> QSize:  # Qt override
-        return QSize(0, BODY_MIN_HEIGHT)
+        return QSize(0, max(BODY_MIN_HEIGHT, self.fontMetrics().lineSpacing() + 8))
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.updateGeometry()
 
     def bind_source(self, source: str | None) -> None:
         """Bind the exact string the document was filled with (``None``: nothing can be copied exactly). Nothing is
@@ -321,11 +331,14 @@ class ContextPreview(QWidget):
         self.show_empty()
 
     def refresh_theme(self) -> None:
-        """Refresh the icon-only expand button for palette/style changes while keeping text empty (D5(A))."""
+        """Refresh the icon-only expand button for palette/style/font changes while keeping text empty (D5(A))."""
         self.expand_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton))
         side = self.go_button.sizeHint().height()
         self.expand_button.setFixedSize(side, side)
-        self.expand_button.setIconSize(QSize(min(16, side - 6), min(16, side - 6)))  # inside the frame, never clipped
+        icon_side = max(10, min(scaled_px(self.fontMetrics(), 16), max(10, side - 6)))
+        self.expand_button.setIconSize(QSize(icon_side, icon_side))  # inside the frame, never clipped
+        self.expand_button.updateGeometry()
+        self.body.updateGeometry()
 
     def changeEvent(self, event: QEvent) -> None:  # Qt override
         super().changeEvent(event)
@@ -333,6 +346,8 @@ class ContextPreview(QWidget):
             QEvent.Type.ApplicationPaletteChange,
             QEvent.Type.PaletteChange,
             QEvent.Type.StyleChange,
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
         ):
             self.refresh_theme()
 

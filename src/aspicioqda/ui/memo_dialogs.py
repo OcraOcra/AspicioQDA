@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import cmp_to_key
 from typing import Literal
 
-from PySide6.QtCore import QCollator, QEvent, QLocale, Qt
+from PySide6.QtCore import QCollator, QEvent, QLocale, QSize, Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -40,6 +40,7 @@ from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import MemoId
 from aspicioqda.domain.memos import check_memo_body, check_memo_title, check_quotation_comment
 from aspicioqda.ui import accessibility, messages, theme
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 from aspicioqda.ui.worker import MemoLinkOptions
 
 type UnsavedMemoChoice = Literal["save", "discard", "cancel"]
@@ -83,7 +84,7 @@ class QuotationCommentDialog(QDialog):
         self.snippet_view.setObjectName("quotationCommentSnippet")
         self.snippet_view.setReadOnly(True)
         self.snippet_view.setTabChangesFocus(True)
-        self.snippet_view.setMaximumHeight(90)
+        self._sync_snippet_height()
         self.snippet_view.setPlainText(view.text_snapshot)
         self.snippet_view.setAccessibleName(messages.QUOTATION_COMMENT_SNIPPET)
         range_label.setBuddy(self.snippet_view)
@@ -126,8 +127,21 @@ class QuotationCommentDialog(QDialog):
         self.comment_edit.textChanged.connect(self._validate)
         self._validate()
         self._validation_announcer.reset(self.error_label.text())
-        self.resize(500, 340)
+        fit_dialog_to_screen(self, QSize(500, 340), minimum=QSize(360, 260))
         self.comment_edit.setFocus()
+
+    def _sync_snippet_height(self) -> None:
+        self.snippet_view.setMaximumHeight(max(90, self.snippet_view.fontMetrics().lineSpacing() * 5))
+        self.snippet_view.updateGeometry()
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._sync_snippet_height()
 
     def _validate(self) -> None:
         try:
@@ -200,7 +214,7 @@ class MemoLinkDialog(QDialog):
         self.target_list.currentItemChanged.connect(lambda *_args: self._sync_buttons())
         self.target_list.itemActivated.connect(lambda _item: self._accept_if_valid())
         self._populate()
-        self.resize(520, 380)
+        fit_dialog_to_screen(self, QSize(520, 380), minimum=QSize(360, 240))
 
     def _populate(self) -> None:
         kind = str(self.kind_combo.currentData())
@@ -323,7 +337,7 @@ class MemoCreateDialog(QDialog):
         self.body_edit.textChanged.connect(self._validate)
         self._validate()
         self._validation_announcer.reset(self.hint_label.text())
-        self.resize(480, 320)
+        fit_dialog_to_screen(self, QSize(480, 320), minimum=QSize(360, 220))
         self.title_edit.setFocus()
 
     def _validate(self) -> None:
@@ -452,7 +466,7 @@ class TargetMemosDialog(QDialog):
         self.linked_list.currentItemChanged.connect(lambda *_args: self._sync_buttons())
         self.linked_list.itemActivated.connect(lambda _item: self._choose_open())
         self._sync_buttons()
-        self.resize(520, 380)
+        fit_dialog_to_screen(self, QSize(520, 380), minimum=QSize(380, 240))
 
     def _sync_buttons(self) -> None:
         self.open_button.setEnabled(self.linked_list.currentItem() is not None)

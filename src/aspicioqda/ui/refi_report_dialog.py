@@ -12,10 +12,11 @@ Follows ``_RetrievalDetailsDialog`` and ``A9.3c.3.2`` modal focus restoration:
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from aspicioqda.ui import messages
+from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 
 
 class RefiExportReportDialog(QDialog):
@@ -53,7 +54,7 @@ class RefiExportReportDialog(QDialog):
         layout.addLayout(row)
 
         self.setTabOrder(self.text, self.close_button)
-        self.resize(580, 380)
+        fit_dialog_to_screen(self, QSize(580, 380), minimum=QSize(380, 220))
         self.text.setFocus()
 
     def dismiss(self) -> None:
