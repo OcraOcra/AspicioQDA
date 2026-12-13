@@ -35,6 +35,7 @@ class GroupFormDialog(QDialog):
         self.name_edit.setObjectName("groupName")
         self.description_edit = QPlainTextEdit(description)
         self.description_edit.setObjectName("groupDescription")
+        self.description_edit.setTabChangesFocus(True)
         self.hint = QLabel("")
         self.hint.setObjectName("groupNameHint")
         self.hint.setWordWrap(True)

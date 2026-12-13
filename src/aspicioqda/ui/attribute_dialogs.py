@@ -70,6 +70,7 @@ class AttributeFormDialog(QDialog):
         self.name_edit.setObjectName("attributeName")
         self.description_edit = QPlainTextEdit(description)
         self.description_edit.setObjectName("attributeDescription")
+        self.description_edit.setTabChangesFocus(True)
         self.hint = QLabel("")
         self.hint.setObjectName("attributeNameHint")
         self.hint.setWordWrap(True)
@@ -126,6 +127,10 @@ class ExactTextEdit(QPlainTextEdit):
     it cannot keep exactly (``_UNREPRESENTABLE``) is refused and ``refused`` is emitted, so the dialog can say why."""
 
     refused = Signal()
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setTabChangesFocus(True)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if any(char in _UNREPRESENTABLE for char in event.text()):
@@ -258,6 +263,7 @@ class DocumentAttributesDialog(QDialog):
         inner = QWidget()
         inner.setLayout(grid)
         scroll = QScrollArea()
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setWidget(inner)
         self.buttons = QDialogButtonBox()

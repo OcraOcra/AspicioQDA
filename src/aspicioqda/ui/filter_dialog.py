@@ -140,7 +140,7 @@ class DocumentFilterDialog(QDialog):
         self._fill(selected)
         self.buttons = QDialogButtonBox()
         self.apply_button = self.buttons.addButton(messages.FILTER_APPLY, QDialogButtonBox.ButtonRole.AcceptRole)
-        self.buttons.addButton(messages.FILTER_CANCEL, QDialogButtonBox.ButtonRole.RejectRole)
+        self.cancel_button = self.buttons.addButton(messages.FILTER_CANCEL, QDialogButtonBox.ButtonRole.RejectRole)
         self.clear_button = self.buttons.addButton(messages.FILTER_CLEAR_ALL, QDialogButtonBox.ButtonRole.ResetRole)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -150,6 +150,8 @@ class DocumentFilterDialog(QDialog):
         layout.addWidget(self.tree, 1)
         layout.addWidget(self.buttons)
         self.setTabOrder(self.tree, self.apply_button)
+        self.setTabOrder(self.apply_button, self.cancel_button)
+        self.setTabOrder(self.cancel_button, self.clear_button)
         self.resize(540, 560)
 
     # --- building ---------------------------------------------------------------------------------------------------

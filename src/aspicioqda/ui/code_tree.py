@@ -180,6 +180,7 @@ class CodeEditDialog(QDialog):
         self.setWindowTitle(messages.EDIT_CODE.rstrip("\u2026"))
         self.name = QLineEdit(name)
         self.description = QPlainTextEdit(description)
+        self.description.setTabChangesFocus(True)
         self.color: str | None = color
         self.color_label = QLabel()
         choose = QPushButton("Elegir color\u2026")

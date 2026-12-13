@@ -168,6 +168,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QTextEdit,
+    QToolBar,
     QToolButton,
     QToolTip,
     QTreeWidgetItem,
@@ -1101,6 +1102,7 @@ class MainWindow(QMainWindow):
         self._retrieval_syncing = False
         self._retrieval_dialog_wanted = False
         self._retrieval_dialog_open = False
+        self._retrieval_dialog_invoker: QWidget | None = None
         self._retrieval_options: RetrievalFilterOptions | None = None
         self._retrieval_names: dict[str, str] = {}
         #: Stage A9.2f. ``_retrieval_unfiltered_failed``: the unfiltered retrieval was refused (set after the panel is
@@ -1143,6 +1145,7 @@ class MainWindow(QMainWindow):
         self._filter_options_seq = 0
         self._filter_results_seq = 0
         self._filter_dialog_wanted = False
+        self._filter_dialog_invoker: QWidget | None = None
         self._filter_results_stale = False
         self._documents_known = False
         #: Stage A9.3c2b2, the quotation context preview (session state only, never stored). ``_context_seq`` is the
@@ -1213,6 +1216,7 @@ class MainWindow(QMainWindow):
         self.banner_kind = "none"
         self.documents = DocumentList()  # hidden rows can never be chosen with the keyboard (Stage A7.6)
         self.documents.setObjectName("documents")
+        self.documents.setMinimumHeight(36)  # Stage A13.1 (D6(B)): reclaim vertical headroom for QMenuBar & 200% DPI
         self.text_view = QPlainTextEdit()
         self.text_view.setObjectName("documentText")
         self.text_view.setReadOnly(True)
@@ -1236,11 +1240,13 @@ class MainWindow(QMainWindow):
         self.coded_counts = _CountsLabel()  # whole text wrapped without a filter; one abridged line with one (A9.2e)
         self.groups = QListWidget()  # Stage A7.3: the document groups, with their member counts
         self.groups.setObjectName("groups")
+        self.groups.setMinimumHeight(36)
         self.groups.setWordWrap(True)  # a long name wraps, so the member count at its end is never cut off
         self.groups.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.groups.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.group_members = QListWidget()  # the members of the selected group
         self.group_members.setObjectName("groupMemberList")
+        self.group_members.setMinimumHeight(36)
         self.group_hint = QLabel("")
         self.group_hint.setObjectName("groupHint")
         self.group_hint.setWordWrap(True)
@@ -1304,7 +1310,17 @@ class MainWindow(QMainWindow):
         self.center_tabs.setAccessibleName(messages.CENTER_TABS_ACCESSIBLE)
         self.center_tabs.setTabsClosable(False)
         self.center_tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.center_tabs.tabBar().setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        tab_bar = self.center_tabs.tabBar()
+        tab_bar.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        for btn_name, accessible in (
+            ("ScrollLeftButton", messages.TAB_SCROLL_LEFT_ACCESSIBLE),
+            ("ScrollRightButton", messages.TAB_SCROLL_RIGHT_ACCESSIBLE),
+        ):
+            scroll_btn = tab_bar.findChild(QToolButton, btn_name)
+            if scroll_btn is not None:
+                scroll_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                scroll_btn.setAccessibleName(accessible)
+                scroll_btn.setToolTip(accessible)
         self.center_tabs.addTab(self.text_view, messages.DOCUMENT_TAB_TITLE)
         self.center_tabs.addTab(self.retrieval_panel, messages.RETRIEVAL_TAB_TITLE)
         self.center_tabs.addTab(self.memos_panel, messages.MEMOS_TAB_TITLE)
@@ -1314,6 +1330,8 @@ class MainWindow(QMainWindow):
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(6, 4, 6, 4)  # Stage A13.1 (D6(B)): compact spacing to offset QMenuBar height
+        left_layout.setSpacing(3)
         left_layout.addLayout(self._build_documents_heading())
         left_layout.addWidget(self.documents)
         left_layout.addWidget(QLabel(messages.GROUPS_TITLE))
@@ -1341,7 +1359,7 @@ class MainWindow(QMainWindow):
         rows.setChildrenCollapsible(False)
         rows.setStretchFactor(0, 1)
         rows.setStretchFactor(1, 0)
-        rows.setSizes([10000, 180])
+        rows.setSizes([10000, 150])  # Stage A13.1: offset native QMenuBar height to preserve document reading height
         layout.addWidget(rows)
         self.setCentralWidget(central)
         # The preview's own tab order (text, "Ir a la cita", "Volver a atributos") is set inside the widget before it
@@ -1470,6 +1488,7 @@ class MainWindow(QMainWindow):
 
         self.memos_menu_button = QToolButton()
         self.memos_menu_button.setObjectName("memosMenuButton")
+        self.memos_menu_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.memos_menu_button.setText(messages.SHOW_MEMOS_TAB)
         self.memos_menu_button.setAccessibleName(messages.MEMOS_TAB_TITLE)
         self.memos_menu_button.setToolTip(messages.SHOW_MEMOS_TIP)
@@ -1505,6 +1524,7 @@ class MainWindow(QMainWindow):
 
         self.search_menu_button = QToolButton()
         self.search_menu_button.setObjectName("searchMenuButton")
+        self.search_menu_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.search_menu_button.setText(messages.SEARCH_TAB_TITLE)
         self.search_menu_button.setAccessibleName(messages.SEARCH_TAB_TITLE)
         self.search_menu_button.setToolTip(messages.SEARCH_TIP)
@@ -1541,6 +1561,7 @@ class MainWindow(QMainWindow):
 
         self.comparison_menu_button = QToolButton()
         self.comparison_menu_button.setObjectName("comparisonMenuButton")
+        self.comparison_menu_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.comparison_menu_button.setText(messages.COMPARISON_BUTTON)
         self.comparison_menu_button.setAccessibleName(messages.COMPARISON_TAB_TITLE)
         self.comparison_menu_button.setToolTip(messages.COMPARISON_TIP)
@@ -1565,6 +1586,7 @@ class MainWindow(QMainWindow):
 
         self.export_menu_button = QToolButton()
         self.export_menu_button.setObjectName("exportMenuButton")
+        self.export_menu_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.export_menu_button.setText(messages.EXPORT_MENU_BUTTON)
         self.export_menu_button.setAccessibleName(messages.EXPORT_MENU_ACCESSIBLE)
         self.export_menu_button.setToolTip(messages.EXPORT_MENU_TIP)
@@ -1579,8 +1601,13 @@ class MainWindow(QMainWindow):
         self.codes.addAction(self.action_compare_code)
         self.codes.addAction(self.action_code_memos)
         self.document_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.document_quotations.addAction(self.action_remove_coding)
         self.document_quotations.addAction(self.action_quotation_comment)
         self.document_quotations.addAction(self.action_quotation_memos)
+
+        for bar in (toolbar, codebook, groups_bar, memos_bar):
+            self._label_toolbar_overflow(bar)
+        self._build_menu_bar()
 
         self.documents.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the keyboard menu key
         self.documents.addAction(self.action_filter_documents)
@@ -1619,6 +1646,104 @@ class MainWindow(QMainWindow):
         self._refresh()
 
     # --- request lifecycle -----------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _label_toolbar_overflow(toolbar: QToolBar) -> None:
+        """Assign a Spanish accessible name and tooltip to a toolbar's overflow button (Stage A13.1)."""
+        ext = toolbar.findChild(QToolButton, "qt_toolbar_ext_button")
+        if ext is not None:
+            name = messages.toolbar_overflow_accessible(toolbar.windowTitle())
+            ext.setAccessibleName(name)
+            ext.setToolTip(name)
+
+    def _build_menu_bar(self) -> None:
+        """Populate the native ``QMenuBar`` with compact Spanish menus reusing existing ``QAction``s (Stage A13.1).
+
+        Provides Alt-mnemonic / F10 keyboard access to all 22 ``NoFocus`` toolbar actions plus panel and export
+        commands with zero new global shortcuts (D3(A)), keeping ``action_export_retrieval`` and
+        ``action_view_context`` exclusively in their existing menus.
+        """
+        menu_bar = self.menuBar()
+        menu_bar.setObjectName("mainMenuBar")
+        menu_bar.setAccessibleName(messages.MENU_BAR_ACCESSIBLE)
+
+        self.menu_file = menu_bar.addMenu(messages.MENU_FILE)
+        self.menu_file.setObjectName("menuFile")
+        self.menu_file.addAction(self.action_new)
+        self.menu_file.addAction(self.action_open)
+        self.menu_file.addAction(self.action_close)
+        self.menu_file.addSeparator()
+        self.menu_file.addAction(self.action_import)
+        self.menu_file.addAction(self.action_add_author)
+        self.menu_file.addSeparator()
+        self.menu_file.addAction(self.action_filter_documents)
+        self.menu_file.addAction(self.action_clear_filter)
+
+        self.menu_quotations = menu_bar.addMenu(messages.MENU_QUOTATIONS)
+        self.menu_quotations.setObjectName("menuQuotations")
+        self.menu_quotations.addAction(self.action_quote)
+        self.menu_quotations.addAction(self.action_quote_code)
+        self.menu_quotations.addAction(self.action_apply)
+        self.menu_quotations.addAction(self.action_remove_coding)
+        self.menu_quotations.addSeparator()
+        self.menu_quotations.addAction(self.action_quotation_comment)
+        self.menu_quotations.addAction(self.action_quotation_memos)
+        self.menu_quotations.addSeparator()
+        self.menu_quotations.addAction(self.action_go_to)
+
+        self.menu_codes = menu_bar.addMenu(messages.MENU_CODES)
+        self.menu_codes.setObjectName("menuCodes")
+        self.menu_codes.addAction(self.action_new_code)
+        self.menu_codes.addAction(self.action_new_subcode)
+        self.menu_codes.addAction(self.action_edit_code)
+        self.menu_codes.addAction(self.action_move_code)
+        self.menu_codes.addSeparator()
+        self.menu_codes.addAction(self.action_show_retrieval_tab)
+        self.menu_codes.addAction(self.action_compare_code)
+        self.menu_codes.addAction(self.action_code_memos)
+
+        self.menu_organize = menu_bar.addMenu(messages.MENU_ORGANIZE)
+        self.menu_organize.setObjectName("menuOrganize")
+        self.menu_organize.addAction(self.action_new_group)
+        self.menu_organize.addAction(self.action_edit_group)
+        self.menu_organize.addAction(self.action_group_members)
+        self.menu_organize.addAction(self.action_delete_group)
+        self.menu_organize.addAction(self.action_open_group_document)
+        self.menu_organize.addSeparator()
+        self.menu_organize.addAction(self.action_new_attribute)
+        self.menu_organize.addAction(self.action_edit_attribute)
+        self.menu_organize.addAction(self.action_delete_attribute)
+        self.menu_organize.addAction(self.action_edit_document_attributes)
+
+        self.menu_analysis = menu_bar.addMenu(messages.MENU_ANALYSIS)
+        self.menu_analysis.setObjectName("menuAnalysis")
+        self.menu_analysis.addAction(self.action_show_memos)
+        self.menu_analysis.addAction(self.action_new_memo)
+        self.menu_analysis.addAction(self.action_document_memos)
+        self.menu_analysis.addSeparator()
+        self.menu_analysis.addAction(self.action_show_search)
+        self.menu_analysis.addAction(self.search_panel.action_scope_filter)
+        self.menu_analysis.addAction(self.search_panel.action_scope_clear)
+        self.menu_analysis.addSeparator()
+        self.menu_analysis.addAction(self.action_show_comparison)
+        self.menu_analysis.addAction(self.action_configure_comparison)
+        self.menu_analysis.addAction(self.action_clear_comparison)
+        self.menu_analysis.addSeparator()
+        self.menu_analysis.addAction(self.action_filter_retrieval)
+        self.menu_analysis.addAction(self.action_clear_retrieval_filter)
+        self.menu_analysis.addAction(self.action_retrieval_details)
+
+        self.menu_export = menu_bar.addMenu(messages.MENU_EXPORT)
+        self.menu_export.setObjectName("menuExport")
+        self.menu_export.addAction(self.action_export_refi_qda)
+        self.menu_export.addSeparator()
+        self.menu_export.addAction(self.action_export)
+        self.menu_export.addAction(self.action_export_codebook)
+        self.menu_export.addSeparator()
+        self.menu_export.addAction(self.action_export_memo)
+        self.menu_export.addAction(self.action_export_all_memos)
+        self.menu_export.addAction(self.action_export_search)
+        self.menu_export.addAction(self.action_export_comparison)
 
     def _action(self, toolbar: object, label: str, slot: Callable[[], None]) -> QAction:
         action = QAction(label, self)
@@ -1875,10 +2000,38 @@ class MainWindow(QMainWindow):
         if focus_list and self.coded_quotations.isVisible() and self.coded_quotations.isEnabled():
             self.coded_quotations.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def _focus_active_center_tab(self, current: QWidget) -> None:
+        """Move focus onto the active central tab page so focus is never left stranded on an invisible widget."""
+        if current is self.text_view:
+            self.text_view.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif current is self.retrieval_panel:
+            if self.coded_quotations.isVisible() and self.coded_quotations.isEnabled():
+                self.coded_quotations.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif current is self.memos_panel:
+            if self.memos_panel.isVisible():
+                self.memos_panel.focus_default()
+        elif current is self.search_panel and self.search_panel.isVisible():
+            self.search_panel.focus_query()
+        elif current is self.comparison_panel and self.comparison_panel.isVisible():
+            self.comparison_panel.focus_default()
+        after = QApplication.focusWidget() or self.focusWidget()
+        if after is None or not after.isVisible() or (after is not current and not current.isAncestorOf(after)):
+            self.center_tabs.tabBar().setFocus(Qt.FocusReason.OtherFocusReason)
+
     def _center_tab_changed(self, _index: int) -> None:
         if self.is_memos_tab_active() and self._project_open and not self._closing and not self._memos_loaded_once:
             self._reload_memos()
         self._update_actions()
+        focused = QApplication.focusWidget() or self.focusWidget()
+        current = self.center_tabs.currentWidget()
+        if (
+            focused is not None
+            and focused is not self.center_tabs.tabBar()
+            and self.center_tabs.isAncestorOf(focused)
+            and focused is not current
+            and not current.isAncestorOf(focused)
+        ):
+            self._focus_active_center_tab(current)
 
     def show_memos_tab(self, *, focus_widget: bool = False) -> None:
         """Activate the single non-closable Memos central tab at index 2 (Stage A8.3; Ctrl+M)."""
@@ -1939,7 +2092,7 @@ class MainWindow(QMainWindow):
     def new_project(self) -> None:
         if not self._may_start_change() or self._project_open:
             return
-        answer = self.prompts.new_project(self)
+        answer = self._run_modal_prompt(lambda: self.prompts.new_project(self), require_project=False)
         if answer is not None:
             path, name, author = answer
             self._submit(CreateProject(path, name, author), self._project_opened)
@@ -1947,7 +2100,7 @@ class MainWindow(QMainWindow):
     def open_project(self) -> None:
         if not self._may_start_change() or self._project_open:
             return
-        path = self.prompts.open_project(self)
+        path = self._run_modal_prompt(lambda: self.prompts.open_project(self), require_project=False)
         if path is not None:
             self._submit(OpenProject(path), self._open_replied)
 
@@ -1968,8 +2121,11 @@ class MainWindow(QMainWindow):
         """
         if self._offer_blocked():
             return
-        agreed = self.prompts.confirm_migration(
-            self, messages.migration_consent_text(needed.from_version, needed.to_version)
+        agreed = self._run_modal_prompt(
+            lambda: self.prompts.confirm_migration(
+                self, messages.migration_consent_text(needed.from_version, needed.to_version)
+            ),
+            require_project=False,
         )
         if self._offer_blocked():  # the world moved while the question was open
             return
@@ -2063,7 +2219,7 @@ class MainWindow(QMainWindow):
     def import_document(self) -> None:
         if not self._may_start_change() or not self._project_open:
             return
-        path = self.prompts.import_document(self)
+        path = self._run_modal_prompt(lambda: self.prompts.import_document(self))
         if path is not None:
             self._submit(ImportDocument(path), self._document_imported)
 
@@ -2185,6 +2341,7 @@ class MainWindow(QMainWindow):
         self.filter_summary.setObjectName("filterSummary")
         self.filter_button = QToolButton()
         self.filter_button.setObjectName("filterButton")
+        self.filter_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.filter_button.setText(messages.FILTERS_BUTTON)
         self.filter_button.setToolTip(messages.FILTERS_BUTTON_HINT)
         self.filter_button.setAccessibleName(messages.FILTERS_BUTTON)
@@ -2213,6 +2370,7 @@ class MainWindow(QMainWindow):
         self._filter_options_seq += 1
         self._filter_results_seq += 1
         self._filter_dialog_wanted = False
+        self._filter_dialog_invoker = None
         self._filter_results_stale = False
         self._documents_known = False
         self._update_filter_summary()
@@ -2228,6 +2386,7 @@ class MainWindow(QMainWindow):
         change is pending. The dialog survives a refresh that overtakes its options request."""
         if self._closing or not self._project_open:
             return
+        self._filter_dialog_invoker = QApplication.focusWidget() or self.focusWidget()
         self._filter_dialog_wanted = True
         self._request_filter_options()
 
@@ -2254,23 +2413,28 @@ class MainWindow(QMainWindow):
         self._update_filter_summary()  # names may have changed
         if self._filter_dialog_wanted:
             self._filter_dialog_wanted = False
-            self._choose_filter(value)
+            invoker, self._filter_dialog_invoker = self._filter_dialog_invoker, None
+            self._choose_filter(value, invoker)
         return True
 
     def _filter_options_failed(self, seq: int, error: ErrorInfo) -> bool | None:
         if seq != self._filter_options_seq:
             return False
         self._filter_dialog_wanted = False
+        self._filter_dialog_invoker = None
         if not self._filter.is_empty and self._filter_results_stale:
             self._set_filter_failed()  # the refresh the filter needed did not happen: do not pretend it did
         self._show("error" if error.category == "internal" else "refusal", messages.filter_error_text(error))
         return None
 
-    def _choose_filter(self, options: DocumentFilterOptions) -> None:
+    def _choose_filter(self, options: DocumentFilterOptions, invoker: QWidget | None = None) -> None:
         """Show the dialog for fresh options (with a selected value that nobody holds any more listed at count 0)."""
         generation = self._generation
         offered = include_selected(options, self._filter)
-        chosen = self.prompts.choose_document_filter(self, offered, self._filter)
+        chosen = self._run_modal_prompt(
+            lambda: self.prompts.choose_document_filter(self, offered, self._filter),
+            invoker=invoker,
+        )
         if chosen is None or self._closing or not self._project_open or generation != self._generation:
             return  # cancelled, or the project changed while the dialog was open
         if chosen != self._filter or self._filter_state == "failed":  # the same criteria again retries a failed one
@@ -2580,7 +2744,7 @@ class MainWindow(QMainWindow):
         """A new code at the root, or under ``parent_id`` ("Nuevo subc\u00f3digo")."""
         if not self._may_start_change() or not self._project_open:
             return
-        name = self.prompts.code_name(self)
+        name = self._run_modal_prompt(lambda: self.prompts.code_name(self))
         if name is not None:
             self._submit(CreateCode(name, parent_id), lambda code_id: self._reload_codes(select=CodeId(str(code_id))))
 
@@ -2599,7 +2763,7 @@ class MainWindow(QMainWindow):
         if node is None:
             self._show("refusal", messages.SELECTION["no_code"])
             return
-        answer = self.prompts.edit_code(self, node.name, node.description, node.color)
+        answer = self._run_modal_prompt(lambda: self.prompts.edit_code(self, node.name, node.description, node.color))
         if answer is None:
             return
         name, description, color = answer
@@ -2618,7 +2782,7 @@ class MainWindow(QMainWindow):
             self._show("refusal", messages.SELECTION["no_code"])
             return
         labels, targets, current = self.codes.parent_choices(node.code_id)
-        index = self.prompts.choose_parent(self, labels, current)
+        index = self._run_modal_prompt(lambda: self.prompts.choose_parent(self, labels, current))
         if index is None or not 0 <= index < len(targets):
             return
         target = targets[index]
@@ -2825,6 +2989,7 @@ class MainWindow(QMainWindow):
         self.retrieval_filter_summary.setObjectName("retrievalFilterSummary")
         self.retrieval_filter_button = QToolButton()
         self.retrieval_filter_button.setObjectName("retrievalFilterButton")
+        self.retrieval_filter_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.retrieval_filter_button.setText(messages.RETRIEVAL_FILTERS_BUTTON)
         self.retrieval_filter_button.setToolTip(messages.RETRIEVAL_FILTERS_BUTTON_HINT)
         self.retrieval_filter_button.setAccessibleName(messages.RETRIEVAL_FILTERS_ACCESSIBLE)
@@ -2862,6 +3027,7 @@ class MainWindow(QMainWindow):
         self._retrieval_syncing = False
         self._retrieval_dialog_wanted = False
         self._retrieval_dialog_open = False
+        self._retrieval_dialog_invoker = None
         self._retrieval_options = None
         self._retrieval_names = {}
         self._retrieval_unfiltered_failed = False
@@ -3041,6 +3207,7 @@ class MainWindow(QMainWindow):
         pending. Only the newest options reply opens the dialog."""
         if self._closing or not self._project_open or self._retrieval_dialog_open:
             return
+        self._retrieval_dialog_invoker = QApplication.focusWidget() or self.focusWidget()
         self._retrieval_dialog_wanted = True  # survives a refresh that overtakes this options request
         self._request_retrieval_options()
 
@@ -3075,7 +3242,8 @@ class MainWindow(QMainWindow):
         self._remember_retrieval_names(value)
         if self._retrieval_dialog_wanted:
             self._retrieval_dialog_wanted = False
-            self._choose_retrieval_filter(value)
+            invoker, self._retrieval_dialog_invoker = self._retrieval_dialog_invoker, None
+            self._choose_retrieval_filter(value, invoker)
         return True
 
     def _check_retrieval_against_options(self, options: RetrievalFilterOptions, cutoff: int) -> None:
@@ -3102,14 +3270,17 @@ class MainWindow(QMainWindow):
         else:
             self._update_retrieval_summary()
 
-    def _choose_retrieval_filter(self, options: RetrievalFilterOptions) -> None:
+    def _choose_retrieval_filter(self, options: RetrievalFilterOptions, invoker: QWidget | None = None) -> None:
         """Show the dialog (modal) for these options and the criteria of now. A change that succeeds while it is open
         is dealt with when it closes: cancelled, the current criteria are reconciled; accepted, the accepted criteria
         are. Nothing is applied behind the dialog."""
         generation = self._generation
         self._retrieval_dialog_open = True
         try:
-            chosen = self.prompts.choose_retrieval_filter(self, options, self._retrieval_filter)
+            chosen = self._run_modal_prompt(
+                lambda: self.prompts.choose_retrieval_filter(self, options, self._retrieval_filter),
+                invoker=invoker,
+            )
         finally:
             self._retrieval_dialog_open = False
         if self._closing or not self._project_open or generation != self._generation:
@@ -3131,6 +3302,7 @@ class MainWindow(QMainWindow):
         if not self._retrieval_options_current(seq, generation):
             return False
         self._retrieval_dialog_wanted = False
+        self._retrieval_dialog_invoker = None
         if not self._retrieval_syncing:
             self._show_error(error)  # the criteria stay as they were
             return True
@@ -3397,7 +3569,7 @@ class MainWindow(QMainWindow):
     def new_group(self) -> None:
         if not self._may_start_change() or not self._project_open:
             return
-        answer = self.prompts.group_form(self, messages.GROUP_FORM_NEW, "", "")
+        answer = self._run_modal_prompt(lambda: self.prompts.group_form(self, messages.GROUP_FORM_NEW, "", ""))
         if answer is not None:
             self._submit(CreateGroup(*answer), self._group_created, self._group_failed)
 
@@ -3413,7 +3585,9 @@ class MainWindow(QMainWindow):
         group = self._need_group()
         if group is None:
             return
-        answer = self.prompts.group_form(self, messages.GROUP_FORM_EDIT, group.name, group.description)
+        answer = self._run_modal_prompt(
+            lambda: self.prompts.group_form(self, messages.GROUP_FORM_EDIT, group.name, group.description)
+        )
         if answer is None:
             return
         if answer == (group.name, group.description):
@@ -3434,11 +3608,15 @@ class MainWindow(QMainWindow):
         group = self._need_group()
         if group is None:
             return
+        invoker = QApplication.focusWidget() or self.focusWidget()
         ids = list(self._document_names)  # the documents in listing order
         labels = tuple(self._document_names[document_id] for document_id in ids)
         current = set(group.member_ids)
-        answer = self.prompts.choose_group_members(
-            self, group.name, labels, frozenset(i for i, document_id in enumerate(ids) if document_id in current)
+        answer = self._run_modal_prompt(
+            lambda: self.prompts.choose_group_members(
+                self, group.name, labels, frozenset(i for i, document_id in enumerate(ids) if document_id in current)
+            ),
+            invoker=invoker,
         )
         if answer is None:
             return
@@ -3448,11 +3626,14 @@ class MainWindow(QMainWindow):
             self._show("info", messages.GROUP_UNCHANGED)
             return
         removed = len(current - wanted)
-        if removed and not self.prompts.confirm_group_action(
-            self,
-            messages.GROUP_MEMBERS_TITLE,
-            messages.group_removal_confirmation(group.name, removed),
-            messages.GROUP_REMOVE_ACCEPT,
+        if removed and not self._run_modal_prompt(
+            lambda: self.prompts.confirm_group_action(
+                self,
+                messages.GROUP_MEMBERS_TITLE,
+                messages.group_removal_confirmation(group.name, removed),
+                messages.GROUP_REMOVE_ACCEPT,
+            ),
+            invoker=invoker,
         ):
             return
         members = tuple(DocumentId(document_id) for document_id in ids if document_id in wanted)
@@ -3474,11 +3655,13 @@ class MainWindow(QMainWindow):
         group = self._need_group()
         if group is None:
             return
-        if not self.prompts.confirm_group_action(
-            self,
-            messages.DELETE_GROUP.rstrip("\u2026"),
-            messages.group_delete_confirmation(group.name, group.member_count),
-            messages.GROUP_DELETE_ACCEPT,
+        if not self._run_modal_prompt(
+            lambda: self.prompts.confirm_group_action(
+                self,
+                messages.DELETE_GROUP.rstrip("\u2026"),
+                messages.group_delete_confirmation(group.name, group.member_count),
+                messages.GROUP_DELETE_ACCEPT,
+            )
         ):
             return
         self._submit(DeleteGroup(group), self._group_deleted, self._group_failed)
@@ -3531,6 +3714,7 @@ class MainWindow(QMainWindow):
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setTabKeyNavigation(False)
         table.setWordWrap(True)
         table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)  # content never sizes the window
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -3560,6 +3744,7 @@ class MainWindow(QMainWindow):
         for action in actions:
             button = QToolButton()
             button.setDefaultAction(action)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             button.setAutoRaise(True)
             layout.addWidget(button)
@@ -3830,7 +4015,9 @@ class MainWindow(QMainWindow):
         """Define an attribute: name, description and type (the type can be chosen only here)."""
         if not self._may_start_change() or not self._project_open:
             return
-        answer = self.prompts.attribute_form(self, messages.ATTRIBUTE_FORM_NEW, "", "", None)
+        answer = self._run_modal_prompt(
+            lambda: self.prompts.attribute_form(self, messages.ATTRIBUTE_FORM_NEW, "", "", None)
+        )
         if answer is not None:
             name, description, value_type = answer
             self._submit(
@@ -3852,8 +4039,10 @@ class MainWindow(QMainWindow):
         if attribute is None:
             self._show("refusal", messages.NO_ATTRIBUTE_SELECTED)
             return
-        answer = self.prompts.attribute_form(
-            self, messages.ATTRIBUTE_FORM_EDIT, attribute.name, attribute.description, attribute.value_type
+        answer = self._run_modal_prompt(
+            lambda: self.prompts.attribute_form(
+                self, messages.ATTRIBUTE_FORM_EDIT, attribute.name, attribute.description, attribute.value_type
+            )
         )
         if answer is None:
             return
@@ -3879,11 +4068,13 @@ class MainWindow(QMainWindow):
         if attribute is None:
             self._show("refusal", messages.NO_ATTRIBUTE_SELECTED)
             return
-        if not self.prompts.confirm_attribute_action(
-            self,
-            messages.ATTRIBUTE_DELETE_ACCEPT,
-            messages.attribute_delete_confirmation(attribute.name, attribute.value_count),
-            messages.ATTRIBUTE_DELETE_ACCEPT,
+        if not self._run_modal_prompt(
+            lambda: self.prompts.confirm_attribute_action(
+                self,
+                messages.ATTRIBUTE_DELETE_ACCEPT,
+                messages.attribute_delete_confirmation(attribute.name, attribute.value_count),
+                messages.ATTRIBUTE_DELETE_ACCEPT,
+            )
         ):
             return
         self._submit(DeleteAttribute(attribute), self._attribute_deleted, self._attribute_failed)
@@ -3922,7 +4113,9 @@ class MainWindow(QMainWindow):
         if not shown.rows:
             self._show("refusal", messages.DEFINE_ATTRIBUTES_FIRST)
             return
-        answer = self.prompts.edit_document_attributes(self, self._document_names.get(document_id, ""), shown.rows)
+        answer = self._run_modal_prompt(
+            lambda: self.prompts.edit_document_attributes(self, self._document_names.get(document_id, ""), shown.rows)
+        )
         if answer is None:
             return
         changes = {
@@ -4274,18 +4467,19 @@ class MainWindow(QMainWindow):
         if not view.codings:
             self._show("info", messages.QUOTATION_HAS_NO_CODES)
             return
+        invoker = QApplication.focusWidget() or self.focusWidget()
         choice = view.codings[0]
         if len(view.codings) > 1:
             selected_code = self.codes.current_code_id()
             current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
             labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
-            index = self.prompts.choose_coding(self, labels, current)
+            index = self._run_modal_prompt(lambda: self.prompts.choose_coding(self, labels, current), invoker=invoker)
             if index is None or not 0 <= index < len(view.codings):
                 self._show("info", messages.REMOVAL_CANCELLED)
                 return
             choice = view.codings[index]
         text = messages.remove_confirmation_text(choice.code_name, _preview(view))
-        if not self.prompts.confirm_removal(self, text):
+        if not self._run_modal_prompt(lambda: self.prompts.confirm_removal(self, text), invoker=invoker):
             self._show("info", messages.REMOVAL_CANCELLED)
             return
         self._submit(
@@ -4383,7 +4577,7 @@ class MainWindow(QMainWindow):
     def add_author(self) -> None:
         if not self._may_start_change() or not self._project_open:
             return
-        name = self.prompts.author_name(self)
+        name = self._run_modal_prompt(lambda: self.prompts.author_name(self))
         if name is not None:
             self._submit(AddAuthor(name), self._author_added)
 
@@ -4401,7 +4595,7 @@ class MainWindow(QMainWindow):
     def export_results(self) -> None:
         if not self._may_start_change() or not self._project_open:
             return
-        choice = self.prompts.export_destination(self)
+        choice = self._run_modal_prompt(lambda: self.prompts.export_destination(self))
         if choice is None:
             return
         path, export_format = choice
@@ -4434,7 +4628,7 @@ class MainWindow(QMainWindow):
             self._show("info", messages.RETRIEVAL_EXPORT_NOTHING)  # nothing to write: no destination is asked for
             return
         generation = self._generation
-        choice = self.prompts.retrieval_destination(self)
+        choice = self._run_modal_prompt(lambda: self.prompts.retrieval_destination(self))
         if choice is None:
             return
         if generation != self._generation or self._exportable_retrieval() is not shown:
@@ -4468,7 +4662,7 @@ class MainWindow(QMainWindow):
         """Export every code with its metadata (Stage 5.9): read-only for the project, writes one new file."""
         if not self._may_start_change() or not self._project_open:
             return
-        choice = self.prompts.codebook_destination(self)
+        choice = self._run_modal_prompt(lambda: self.prompts.codebook_destination(self))
         if choice is None:
             return
         path, export_format = choice
@@ -4490,6 +4684,7 @@ class MainWindow(QMainWindow):
             self._show("info", messages.MEMO_EXPORT_UNAVAILABLE)
             return
         memo_id = self.memos_panel.loaded_detail.memo_id
+        invoker = QApplication.focusWidget() or self.focusWidget()
 
         def proceed() -> None:
             if not self._project_open or self._closing or not self._may_start_change():
@@ -4499,7 +4694,10 @@ class MainWindow(QMainWindow):
                 self._show("info", messages.MEMO_EXPORT_UNAVAILABLE)
                 return
             generation = self._generation
-            path = self.prompts.memo_export_destination(self, single=True)
+            path = self._run_modal_prompt(
+                lambda: self.prompts.memo_export_destination(self, single=True),
+                invoker=invoker,
+            )
             if path is None:
                 return
             current_detail = self.memos_panel.loaded_detail
@@ -4524,12 +4722,16 @@ class MainWindow(QMainWindow):
         """Export all memos with verified linked evidence to Markdown (Stage A12.3)."""
         if not self._may_start_change() or not self._project_open:
             return
+        invoker = QApplication.focusWidget() or self.focusWidget()
 
         def proceed() -> None:
             if not self._project_open or self._closing or not self._may_start_change():
                 return
             generation = self._generation
-            path = self.prompts.memo_export_destination(self, single=False)
+            path = self._run_modal_prompt(
+                lambda: self.prompts.memo_export_destination(self, single=False),
+                invoker=invoker,
+            )
             if path is None:
                 return
             if generation != self._generation or not self._project_open or self._closing or self.change_pending:
@@ -4567,7 +4769,7 @@ class MainWindow(QMainWindow):
             self._show("info", messages.SEARCH_EXPORT_NOTHING)
             return
         generation = self._generation
-        choice = self.prompts.search_export_destination(self)
+        choice = self._run_modal_prompt(lambda: self.prompts.search_export_destination(self))
         if choice is None:
             return
         if generation != self._generation or self._exportable_search() is not shown:
@@ -4613,7 +4815,7 @@ class MainWindow(QMainWindow):
             self._show("info", messages.COMPARISON_EXPORT_NOTHING)
             return
         generation = self._generation
-        choice = self.prompts.comparative_export_destination(self)
+        choice = self._run_modal_prompt(lambda: self.prompts.comparative_export_destination(self))
         if choice is None:
             return
         if generation != self._generation or self._exportable_comparison() is not shown:
@@ -4650,11 +4852,10 @@ class MainWindow(QMainWindow):
         """Export the strict textual project subset as a REFI-QDA 1.0 ``.qdpx`` package (Stage A12.3)."""
         if not self._may_start_change() or not self._project_open:
             return
-        invoker = QApplication.focusWidget()
+        invoker = QApplication.focusWidget() or self.focusWidget()
         generation = self._generation
-        path = self.prompts.refi_export_destination(self)
+        path = self._run_modal_prompt(lambda: self.prompts.refi_export_destination(self), invoker=invoker)
         if path is None:
-            self._restore_focus_widget(invoker)
             return
         if generation != self._generation or not self._project_open or self._closing or not self._may_start_change():
             return
@@ -4734,12 +4935,27 @@ class MainWindow(QMainWindow):
 
     # --- analytic memos, linked evidence and quotation comments (Stage A8.3) -----------------------------------------
 
-    def _restore_focus_widget(self, invoker: QWidget | None) -> None:
-        if invoker is None or self._closing or not self._project_open:
+    def _restore_focus_widget(self, invoker: QWidget | None, *, require_project: bool = True) -> None:
+        """Restore focus to ``invoker`` using ``OtherFocusReason`` (respecting A9.3c3.2 on ``documents``)."""
+        if invoker is None or self._closing or (require_project and not self._project_open):
             return
         with contextlib.suppress(RuntimeError):
-            if invoker.isVisible() and invoker.isEnabled():
+            if invoker.isVisible() and invoker.isEnabled() and invoker.focusPolicy() != Qt.FocusPolicy.NoFocus:
                 invoker.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _run_modal_prompt[T](
+        self,
+        prompt: Callable[[], T],
+        *,
+        invoker: QWidget | None = None,
+        require_project: bool = True,
+    ) -> T:
+        """Run one modal prompt and restore keyboard focus to ``invoker`` (or the active focus widget) afterwards."""
+        target = invoker if invoker is not None else (QApplication.focusWidget() or self.focusWidget())
+        try:
+            return prompt()
+        finally:
+            self._restore_focus_widget(target, require_project=require_project)
 
     def _active_quotation_view(self) -> QuotationView | None:
         """The selected quotation in the active context: coded on tab 1, comparison on tab 4, document otherwise."""
@@ -6124,9 +6340,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:  # Qt override
         if not self._closing and self._project_open and self.memos_panel.is_dirty():
+            invoker = QApplication.focusWidget() or self.focusWidget()
             choice = self.prompts.confirm_unsaved_memo(self)
             if choice == "cancel":
                 event.ignore()
+                self._restore_focus_widget(invoker)
                 return
             if choice == "save":
                 event.ignore()

@@ -191,6 +191,15 @@ class ComparisonDialog(QDialog):
         else:
             self.groups_radio.setChecked(True)
         self._rebuild_slices()
+        QWidget.setTabOrder(self.code_combo, self.include_subcodes_check)
+        QWidget.setTabOrder(self.include_subcodes_check, self.groups_radio)
+        QWidget.setTabOrder(self.groups_radio, self.attribute_radio)
+        QWidget.setTabOrder(self.attribute_radio, self.attribute_combo)
+        QWidget.setTabOrder(self.attribute_combo, self.slices_list)
+        QWidget.setTabOrder(self.slices_list, self.move_up_button)
+        QWidget.setTabOrder(self.move_up_button, self.move_down_button)
+        QWidget.setTabOrder(self.move_down_button, self.accept_button)
+        QWidget.setTabOrder(self.accept_button, self.cancel_button)
         self.resize(520, 560)
 
     # --- population -----------------------------------------------------------------------------------------------

@@ -2184,3 +2184,22 @@ def refi_export_error_text(
             "(INVALID_FILE_NAME)"
         )
     return export_error_text(error)
+
+
+# --- keyboard accessibility, native menu bar and toolbar/tab labels (Stage A13.1) -------------------------------------
+
+MENU_BAR_ACCESSIBLE: Final = "Barra de men\u00fas"
+MENU_FILE: Final = "&Archivo"
+MENU_QUOTATIONS: Final = "&Citas"
+MENU_CODES: Final = "C\u00f3&digos"
+MENU_ORGANIZE: Final = "&Organizar"
+MENU_ANALYSIS: Final = "A&n\u00e1lisis"
+MENU_EXPORT: Final = "&Exportar"
+
+TAB_SCROLL_LEFT_ACCESSIBLE: Final = "Desplazar pesta\u00f1as a la izquierda"
+TAB_SCROLL_RIGHT_ACCESSIBLE: Final = "Desplazar pesta\u00f1as a la derecha"
+
+
+def toolbar_overflow_accessible(toolbar_title: str) -> str:
+    """Spanish accessible name for a ``QToolBar`` overflow button (``qt_toolbar_ext_button``)."""
+    return f"M\u00e1s acciones de la barra {toolbar_title}"
