@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+title: "AspicioQDA"
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+version: "0.1.0"
+date-released: "2026-12-14"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/OcraOcra/AspicioQDA"
+abstract: >-
+  AspicioQDA (provisional name) is an independent, local-first, offline,
+  Spanish-first Windows desktop application for qualitative data analysis (QDA)
+  of text corpora using Python 3.15, PySide6/Qt 6, and single-file SQLite storage
+  with exact Unicode code-point quotation anchors.
+authors:
+  - given-names: "Marco Javier"
+    family-names: "Artavia Pacheco"
+keywords:
+  - qualitative-data-analysis
+  - qda
+  - desktop-application
+  - refi-qda
+  - unicode
+  - sqlite
+  - pyside6
+  - python

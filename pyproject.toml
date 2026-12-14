@@ -1,14 +1,21 @@
 [build-system]
-requires = ["setuptools>=70.1"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "aspicioqda"
-version = "0.0.0"
+version = "0.1.0"
 description = "Independent, local-first desktop application for qualitative analysis of text corpora (provisional name)."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Marco Javier Artavia Pacheco" }]
 requires-python = ">=3.15,<3.16"
 # Every runtime dependency needs the user's approval (CLAUDE.md); exact pins and hashes in requirements/runtime.txt.
 dependencies = ["regex==2026.9.29", "PySide6-Essentials==6.12.0", "shiboken6==6.12.0"]
+
+[project.urls]
+Repository = "https://github.com/OcraOcra/AspicioQDA"
 
 [tool.setuptools.packages.find]
 where = ["src"]

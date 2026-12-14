@@ -2,7 +2,7 @@
 # Versions unchanged since Stage 1 P3a / Stage 2B (wheels from https://pypi.org/simple, 2026-11-03). Rebuilt for
 # CPython 3.15 on 2026-11-04 (Stage 4.3e): pure wheels are byte-identical to the earlier ones; the cp315 wheels'
 # SHA-256 were computed locally and matched against PyPI's published digests. Install offline:
-#   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links .wheelhouse -r requirements\dev.txt
+#   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links <local-wheelhouse> -r requirements\dev.txt
 
 # via mypy
 ast_serialize==0.13.1 \

@@ -2,7 +2,7 @@
 # regex: grapheme segmentation in aspicioqda.text.graphemes only (ADR-001). Licence Apache-2.0 AND CNRI-Python; no
 # dependencies; no network I/O. Version unchanged since Stage 2B-B1; the cp315 wheel's SHA-256 was matched against
 # PyPI on 2026-11-04 (Stage 4.3e). Install offline:
-#   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links .wheelhouse -r requirements\runtime.txt
+#   .venv\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links <local-wheelhouse> -r requirements\runtime.txt
 
 regex==2026.9.29 \
     --hash=sha256:b3e445b66c80b4eb4234e855ce94d9adc183eedbd632816228d89930b91b2c5b

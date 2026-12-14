@@ -1,7 +1,7 @@
 # MVP scope and acceptance criteria
 
-Status: approved by the user 2026-11-01 (plan revision 3); amended by explicit owner scope decision on 2026-12-07 moving `A3` (`.docx` extraction / ingestion) from mandatory Tier A MVP scope to **Tier B / post-MVP** for a future public release open to external collaboration. This is the single authoritative scope file.
-Requirement IDs (FR-*, TR-*, IR-*, AT-*) refer to the research baseline `ATLASti_Recon/06_specs/REQUIREMENTS_V0.1.md` and `INTEROPERABILITY_REQUIREMENTS.md`. That baseline is not edited from here; proposed changes to it are listed in §6.
+Status: approved by the user 2026-11-01 (plan revision 3); amended by explicit owner scope decision on 2026-12-07 moving `A3` (`.docx` extraction / ingestion) from mandatory Tier A MVP scope to **Tier B / post-MVP** for a future public release open to external collaboration; and further amended by explicit owner scope decision on 2026-12-14 closing `A13` (accessibility, High Contrast, High-DPI) at `f16a33d` while deferring `tr()` full UI string translatability / i18n (`A13`) and Linux `AppImage` packaging to **post-`0.1.0` / `1.1`**. This is the single authoritative scope file.
+Requirement IDs (FR-*, TR-*, IR-*, AT-*) refer to the research baseline `<external-research-workspace>/ATLASti_Recon/06_specs/REQUIREMENTS_V0.1.md` and `INTEROPERABILITY_REQUIREMENTS.md`. That baseline is not edited from here; proposed changes to it are listed in §6.
 
 ## 1. Product
 A local, offline, Spanish-first desktop application in which a researcher can:
@@ -31,7 +31,7 @@ Target methods: interview and transcript analysis, thematic and content analysis
 | A10 | Search, case- and accent-insensitive, keyword-in-context results with jump | TR-UNI-002, DES |
 | A11 | Basic comparative retrieval: the same retrieval filtered per document group or attribute value, shown side by side or one after another | DES |
 | A12 | Exports: quotations XLSX + CSV, codebook, memos with linked evidence (Markdown), **REFI-QDA text-subset export** (schema-valid, with report) | FR-RQP-001/002/004, IR-* (text subset) |
-| A13 | Spanish UI with every string translatable | DES |
+| A13 | Spanish UI (`A13` accessibility, keyboard/UIA, High Contrast & High-DPI closed `2026-12-14` at `f16a33d`); `tr()` string translatability / i18n deferred to post-`0.1.0` / `1.1` (`2026-12-14` owner amendment) | DES |
 | A14 | Privacy contract items marked MVP in `docs/architecture/PRIVACY_SECURITY.md` | DES |
 | A15 | Journeys J1–J3 (`docs/product/UX_WORKFLOWS.md`) completed through the GUI | — |
 
@@ -39,7 +39,10 @@ Target methods: interview and transcript analysis, thematic and content analysis
 
 **Status note on A12 and A3 (2026-12-07, informational except where recording the owner's explicit scope amendment).** Milestone `A12` (`M6 — Export`: stdlib XLSX tabular exports, Memo Markdown, KWIC & comparative exports, offline `Project.xsd` 1.0-validated REFI-QDA 1.0 `.qdpx` export, and UI integration) was formally accepted and closed on `2026-12-07` (`docs/evidence/a12-3/A123_EVIDENCE.md`). On the same date (`2026-12-07`), the owner explicitly moved `A3` (`.docx` extraction / ingestion) out of mandatory Tier A MVP scope to **Tier B / post-MVP** for a future public release open to external collaboration.
 
+**Status note on A13 closure and `0.1.0` packaging scope amendment (2026-12-14).** Milestone `A13` (`A13.1` `e300dbb` -> `A13.2` `e077592` -> `A13.3` `f16a33d`: native 6-menu `QMenuBar`, Tab-trap removal & modal focus restoration, UIA semantics & content-free announcements, Windows High Contrast reactivity, and `PassThrough` High-DPI scaling across 100%–200%) was formally closed at `f16a33d` on `2026-12-14` after independent read-only audits and owner manual Windows 11 desktop QA sign-off (**High Contrast**, **200% DPI**, **Windows Narrator UIA verification PASS**; `docs/evidence/a13-1/A131_EVIDENCE.md`, `docs/evidence/a13-2/A132_EVIDENCE.md`, `docs/evidence/a13-3/A133_EVIDENCE.md`). On `2026-12-14`, by explicit owner scope amendment, `tr()` UI string translatability / i18n (`MVP_SCOPE.md` A13) and Linux `AppImage` packaging were deferred to **post-`0.1.0` / `1.1`**, while Windows `0.1.0` packaging (`A14.2`) targets `onedir` (`AspicioQDA-0.1.0-win64.zip`).
+
 **Tier B — planned in MVP milestones or deferred to post-MVP / future updates; none blocks MVP acceptance**
+- **`tr()` UI string translatability / i18n and Linux `AppImage` packaging (deferred from `0.1.0` to post-`0.1.0` / `1.1` by explicit owner decision on 2026-12-14):** `0.1.0` ships with the verified Spanish-first UI and targets Windows x64 `onedir` (`A14.2`); `QCoreApplication.translate()` / `tr()` string wrapping and Linux `AppImage` packaging are deferred to post-`0.1.0` / `1.1` and do not block `0.1.0` or MVP acceptance.
 - **A3 — Basic `.docx` text extraction / ingestion (deferred from Tier A MVP to Tier B / post-MVP by explicit owner decision on 2026-12-07):** reliably extractable body text only, original file preserved, omitted content (images, comments, footnotes, tracked changes, fields, text boxes, etc.) reported per document (`FR-DOC-002`, `FR-DOC-005` narrowed, `TR-ERR-002`). Deferred from mandatory Tier A MVP scope for a future public release open to external collaboration; does not block MVP acceptance.
 - Labelled coding margin (brackets with code names). Accepted as B because A4 keeps overlaps distinguishable and navigable.
 - HTML evidence report.

@@ -4,7 +4,7 @@ AspicioQDA (provisional name) is an independent, local-first desktop application
 
 ## Identity and independence
 - AspicioQDA is not LucemQDA, not QualCoder-derived and not an ATLAS.ti fork. Never access, copy or reference LucemQDA/QualCoder code, assets or designs.
-- Never copy ATLAS.ti code, binaries, strings, icons, screenshots or internal schemas. Vendor behaviour is research evidence, not a requirement. The ATLAS.ti research lives in `C:\Users\marco\Projects\research\ATLASti_Recon`, which is read-only from here.
+- Never copy ATLAS.ti code, binaries, strings, icons, screenshots or internal schemas. Vendor behaviour is research evidence, not a requirement. The ATLAS.ti research lives in `<external-research-workspace>/ATLASti_Recon`, which is read-only from here.
 - No ATLAS.ti MCP, REA, Ghidra or Windows-MCP in development. New research questions go back to the research workspace with the user's approval.
 - No affiliation with or endorsement by ATLAS.ti, Lumivero, UCR/CIEP or QualCoder is implied.
 
