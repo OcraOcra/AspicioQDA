@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QSize, Qt, qVersion
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -133,6 +134,88 @@ def load_notice_text(filename: str, fallback: str) -> str:
     return text if text.strip() else fallback
 
 
+_LOGO_SVG_NAME: Final = "logo.svg"
+_LOGO_ICO_NAMES: Final = ("aspicioqda.ico", "logo.ico")
+
+
+def _logo_asset_dirs() -> tuple[Path, ...]:
+    """Candidate asset directories in frozen ``onedir`` mode or a source checkout."""
+    directories: list[Path] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        directories.append(exe_dir / "_internal" / "aspicioqda" / "ui" / "assets")
+        directories.append(exe_dir / "aspicioqda" / "ui" / "assets")
+        meipass = getattr(sys, "_MEIPASS", None)
+        if isinstance(meipass, str) and meipass:
+            directories.append(Path(meipass) / "aspicioqda" / "ui" / "assets")
+    else:
+        directories.append(Path(__file__).resolve().parent / "assets")
+
+    seen: set[Path] = set()
+    ordered: list[Path] = []
+    for directory in directories:
+        resolved = directory.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            ordered.append(resolved)
+    return tuple(ordered)
+
+
+def _logo_candidates(filename: str) -> tuple[Path, ...]:
+    seen: set[Path] = set()
+    ordered: list[Path] = []
+    for directory in _logo_asset_dirs():
+        candidate = (directory / filename).resolve()
+        if candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return tuple(ordered)
+
+
+def logo_search_candidates() -> tuple[Path, ...]:
+    """Candidate locations of the SVG application logo in frozen ``onedir`` and source-checkout modes."""
+    return _logo_candidates(_LOGO_SVG_NAME)
+
+
+def logo_icon_candidates() -> tuple[Path, ...]:
+    """Candidate locations of the raster ICO fallback logo for frozen bundles without an SVG plugin."""
+    candidates: list[Path] = []
+    for name in _LOGO_ICO_NAMES:
+        candidates.extend(_logo_candidates(name))
+    return tuple(candidates)
+
+
+def locate_logo_file() -> Path | None:
+    """Return the first existing ``logo.svg`` asset, or ``None`` if absent."""
+    for candidate in logo_search_candidates():
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def locate_logo_icon_file() -> Path | None:
+    """Return the first existing bundled ``.ico`` logo fallback, or ``None`` if absent."""
+    for candidate in logo_icon_candidates():
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_logo_icon() -> QIcon:
+    """Load the SVG logo via ``QIcon``, falling back to the bundled ICO when SVG rendering is unavailable."""
+    svg_path = locate_logo_file()
+    if svg_path is not None:
+        svg_icon = QIcon(str(svg_path))
+        if not svg_icon.isNull():
+            return svg_icon
+    ico_path = locate_logo_icon_file()
+    if ico_path is not None:
+        ico_icon = QIcon(str(ico_path))
+        if not ico_icon.isNull():
+            return ico_icon
+    return QIcon()
+
+
 def build_summary_text() -> str:
     """Build the Spanish-first summary of AspicioQDA metadata, LGPL rights, and runtime components."""
     qt_runtime = qVersion()
@@ -211,6 +294,16 @@ class LicensesDialog(QDialog):
         self.setModal(True)
         self.dismissed = False
 
+        self.logo_label = QLabel()
+        self.logo_label.setObjectName("licensesLogo")
+        self.logo_label.setAccessibleName(APP_NAME)
+        self.logo_label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        logo_icon = load_logo_icon()
+        if logo_icon.isNull():
+            self.logo_label.setVisible(False)
+        else:
+            self.logo_label.setPixmap(logo_icon.pixmap(QSize(56, 56)))
+
         self.header_label = QLabel(messages.LICENSES_HEADER)
         self.header_label.setObjectName("licensesHeaderLabel")
         self.header_label.setAccessibleName(messages.LICENSES_HEADER_ACCESSIBLE)
@@ -268,8 +361,12 @@ class LicensesDialog(QDialog):
         button_row.addStretch(1)
         button_row.addWidget(self.close_button)
 
+        header_row = QHBoxLayout()
+        header_row.addWidget(self.logo_label, 0, Qt.AlignmentFlag.AlignTop)
+        header_row.addWidget(self.header_label, 1)
+
         layout = QVBoxLayout(self)
-        layout.addWidget(self.header_label)
+        layout.addLayout(header_row)
         layout.addWidget(self.tabs, 1)
         layout.addLayout(button_row)
 

@@ -75,7 +75,16 @@ a = Analysis(
     [str(SPEC_DIR / "entry_windows.py")],
     pathex=[str(REPO_ROOT / "src")],
     binaries=[],
-    datas=[],
+    datas=[
+        (
+            str(REPO_ROOT / "src" / "aspicioqda" / "ui" / "assets" / "logo.svg"),
+            "aspicioqda/ui/assets",
+        ),
+        (
+            str(REPO_ROOT / "packaging" / "aspicioqda.ico"),
+            "aspicioqda/ui/assets",
+        ),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -102,6 +111,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    icon=str(REPO_ROOT / "packaging/aspicioqda.ico"),
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

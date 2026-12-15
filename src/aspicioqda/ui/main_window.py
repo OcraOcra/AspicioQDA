@@ -258,7 +258,7 @@ from aspicioqda.ui.filter_dialog import (
 )
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.layout_utils import fit_dialog_to_screen, scaled_px
-from aspicioqda.ui.licenses_dialog import LicensesDialog
+from aspicioqda.ui.licenses_dialog import LicensesDialog, load_logo_icon
 from aspicioqda.ui.memo_dialogs import (
     MemoLinkDialog,
     QuotationCommentDialog,
@@ -1091,6 +1091,9 @@ class MainWindow(QMainWindow):
     def __init__(self, prompts: Prompts | None = None) -> None:
         super().__init__()
         self.setWindowTitle("AspicioQDA")
+        window_icon = load_logo_icon()
+        if not window_icon.isNull():
+            self.setWindowIcon(window_icon)
         self.prompts: Prompts = prompts if prompts is not None else QtPrompts()
         self._pending: dict[int, Pending] = {}
         #: ``(request id, request type, state)`` transitions; content-free (for diagnostics and tests).

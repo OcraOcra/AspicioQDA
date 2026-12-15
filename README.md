@@ -1,3 +1,5 @@
+![AspicioQDA logo](assets/logo.svg)
+
 # AspicioQDA
 
 **AspicioQDA** (provisional name) is an independent, local-first, fully offline, Spanish-first Windows desktop application for qualitative data analysis (QDA) of text corpora.

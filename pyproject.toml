@@ -20,6 +20,9 @@ Repository = "https://github.com/OcraOcra/AspicioQDA"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"aspicioqda.ui" = ["assets/*.svg"]
+
 # --- Formatting and linting ---------------------------------------------------------------
 [tool.ruff]
 line-length = 120
