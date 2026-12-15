@@ -29,6 +29,7 @@ from aspicioqda.app.document_filters import DocumentFilterOptions
 from aspicioqda.app.memos import MemoSummary, MemoTarget
 from aspicioqda.app.queries import CodeNode, QuotationView
 from aspicioqda.app.retrieval import RetrievalFilterOptions
+from aspicioqda.app.session import BackupSummary
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.comparative import ComparativeQuery
 from aspicioqda.domain.document_filter import DocumentFilter
@@ -144,6 +145,12 @@ class FakePrompts:
     refi_reports_shown: list[tuple[str, str, RefiExportSummary]] = field(default_factory=list)
     #: Optional callback receiving the live modal ``RefiExportReportDialog`` to test real modal Exec / Escape / close.
     refi_report_step: Callable[[RefiExportReportDialog], None] | None = None
+    #: Tier A1: scripted answers, recordings, and hook for backup selection and restoration confirmations.
+    backup_choices: list[str | None] = field(default_factory=list)
+    backup_offered: list[tuple[BackupSummary, ...]] = field(default_factory=list)
+    backup_choose_hook: Callable[[], None] | None = None
+    backup_confirmations: list[bool] = field(default_factory=list)
+    backup_confirmations_shown: list[str] = field(default_factory=list)
 
     def new_project(self, parent: QWidget) -> tuple[Path, str, str] | None:
         return self.new
@@ -280,6 +287,16 @@ class FakePrompts:
     def confirm_migration(self, parent: QWidget, text: str) -> bool:
         self.migration_texts.append(text)
         return self.migration_answers.pop(0) if self.migration_answers else False
+
+    def choose_backup_restore(self, parent: QWidget, backups: tuple[BackupSummary, ...]) -> str | None:
+        self.backup_offered.append(backups)
+        if self.backup_choose_hook is not None:
+            self.backup_choose_hook()
+        return self.backup_choices.pop(0) if self.backup_choices else None
+
+    def confirm_restore_backup(self, parent: QWidget, text: str) -> bool:
+        self.backup_confirmations_shown.append(text)
+        return self.backup_confirmations.pop(0) if self.backup_confirmations else False
 
     def confirm_unsaved_memo(self, parent: QWidget) -> UnsavedMemoChoice:
         self.unsaved_memo_asked += 1

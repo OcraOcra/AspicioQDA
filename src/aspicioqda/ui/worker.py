@@ -103,6 +103,8 @@ from aspicioqda.app.search import SearchResults, search_documents
 from aspicioqda.app.search_export import ShownSearch
 from aspicioqda.app.session import (
     BackupOutcome,
+    BackupRestored,
+    BackupSummary,
     BackupWarning,
     MigrationOutcome,
     ProjectSession,
@@ -110,6 +112,8 @@ from aspicioqda.app.session import (
     SessionOpened,
     SessionRefusal,
     SessionRefused,
+    list_backups,
+    restore_backup,
 )
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.comparative import ComparativeQuery
@@ -154,6 +158,18 @@ class OpenProject:
 @dataclass(frozen=True, slots=True)
 class CloseProject:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class LoadBackups:
+    """List the open project's backup entries with digests verified (Tier A1); a read returning ``BackupSummary``s."""
+
+
+@dataclass(frozen=True, slots=True)
+class RestoreBackup:
+    """Restore one verified backup of the open project after explicit confirmation (Tier A1)."""
+
+    backup_file_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -548,6 +564,8 @@ type Request = (
     | OpenProject
     | MigrateAndOpenProject
     | CloseProject
+    | LoadBackups
+    | RestoreBackup
     | ImportDocument
     | LoadDocuments
     | LoadDocument
@@ -615,6 +633,24 @@ class ProjectOpened:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectRestored:
+    """The project was restored from a verified backup and is open again (Tier A1); content-free generated names."""
+
+    project_name: str
+    restored_file_name: str
+    preserved_backup_file_name: str
+    backup: BackupOutcome
+    warnings: tuple[BackupWarning, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ClosedAfterRestoreRefusal:
+    """A restore refusal after which the project could not be reopened (the UI must show it as closed)."""
+
+    refusal: SessionRefusal
+
+
+@dataclass(frozen=True, slots=True)
 class MigrationNeeded:
     """The project can be migrated but nothing was changed (the reply to ``OpenProject`` of a v1 project): the window
     must ask the user before it submits ``MigrateAndOpenProject``. Content-free."""
@@ -660,6 +696,8 @@ class ErrorInfo:
     field: str | None = None
     #: Optional numeric Unicode code point from ``UnsupportedContent.detail["codepoint"]`` (never user text; A12.3).
     codepoint: int | None = None
+    #: True only when a refused restore left no project session open (Tier A1).
+    project_closed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -811,6 +849,10 @@ class SessionWorker(QThread):
             )
         except Exception as exc:  # reported content-free; the worker keeps serving
             return Reply(request_id, request, None, ErrorInfo("internal", "UNEXPECTED", type(exc).__name__))
+        project_closed = isinstance(value, _ClosedAfterRestoreRefusal)
+        if project_closed:
+            assert isinstance(value, _ClosedAfterRestoreRefusal)
+            value = value.refusal
         if isinstance(value, SessionRefusal):
             error = ErrorInfo(
                 "refusal",
@@ -818,6 +860,7 @@ class SessionWorker(QThread):
                 value.reason,
                 value.kind.value,
                 reached_version=value.reached_version,
+                project_closed=project_closed,
             )
             return Reply(request_id, request, None, error)
         return Reply(request_id, request, value, None)
@@ -866,6 +909,30 @@ class SessionWorker(QThread):
                     session, self._session = self._session, None
                     session.close()
                 return None
+            case LoadBackups():
+                backups: tuple[BackupSummary, ...] = list_backups(self._require())
+                return backups
+            case RestoreBackup():
+                session = self._require()
+                try:
+                    restore_result = restore_backup(session, request.backup_file_name)
+                except InternalError:
+                    if not session.is_open:
+                        self._session = None
+                    raise
+                if isinstance(restore_result, BackupRestored):
+                    self._session = restore_result.session
+                    return ProjectRestored(
+                        restore_result.session.project.name,
+                        restore_result.restored_file_name,
+                        restore_result.preserved_backup_file_name,
+                        restore_result.backup,
+                        restore_result.warnings,
+                    )
+                self._session = restore_result.session
+                if restore_result.session is None:
+                    return _ClosedAfterRestoreRefusal(restore_result.refusal)
+                return restore_result.refusal
             case ImportDocument():
                 report: ImportReport = import_text_document(self._require(), request.path)
                 return report

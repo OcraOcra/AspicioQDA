@@ -2,15 +2,19 @@
 
 **What this module does.** It copies an open, locked project with SQLite's online backup API, verifies the copy,
 and publishes it under ``<project>.backups/`` together with a content-free manifest. It can also list what that
-folder holds and find a recorded backup of the project's current state. It never deletes a published backup or a
-file it did not create, never restores, never repairs, and never authorizes a migration: migration evidence is
-Step 4.2b. Which commands take a backup, and when, is decided by the Stage 5 application services (D8).
+folder holds, find a recorded backup of the project's current state, and restore a verified current-format backup
+onto the closed project file after re-verifying it and staging a verified copy. It never deletes a published backup
+or a file it did not create, never repairs, and never authorizes a migration: migration evidence is Step 4.2b.
+Which commands take a backup, and when, is decided by the Stage 5 application services (D8).
 
 **Interfaces (internal to the storage layer and its future application services):**
 
 - ``create_verified_backup(store, *, lock, purpose)`` -> ``BackupRecord``;
 - ``inspect_backups(project_path, *, lock, verify_digests=False)`` -> ``BackupInventory`` (read-only);
-- ``find_current_backup(store, *, lock)`` -> the newest recorded backup of the project's current state, or ``None``.
+- ``find_current_backup(store, *, lock)`` -> the newest recorded backup of the project's current state, or ``None``;
+- ``validate_backup_for_restore(project_path, backup_file_name, *, lock)`` -> ``BackupRecord`` (read-only);
+- ``restore_verified_backup(project_path, backup_file_name, *, lock)`` -> ``BackupRecord`` (project must be closed);
+- ``is_restorable_entry(entry)`` -> whether an inspected entry may be restored safely.
 
 **Sequence of ``create_verified_backup``:**
 
@@ -57,6 +61,7 @@ Errors and reports hold codes, counts, sizes, digests and generated file names o
 content. Backups are as confidential as the project (PRIVACY_SECURITY P5).
 """
 
+import errno
 import json
 import os
 import re
@@ -72,7 +77,15 @@ from pathlib import Path
 from typing import Final, Literal
 
 from aspicioqda.domain.digests import sha256_bytes, sha256_chunks
-from aspicioqda.domain.errors import AppError, DetailValue, ErrorCode, IntegrityError, InternalError, StorageError
+from aspicioqda.domain.errors import (
+    AppError,
+    DetailValue,
+    ErrorCode,
+    IntegrityError,
+    InternalError,
+    StorageError,
+    ValidationError,
+)
 from aspicioqda.domain.ids import parse_id
 from aspicioqda.domain.records import parse_timestamp, utc_now
 from aspicioqda.storage import integrity, schema
@@ -91,6 +104,7 @@ from aspicioqda.storage.location import (
     validate_local_path,
 )
 from aspicioqda.storage.locking import ProjectLock, require_lock
+from aspicioqda.storage.recovery_marker import refuse_if_pending
 
 FOLDER_SUFFIX: Final = ".backups"
 BACKUP_SUFFIX: Final = ".aqda-backup"
@@ -506,6 +520,165 @@ def inspect_backups(project_path: Path, *, lock: ProjectLock, verify_digests: bo
     )
 
 
+def _restore_io_error(reason: str, exc: OSError) -> StorageError:
+    code = ErrorCode.DISK_FULL if exc.errno == errno.ENOSPC else ErrorCode.IO_FAILURE
+    return StorageError(code, detail={"reason": reason})
+
+
+def is_restorable_entry(entry: BackupEntry) -> bool:
+    """Whether ``entry`` is a recorded, digest-checked, current-format, application-verified backup."""
+    record = entry.record
+    return (
+        entry.status == "recorded"
+        and entry.digest_checked
+        and record is not None
+        and record.schema_version == schema.CURRENT_SCHEMA_VERSION
+        and record.verification is Verification.APPLICATION
+        and record.application_check is ApplicationCheck.PASSED
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _RestoreCandidate:
+    record: BackupRecord
+    path: Path
+
+
+def _restore_candidate(project_path: Path, backup_file_name: str, *, lock: ProjectLock) -> _RestoreCandidate:
+    """Validate a restorable backup for ``project_path`` without changing anything."""
+    if type(backup_file_name) is not str or not is_backup_file_name(backup_file_name):
+        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "backup_name"})
+    project = canonical_project_path(project_path)
+    require_lock(lock, project)
+    folder = companion_path(project, FOLDER_SUFFIX)
+    if not _existing_folder(folder):
+        raise StorageError(ErrorCode.NOT_FOUND, detail={"reason": "backup_folder"})
+    inventory = inspect_backups(project, lock=lock, verify_digests=True)
+    entry = next((e for e in inventory.backups if e.file_name == backup_file_name), None)
+    if entry is None:
+        raise StorageError(ErrorCode.NOT_FOUND, detail={"reason": "backup_missing"})
+    if entry.status == "unrecorded":
+        raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "backup_unrecorded"})
+    if entry.status == "modified":
+        raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "backup_modified"})
+    record = entry.record
+    if record is None or not entry.digest_checked:
+        raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "backup_modified"})
+    if record.schema_version != schema.CURRENT_SCHEMA_VERSION:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"reason": "backup_schema_version"})
+    if record.verification is not Verification.APPLICATION or record.application_check is not ApplicationCheck.PASSED:
+        raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "backup_not_application_verified"})
+    path = folder / record.file_name
+    source = _SourceState(FileIdentity(0, 0), 0, record.schema_version, 0, record.project_id, record.size)
+    check, findings = _verify(path, source, schema.expected_schema(record.schema_version), application_check=True)
+    if check is not ApplicationCheck.PASSED:
+        raise IntegrityError(
+            ErrorCode.BACKUP_VERIFICATION_FAILED,
+            detail={"reason": "backup_application_check_failed", "findings": findings},
+        )
+    return _RestoreCandidate(record, path)
+
+
+def validate_backup_for_restore(project_path: Path, backup_file_name: str, *, lock: ProjectLock) -> BackupRecord:
+    """Verify a backup is restorable (recorded, digest and full application checks), changing nothing."""
+    return _restore_candidate(project_path, backup_file_name, lock=lock).record
+
+
+def restore_verified_backup(project_path: Path, backup_file_name: str, *, lock: ProjectLock) -> BackupRecord:
+    """Replace the closed project file with a verified backup, after staging and verifying a copy.
+
+    Requires the held project lock with no open store bound to it. Only this call's staging file is removed on
+    failure; the current project is replaced only after the staged copy passed digest, schema, integrity and full
+    application checks. Published backups are never deleted or modified.
+    """
+    if type(backup_file_name) is not str or not is_backup_file_name(backup_file_name):
+        raise ValidationError(ErrorCode.INVALID_FILE_NAME, detail={"reason": "backup_name"})
+    project = canonical_project_path(project_path)
+    require_lock(lock, project)
+    if lock.open_stores:
+        raise InternalError(ErrorCode.LOCK_IN_USE, detail={"reason": "open_store"})
+    candidate = _restore_candidate(project, backup_file_name, lock=lock)
+    record = candidate.record
+    temporary = project.parent / f".aqda-restore-{uuid.uuid4().hex[:16]}"
+    if _utf16_length(temporary) > MAX_PATH_UTF16:
+        raise StorageError(ErrorCode.UNSUPPORTED_LOCATION, detail={"reason": "path_too_long"})
+    refuse_if_pending(project)
+    if find_sidecars(project).any:
+        raise StorageError(ErrorCode.PROJECT_BUSY, detail={"reason": "project_sidecars"})
+    _check_space(project.parent, record.size)
+    owned: FileIdentity | None = None
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+        try:
+            fd = os.open(temporary, flags, 0o600)
+        except PermissionError:
+            raise StorageError(ErrorCode.ACCESS_DENIED, detail={"reason": "restore_staging"}) from None
+        except OSError as exc:
+            raise _restore_io_error("restore_staging", exc) from None
+        try:
+            owned = identity_of(os.fstat(fd))
+            try:
+                for chunk in _chunks(candidate.path):
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(fd, view)
+                        if written <= 0:
+                            raise OSError("short write")
+                        view = view[written:]
+            except OSError as exc:
+                raise _restore_io_error("restore_copy", exc) from None
+            try:
+                os.fsync(fd)
+            except OSError as exc:
+                raise _restore_io_error("restore_flush", exc) from None
+        finally:
+            os.close(fd)
+        if _digest(temporary) != (record.size, record.sha256):
+            raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "restore_copy_mismatch"})
+        source = _SourceState(FileIdentity(0, 0), 0, record.schema_version, 0, record.project_id, record.size)
+        check, findings = _verify(
+            temporary, source, schema.expected_schema(record.schema_version), application_check=True
+        )
+        if check is not ApplicationCheck.PASSED:
+            raise IntegrityError(
+                ErrorCode.BACKUP_VERIFICATION_FAILED,
+                detail={"reason": "restore_verification_failed", "findings": findings},
+            )
+        refuse_if_pending(project)
+        if find_sidecars(project).any:
+            raise StorageError(ErrorCode.PROJECT_BUSY, detail={"reason": "project_sidecars"})
+        try:
+            target = os.lstat(project)
+        except FileNotFoundError:
+            target = None
+        except OSError:
+            raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "project_target"}) from None
+        if target is not None and (is_reparse_point(target) or not stat.S_ISREG(target.st_mode)):
+            raise StorageError(ErrorCode.NOT_A_FILE, detail={"reason": "project_target"})
+        require_lock(lock, project)
+        try:
+            os.replace(temporary, project)
+        except PermissionError:
+            raise StorageError(ErrorCode.ACCESS_DENIED, detail={"reason": "restore_replace"}) from None
+        except OSError:
+            raise StorageError(ErrorCode.IO_FAILURE, detail={"reason": "restore_replace"}) from None
+        try:
+            published = os.lstat(project)
+        except OSError:
+            raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "restored_missing"}) from None
+        if identity_of(published) != owned or published.st_size != record.size:
+            raise IntegrityError(ErrorCode.BACKUP_VERIFICATION_FAILED, detail={"reason": "restored_changed"})
+    except BaseException as exc:
+        if owned is not None:
+            left = _remove_owned_file(temporary, owned)
+            if left and isinstance(exc, AppError):
+                raise type(exc)(
+                    exc.code, entity_ids=exc.entity_ids, detail={**exc.detail, "orphan_left": True}
+                ) from None
+        raise
+    return record
+
+
 def find_current_backup(store: ProjectStore, *, lock: ProjectLock, verify_digest: bool = True) -> BackupRecord | None:
     """The newest recorded backup of the project *as it is now*, or ``None`` (for change-gated backups, D8).
 
@@ -914,5 +1087,8 @@ __all__ = [
     "create_verified_backup",
     "find_current_backup",
     "inspect_backups",
+    "is_restorable_entry",
     "required_free_bytes",
+    "restore_verified_backup",
+    "validate_backup_for_restore",
 ]

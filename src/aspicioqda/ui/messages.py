@@ -10,7 +10,7 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Final, Protocol
 
-from aspicioqda.app.session import BackupWarning
+from aspicioqda.app.session import BackupSummary, BackupWarning
 from aspicioqda.interchange.codebook import CodebookSummary
 from aspicioqda.interchange.coded_quotations import ExportSummary
 from aspicioqda.interchange.comparative_export import ComparativeExportSummary
@@ -133,6 +133,8 @@ AUTHOR_HINT: Final = (
 BUSY: Final = {
     "CreateProject": "Creando el proyecto\u2026",
     "OpenProject": "Abriendo el proyecto (puede incluir una copia de seguridad)\u2026",
+    "LoadBackups": "Cargando copias\u2026",
+    "RestoreBackup": "Restaurando copia\u2026",
     "MigrateAndOpenProject": "Migrando el proyecto (copia verificada, migraci\u00f3n y comprobaciones)\u2026",
     "CloseProject": "Cerrando el proyecto\u2026",
     "ImportDocument": "Importando el documento\u2026",
@@ -2291,3 +2293,130 @@ LICENSES_LICENSE_LABEL: Final = "Texto completo de la licencia GPL-3.0-or-later 
 LICENSES_NOTICES_LABEL: Final = "Avisos de terceros y cumplimiento (THIRD_PARTY_NOTICES.md):"
 LICENSES_REPLACING_QT_LABEL: Final = "Instrucciones para reemplazar bibliotecas Qt/PySide6 (REPLACING_QT.md):"
 LICENSES_CLOSE: Final = "Cerrar"
+
+
+# --- backup listing and restoration (Tier A1) ------------------------------------------------------------------------
+
+ACTION_RESTORE_BACKUP: Final = "Restaurar copia de seguridad\u2026"
+RESTORE_DIALOG_TITLE: Final = "Restaurar copia de seguridad"
+RESTORE_HEADER: Final = (
+    "Seleccione una copia de seguridad verificada del proyecto para restaurarla. "
+    "La restauraci\u00f3n reemplaza el proyecto actual; antes se guarda una copia verificada de su estado actual."
+)
+RESTORE_HEADER_ACCESSIBLE: Final = "Encabezado de restauraci\u00f3n de copia de seguridad"
+RESTORE_LIST_ACCESSIBLE: Final = "Copias de seguridad disponibles"
+RESTORE_ACCEPT: Final = "Restaurar\u2026"
+RESTORE_CANCEL: Final = "Cancelar"
+RESTORE_CONFIRM_TITLE: Final = "Restaurar copia de seguridad"
+RESTORE_CONFIRM_ACCEPT: Final = "Restaurar proyecto"
+RESTORE_EMPTY: Final = "No hay copias de seguridad verificadas restaurables en la carpeta de copias del proyecto."
+RESTORE_CANCELLED: Final = "Cancelado: no se restaur\u00f3 ninguna copia de seguridad."
+BACKUP_PURPOSE_NAMES: Final = {
+    "open": "apertura",
+    "import": "importaci\u00f3n",
+    "destructive": "cambio destructivo",
+    "migration": "migraci\u00f3n",
+    "manual": "manual",
+}
+
+
+def _backup_date_text(created_at: str | None) -> str:
+    if not created_at:
+        return "fecha desconocida"
+    return created_at.replace("T", " ").replace("Z", " UTC")
+
+
+def backup_entry_text(summary: BackupSummary) -> str:
+    """One content-free line describing a backup entry (generated metadata only)."""
+    purpose = BACKUP_PURPOSE_NAMES.get(summary.purpose or "", summary.purpose or "tipo desconocido")
+    version = f"formato {summary.schema_version}" if summary.schema_version is not None else "formato desconocido"
+    parts = [_backup_date_text(summary.created_at), purpose, version, f"{summary.size} bytes"]
+    if summary.restorable:
+        parts.append("verificada y restaurable")
+    elif summary.status == "modified":
+        parts.append("da\u00f1ada o modificada (no restaurable)")
+    elif summary.status == "unrecorded":
+        parts.append("sin manifiesto v\u00e1lido (no restaurable)")
+    else:
+        parts.append("no super\u00f3 la verificaci\u00f3n requerida (no restaurable)")
+    return " \u00b7 ".join(parts)
+
+
+def restore_confirmation_text(backup_file_name: str) -> str:
+    """Explicit confirmation before overwriting the current project with a verified backup."""
+    return (
+        "Se reemplazar\u00e1 el proyecto actual por la copia de seguridad verificada "
+        f"{backup_file_name}.\n\n"
+        "Los cambios posteriores a esa copia se perder\u00e1n en el proyecto actual. "
+        "Antes de reemplazarlo se crear\u00e1 una copia de seguridad verificada del estado actual en la carpeta "
+        "de copias de seguridad del proyecto.\n"
+        "La restauraci\u00f3n no se puede deshacer autom\u00e1ticamente.\n\n"
+        "\u00bfDesea restaurar esta copia de seguridad?"
+    )
+
+
+def backup_restored_text(restored_file_name: str, preserved_backup_file_name: str) -> str:
+    return (
+        "Proyecto restaurado desde la copia de seguridad verificada "
+        f"{restored_file_name}. Se conserv\u00f3 una copia verificada del estado anterior como "
+        f"{preserved_backup_file_name} en la carpeta de copias de seguridad."
+    )
+
+
+def backup_restore_error_text(error: ErrorInfoLike, reason: str | None, *, project_closed: bool = False) -> str:
+    """A refused or failed backup restoration: the current project is unchanged (or was closed if not reopened)."""
+    if error.category == "internal":
+        if project_closed:
+            return (
+                "Error interno inesperado; la restauraci\u00f3n fall\u00f3 y el proyecto no se pudo reabrir, por lo "
+                "que qued\u00f3 cerrado. Revise la carpeta de copias de seguridad antes de volver a abrirlo. "
+                f"({error.code})"
+            )
+        return (
+            "Error interno inesperado; no se restaur\u00f3 la copia de seguridad y el proyecto no cambi\u00f3. "
+            f"({error.code})"
+        )
+    if project_closed:
+        return (
+            "La restauraci\u00f3n no se complet\u00f3 y el proyecto no se pudo reabrir: qued\u00f3 cerrado. "
+            f"Revise la carpeta de copias de seguridad antes de volver a abrirlo. ({error.code})"
+        )
+    if reason == "pre_restore_backup":
+        return (
+            "No se pudo crear la copia de seguridad verificada previa; no se restaur\u00f3 ninguna copia y el "
+            f"proyecto no cambi\u00f3. ({error.code})"
+        )
+    if reason == "backup_folder":
+        return (
+            "No se pudo leer la carpeta de copias de seguridad del proyecto; no se restaur\u00f3 nada y el "
+            f"proyecto no cambi\u00f3. ({error.code})"
+        )
+    if error.code == "BACKUP_VERIFICATION_FAILED":
+        return (
+            "La copia de seguridad seleccionada est\u00e1 da\u00f1ada o no super\u00f3 la verificaci\u00f3n; "
+            f"no se restaur\u00f3 y el proyecto no cambi\u00f3. ({error.code})"
+        )
+    if error.code == "NOT_FOUND" and reason == "backup_missing":
+        return (
+            "La copia de seguridad seleccionada ya no existe en la carpeta de copias del proyecto; "
+            f"no se restaur\u00f3 y el proyecto no cambi\u00f3. ({error.code})"
+        )
+    if error.code == "CONSTRAINT_VIOLATION" and reason == "backup_schema_version":
+        return (
+            "La copia de seguridad seleccionada pertenece a un formato anterior o distinto del actual y no se "
+            f"puede restaurar desde esta versi\u00f3n; el proyecto no cambi\u00f3. ({error.code})"
+        )
+    if error.code == "CONSTRAINT_VIOLATION" and reason == "backup_project_mismatch":
+        return (
+            "La copia de seguridad seleccionada no pertenece a este proyecto; no se restaur\u00f3 y el proyecto "
+            f"no cambi\u00f3. ({error.code})"
+        )
+    if error.code == "INVALID_FILE_NAME":
+        return (
+            "La copia de seguridad seleccionada no es v\u00e1lida; no se restaur\u00f3 y el proyecto no cambi\u00f3. "
+            f"({error.code})"
+        )
+    return (
+        "No se restaur\u00f3 la copia de seguridad y el proyecto no cambi\u00f3. "
+        f"{refusal_text(error.code, reason, None)}"
+    )

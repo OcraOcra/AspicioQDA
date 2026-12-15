@@ -219,6 +219,7 @@ from aspicioqda.app.retrieval import CodeRetrieval, FilteredRetrieval, MatchedCo
 from aspicioqda.app.retrieval_export import ShownRetrieval, shown_retrieval
 from aspicioqda.app.search import SearchHit, SearchResults
 from aspicioqda.app.search_export import ShownSearch, shown_search
+from aspicioqda.app.session import BackupSummary
 from aspicioqda.domain.attribute_values import AttributeType
 from aspicioqda.domain.comparative import (
     AttributeComparison,
@@ -243,6 +244,7 @@ from aspicioqda.text.errors import PositionError
 from aspicioqda.text.search import fold_query_text
 from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
+from aspicioqda.ui.backup_dialog import BackupSelectionDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.comparison_dialog import ComparisonDialog
 from aspicioqda.ui.comparison_panel import ComparisonPanel
@@ -301,6 +303,7 @@ from aspicioqda.ui.worker import (
     LinkMemo,
     LoadAttributes,
     LoadAuthors,
+    LoadBackups,
     LoadCodeRetrieval,
     LoadCodes,
     LoadComparativeRetrieval,
@@ -325,10 +328,12 @@ from aspicioqda.ui.worker import (
     MoveCode,
     OpenProject,
     ProjectOpened,
+    ProjectRestored,
     RemoveCoding,
     Reply,
     Request,
     ResolveMemoEvidence,
+    RestoreBackup,
     SelectAuthor,
     SessionWorker,
     SetDocumentAttributes,
@@ -354,6 +359,7 @@ CHANGES: Final = (
     OpenProject,
     MigrateAndOpenProject,
     CloseProject,
+    RestoreBackup,
     ImportDocument,
     CreateQuotation,
     CreateCode,
@@ -386,7 +392,7 @@ CHANGES: Final = (
     EditQuotationComment,
 )
 #: Requests that start or end a project generation; their replies are always applied.
-LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject)
+LIFECYCLE: Final = (CreateProject, OpenProject, MigrateAndOpenProject, CloseProject, RestoreBackup)
 
 HIGHLIGHT: Final = theme.HIGHLIGHT
 HIGHLIGHT_SELECTED: Final = theme.HIGHLIGHT_SELECTED
@@ -575,6 +581,14 @@ class Prompts(Protocol):
         """The explicit consent before an older project is migrated (Stage A7.2c); ``False`` changes nothing."""
         ...
 
+    def choose_backup_restore(self, parent: QWidget, backups: tuple[BackupSummary, ...]) -> str | None:
+        """Generated file name of the backup to restore, or ``None`` to cancel (Tier A1)."""
+        ...
+
+    def confirm_restore_backup(self, parent: QWidget, text: str) -> bool:
+        """The explicit confirmation before overwriting the project with a backup; ``False`` changes nothing."""
+        ...
+
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None: ...
 
     def group_form(self, parent: QWidget, title: str, name: str, description: str) -> tuple[str, str] | None:
@@ -756,6 +770,25 @@ class QtPrompts:
         box.setEscapeButton(decline)
         box.exec()
         return box.clickedButton() is migrate
+
+    def choose_backup_restore(self, parent: QWidget, backups: tuple[BackupSummary, ...]) -> str | None:
+        dialog = BackupSelectionDialog(parent, backups)
+        try:
+            return dialog.selected_file_name() if dialog.exec() == QDialog.DialogCode.Accepted else None
+        finally:
+            dialog.deleteLater()
+
+    def confirm_restore_backup(self, parent: QWidget, text: str) -> bool:
+        box = QMessageBox(parent)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(messages.RESTORE_CONFIRM_TITLE)
+        box.setText(text)
+        restore = box.addButton(messages.RESTORE_CONFIRM_ACCEPT, QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(messages.RESTORE_CANCEL, QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)  # Enter alone never overwrites the project
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is restore
 
     def export_destination(self, parent: QWidget) -> tuple[Path, ExportFormat] | None:
         return self._export_destination(parent, messages.EXPORT_DIALOG_TITLE)
@@ -1101,6 +1134,9 @@ class MainWindow(QMainWindow):
         self._generation = 0
         self._closing = False
         self._project_open = False
+        #: Tier A1: one backup-restore flow at a time (listing -> selection -> confirmation -> restore).
+        self._restore_flow_active = False
+        self._backup_listing_seq = 0
         self._binding: DisplayedDocument | None = None
         self._document_request: int | None = None
         self._quotations: dict[str, QuotationView] = {}
@@ -1666,6 +1702,7 @@ class MainWindow(QMainWindow):
         for bar in (toolbar, codebook, groups_bar, memos_bar):
             self._label_toolbar_overflow(bar)
         self.action_licenses = self._plain_action(messages.ACTION_LICENSES, self.open_licenses_dialog)
+        self.action_restore_backup = self._plain_action(messages.ACTION_RESTORE_BACKUP, self.restore_backup)
         self._build_menu_bar()
         with contextlib.suppress(RuntimeError, AttributeError):
             hints = QGuiApplication.styleHints()
@@ -1740,6 +1777,7 @@ class MainWindow(QMainWindow):
         self.menu_file.addAction(self.action_new)
         self.menu_file.addAction(self.action_open)
         self.menu_file.addAction(self.action_close)
+        self.menu_file.addAction(self.action_restore_backup)
         self.menu_file.addSeparator()
         self.menu_file.addAction(self.action_import)
         self.menu_file.addAction(self.action_add_author)
@@ -1905,7 +1943,7 @@ class MainWindow(QMainWindow):
 
     def _may_start_change(self) -> bool:
         """Whether a user action may submit a change now (one change at a time; none while closing)."""
-        if self._closing:
+        if self._closing or self._restore_flow_active:
             return False
         if self.change_pending:
             self._show("info", messages.OPERATION_IN_PROGRESS)
@@ -1961,11 +1999,12 @@ class MainWindow(QMainWindow):
         self._guard_context_dialog()
         self._sync_expand_control()
         is_open = self._project_open
-        free = not self._closing and not self.change_pending
+        free = not self._closing and not self.change_pending and not self._restore_flow_active
         self.action_new.setEnabled(free and not is_open)
         self.action_open.setEnabled(free and not is_open)
         for action in (
             self.action_close,
+            self.action_restore_backup,
             self.action_import,
             self.action_new_code,
             self.action_apply,
@@ -2343,6 +2382,10 @@ class MainWindow(QMainWindow):
             notes.append(messages.migration_done_text(value.migration.backup_file_name))
         notes.extend(messages.backup_warning_text(w) for w in value.warnings)
         self._show("warning" if value.warnings else ("info" if notes else "none"), " ".join(notes))
+        self._reload_opened_project_views()
+
+    def _reload_opened_project_views(self) -> None:
+        """Reload every project-scoped surface after opening, creating or restoring a project."""
         self._reload_documents()
         self._reload_codes()
         self._reload_authors()
@@ -2351,6 +2394,94 @@ class MainWindow(QMainWindow):
         self._memos_loaded_once = False
         self._reset_search(project_open=True)
         self._reset_comparison(project_open=True)
+
+    def restore_backup(self) -> None:
+        """List verified backups, ask for one and an explicit confirmation, then restore it (Tier A1)."""
+        if not self._may_start_change() or not self._project_open or self._restore_flow_active:
+            return
+
+        def start() -> None:
+            if not self._project_open or self._closing or self.change_pending or self._restore_flow_active:
+                return
+            self._restore_flow_active = True
+            self._backup_listing_seq += 1
+            seq = self._backup_listing_seq
+            self._update_actions()
+            submitted = self._submit(
+                LoadBackups(),
+                lambda value: self._backups_loaded(seq, value),
+                lambda error: self._backups_failed(seq, error),
+            )
+            if submitted is None:
+                self._restore_flow_active = False
+                self._update_actions()
+
+        self._guard_unsaved_memo(start)
+
+    def _backups_loaded(self, seq: int, value: object) -> bool:
+        if seq != self._backup_listing_seq or self._closing or not self._project_open:
+            self._restore_flow_active = False
+            self._update_actions()
+            return False
+        assert isinstance(value, tuple)
+        backups = tuple(entry for entry in value if isinstance(entry, BackupSummary))
+        confirmed_file: str | None = None
+        try:
+            chosen = self._run_modal_prompt(lambda: self.prompts.choose_backup_restore(self, backups))
+            if chosen is not None and not self._closing and self._project_open and not self.change_pending:
+                agreed = self._run_modal_prompt(
+                    lambda: self.prompts.confirm_restore_backup(self, messages.restore_confirmation_text(chosen))
+                )
+                if agreed and not self._closing and self._project_open and not self.change_pending:
+                    confirmed_file = chosen
+                elif not agreed:
+                    self._show("info", messages.RESTORE_CANCELLED)
+        finally:
+            if confirmed_file is None:
+                self._restore_flow_active = False
+                self._update_actions()
+        if confirmed_file is not None:
+            submitted = self._submit(RestoreBackup(confirmed_file), self._project_restored, self._restore_failed)
+            if submitted is None:
+                self._restore_flow_active = False
+                self._update_actions()
+        return True
+
+    def _backups_failed(self, seq: int, error: ErrorInfo) -> bool:
+        if seq != self._backup_listing_seq:
+            return False
+        self._restore_flow_active = False
+        self._update_actions()
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.backup_restore_error_text(error, error.reason),
+        )
+        return True
+
+    def _project_restored(self, value: object) -> None:
+        """The reply to ``RestoreBackup``: reset project views and show the restored project (Tier A1)."""
+        self._restore_flow_active = False
+        assert isinstance(value, ProjectRestored)
+        self._clear_project_surfaces()
+        self._project_open = True
+        self.show_document_tab()
+        self._reset_filter()
+        self._reset_retrieval_filter()
+        self.status_label.setText(f"Proyecto abierto: {value.project_name}")
+        notes = [messages.backup_restored_text(value.restored_file_name, value.preserved_backup_file_name)]
+        notes.extend(messages.backup_warning_text(w) for w in value.warnings)
+        self._show("warning" if value.warnings else "info", " ".join(notes))
+        self._reload_opened_project_views()
+
+    def _restore_failed(self, error: ErrorInfo) -> None:
+        self._restore_flow_active = False
+        if error.project_closed:
+            self._project_closed(None)
+        self._show(
+            "error" if error.category == "internal" or error.integrity else "refusal",
+            messages.backup_restore_error_text(error, error.reason, project_closed=error.project_closed),
+        )
+        self._update_actions()
 
     def close_project(self) -> None:
         if not self._may_start_change() or not self._project_open:
@@ -2361,7 +2492,8 @@ class MainWindow(QMainWindow):
 
         self._guard_unsaved_memo(submit_close)
 
-    def _project_closed(self, _value: object) -> None:
+    def _clear_project_surfaces(self) -> None:
+        """Clear every project-scoped surface without announcing a close (used by close and restore)."""
         self._project_open = False
         self._dismiss_memo_evidence_dialog()
         self._dismiss_comparison_context_dialog()
@@ -2400,6 +2532,9 @@ class MainWindow(QMainWindow):
         self.show_document_tab()
         self.context_preview.show_empty()  # no quotation context outlives its project (Stage A9.3c2b1)
         self._show_attributes_page()  # also invalidates every context request (Stage A9.3c2b2)
+
+    def _project_closed(self, _value: object) -> None:
+        self._clear_project_surfaces()
         self.status_label.setText("Sin proyecto abierto")
         self._update_filter_summary()
         self._show("info", "Proyecto cerrado.")

@@ -41,6 +41,7 @@ Results, refusals and warnings hold codes and content-free reasons only: no name
 
 import threading
 from collections import OrderedDict
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -57,7 +58,16 @@ from aspicioqda.domain.errors import (
 from aspicioqda.domain.ids import AuthorId, ProjectId, RevisionId, new_id
 from aspicioqda.domain.records import Author, ProjectInfo, utc_now
 from aspicioqda.storage import migrations, repo
-from aspicioqda.storage.backup import BackupPurpose, create_verified_backup, find_current_backup
+from aspicioqda.storage.backup import (
+    BackupPurpose,
+    BackupRecord,
+    create_verified_backup,
+    find_current_backup,
+    inspect_backups,
+    is_restorable_entry,
+    restore_verified_backup,
+    validate_backup_for_restore,
+)
 from aspicioqda.storage.locking import ProjectLock, acquire_project_lock
 from aspicioqda.storage.project_file import ProjectStore, create_project, open_project
 from aspicioqda.text.search import FoldedRevisionView
@@ -184,6 +194,42 @@ class MigrationOffer:
 
     from_version: int
     to_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class BackupSummary:
+    """Content-free view of one entry of the project's backup folder (generated file name only)."""
+
+    file_name: str
+    size: int
+    status: str
+    digest_checked: bool
+    restorable: bool
+    created_at: str | None = None
+    purpose: str | None = None
+    schema_version: int | None = None
+    verification: str | None = None
+    application_check: str | None = None
+    application_findings: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BackupRestored:
+    """A completed backup restoration: ``session`` is open on the restored project; the previous state is preserved."""
+
+    session: ProjectSession
+    restored_file_name: str
+    preserved_backup_file_name: str
+    backup: BackupOutcome
+    warnings: tuple[BackupWarning, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BackupRestoreRefused:
+    """A backup restoration that did not complete. ``session`` is the project still (or again) open, if any."""
+
+    refusal: SessionRefusal
+    session: ProjectSession | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,3 +612,134 @@ def session_search_cache(session: ProjectSession) -> SearchViewCache:
     """The open session's bounded folded-view LRU cache, for the app layer's search queries only (Stage A10.2)."""
     session_store(session)  # the same type, thread and open checks
     return session._search_cache
+
+
+# --- backup listing and restoration (Tier A1) ---------------------------------------------------------------------
+
+
+def list_backups(session: ProjectSession) -> tuple[BackupSummary, ...]:
+    """List every entry of the open project's backup folder with digests verified (read-only, content-free)."""
+    if type(session) is not ProjectSession:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_a_session"})
+    session._require_open()
+    project_id = session._project.id
+    inventory = inspect_backups(session._lock.project_path, lock=session._lock, verify_digests=True)
+    summaries: list[BackupSummary] = []
+    for entry in inventory.backups:
+        record = entry.record
+        restorable = is_restorable_entry(entry) and record is not None and record.project_id == project_id
+        summaries.append(
+            BackupSummary(
+                file_name=entry.file_name,
+                size=entry.size,
+                status=entry.status,
+                digest_checked=entry.digest_checked,
+                restorable=restorable,
+                created_at=record.created_at if record is not None else None,
+                purpose=record.purpose.value if record is not None else None,
+                schema_version=record.schema_version if record is not None else None,
+                verification=record.verification.value if record is not None else None,
+                application_check=record.application_check.value if record is not None else None,
+                application_findings=record.application_findings if record is not None else None,
+            )
+        )
+    return tuple(summaries)
+
+
+def _reopen_under_lock(
+    lock: ProjectLock, project: Path
+) -> tuple[ProjectSession, BackupOutcome, tuple[BackupWarning, ...]]:
+    """Open the project file under an already-held lock and build its session, with the on-open protective backup."""
+    store = open_project(project, lock=lock)
+    try:
+        with store.read() as read:
+            info = repo.get_project_info(read)
+    except BaseException:
+        store.close()
+        raise
+    session = ProjectSession(lock, store, info, info.created_by, _key=_SESSION_KEY)
+    try:
+        outcome, warnings = session._protect_on_open()
+    except BaseException:
+        session.close()
+        raise
+    return session, outcome, warnings
+
+
+def _refusal_with_reason(exc: AppError, reason: str) -> SessionRefusal:
+    base = refusal_for(exc)
+    return SessionRefusal(base.kind, base.code, reason)
+
+
+def restore_backup(session: ProjectSession, backup_file_name: str) -> BackupRestored | BackupRestoreRefused:
+    """Restore a verified backup of the open project, preserving the current state first (Tier A1).
+
+    The current session is invalidated. On success the returned ``BackupRestored`` carries the session open on the
+    restored project. On an expected refusal the returned ``BackupRestoreRefused`` carries a session open on the
+    unchanged project (or ``None`` only if it could not be reopened). Expected refusals are returned, not raised.
+    """
+    if type(session) is not ProjectSession:
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "not_a_session"})
+    store, _author = session._require_open()
+    lock = session._lock
+    project = lock.project_path
+    try:
+        record: BackupRecord = validate_backup_for_restore(project, backup_file_name, lock=lock)
+        if record.project_id != session.project.id:
+            raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"reason": "backup_project_mismatch"})
+    except InternalError:
+        raise
+    except AppError as exc:
+        return BackupRestoreRefused(refusal_for(exc), session)
+    try:
+        preserved = create_verified_backup(store, lock=lock, purpose=BackupPurpose.DESTRUCTIVE)
+    except InternalError:
+        raise
+    except AppError as exc:
+        return BackupRestoreRefused(_refusal_with_reason(exc, "pre_restore_backup"), session)
+    # Close the old store while keeping the project lock held for the restore and the reopening.
+    session._search_cache.clear()
+    store.close()
+    session._closed = True
+    try:
+        restore_verified_backup(project, backup_file_name, lock=lock)
+    except InternalError:
+        with suppress(InternalError):
+            lock.release()
+        raise
+    except AppError as exc:
+        refusal = refusal_for(exc)
+        try:
+            if exc.detail.get("reason") in {"restored_changed", "restored_missing"}:
+                restore_verified_backup(project, preserved.file_name, lock=lock)
+            reopened, _outcome, _warnings = _reopen_under_lock(lock, project)
+        except InternalError:
+            with suppress(InternalError):
+                lock.release()
+            raise
+        except AppError:
+            with suppress(InternalError):
+                lock.release()
+            return BackupRestoreRefused(refusal, None)
+        return BackupRestoreRefused(refusal, reopened)
+    try:
+        new_session, outcome, warnings = _reopen_under_lock(lock, project)
+    except InternalError:
+        with suppress(InternalError):
+            lock.release()
+        raise
+    except AppError as exc:
+        refusal = refusal_for(exc)
+        try:
+            restore_verified_backup(project, preserved.file_name, lock=lock)
+            rolled_back, _outcome, _warnings = _reopen_under_lock(lock, project)
+        except InternalError:
+            with suppress(InternalError):
+                lock.release()
+            raise
+        except AppError:
+            with suppress(InternalError):
+                lock.release()
+            return BackupRestoreRefused(refusal, None)
+        return BackupRestoreRefused(refusal, rolled_back)
+    return BackupRestored(new_session, backup_file_name, preserved.file_name, outcome, warnings)
