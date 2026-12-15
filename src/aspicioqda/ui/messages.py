@@ -2272,3 +2272,22 @@ def comparison_results_announcement(
     if overlapping_documents > 0:
         text += f" {_count(overlapping_documents, 'documento solapado', 'documentos solapados')}."
     return text
+
+
+# --- about and third-party licenses dialog (Stage A14.2) --------------------------------------------------------------
+
+MENU_ABOUT: Final = "Acerca de"
+ACTION_LICENSES: Final = "Licencias\u2026"
+LICENSES_DIALOG_TITLE: Final = "Acerca de AspicioQDA \u2014 Licencias"
+LICENSES_HEADER: Final = "AspicioQDA 0.1.0 (nombre provisional) \u2014 Licencia GPL-3.0-or-later"
+LICENSES_HEADER_ACCESSIBLE: Final = "Encabezado de versi\u00f3n y licencia de AspicioQDA"
+LICENSES_TABS_ACCESSIBLE: Final = "Secciones de informaci\u00f3n legal y licencias"
+LICENSES_TAB_SUMMARY: Final = "Acerca de y componentes"
+LICENSES_TAB_LICENSE: Final = "Licencia (GPL-3.0)"
+LICENSES_TAB_NOTICES: Final = "Avisos de terceros"
+LICENSES_TAB_REPLACING_QT: Final = "Reemplazar Qt (LGPL-3.0)"
+LICENSES_SUMMARY_LABEL: Final = "Informaci\u00f3n de la aplicaci\u00f3n y componentes de ejecuci\u00f3n:"
+LICENSES_LICENSE_LABEL: Final = "Texto completo de la licencia GPL-3.0-or-later (LICENSE):"
+LICENSES_NOTICES_LABEL: Final = "Avisos de terceros y cumplimiento (THIRD_PARTY_NOTICES.md):"
+LICENSES_REPLACING_QT_LABEL: Final = "Instrucciones para reemplazar bibliotecas Qt/PySide6 (REPLACING_QT.md):"
+LICENSES_CLOSE: Final = "Cerrar"

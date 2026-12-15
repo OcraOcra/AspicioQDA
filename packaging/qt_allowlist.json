@@ -1,0 +1,182 @@
+{
+  "schema_version": "1.0",
+  "allowlist_version": "0.1.0-1",
+  "qt_version": "6.12.0",
+  "pyside6_version": "6.12.0",
+  "shiboken6_version": "6.12.0",
+  "allowed_files": [
+    {
+      "path": "PySide6/Qt6Core.dll",
+      "module": "Qt6Core",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Core Qt non-GUI infrastructure required by PySide6.QtCore.",
+      "security_note": "No Qt network stack; offline desktop runtime only."
+    },
+    {
+      "path": "PySide6/Qt6Gui.dll",
+      "module": "Qt6Gui",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Windowing, fonts, High-DPI, accessibility, and 2D rendering required by PySide6.QtGui.",
+      "security_note": "Uses Windows system windowing; no SVG/WebEngine/OpenGL software rasterizer."
+    },
+    {
+      "path": "PySide6/Qt6Widgets.dll",
+      "module": "Qt6Widgets",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Desktop widgets, dialogs, menus, and High Contrast native palette support.",
+      "security_note": "Offline widgets only."
+    },
+    {
+      "path": "PySide6/pyside6.abi3.dll",
+      "module": "PySide6",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Shared PySide6 CPython abi3 binding library.",
+      "security_note": "Unmodified upstream wheel binary."
+    },
+    {
+      "path": "PySide6/QtCore.pyd",
+      "module": "PySide6.QtCore",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Python extension binding for Qt6Core.",
+      "security_note": "Allowed by ADR-001 and tools/check.py QT_ALLOWED_SRC."
+    },
+    {
+      "path": "PySide6/QtGui.pyd",
+      "module": "PySide6.QtGui",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Python extension binding for Qt6Gui.",
+      "security_note": "Allowed by ADR-001 and tools/check.py QT_ALLOWED_SRC."
+    },
+    {
+      "path": "PySide6/QtWidgets.pyd",
+      "module": "PySide6.QtWidgets",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Python extension binding for Qt6Widgets.",
+      "security_note": "Allowed by ADR-001 and tools/check.py QT_ALLOWED_SRC."
+    },
+    {
+      "path": "PySide6/plugins/platforms/qwindows.dll",
+      "module": "Qt6Gui/platforms",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Native Windows QPA platform plugin required to display windows and handle UIA/High Contrast.",
+      "security_note": "Platform UI plugin only."
+    },
+    {
+      "path": "PySide6/plugins/styles/qmodernwindowsstyle.dll",
+      "module": "Qt6Widgets/styles",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Native Windows 11/modern widget style plugin.",
+      "security_note": "UI styling plugin only; zero external network capability."
+    },
+    {
+      "path": "PySide6/plugins/imageformats/qico.dll",
+      "module": "Qt6Gui/imageformats",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Windows .ico icon format support for standard window/dialog icons.",
+      "security_note": "Depends strictly on Qt6Core/Qt6Gui; no SVG or PDF parser."
+    },
+    {
+      "path": "PySide6/plugins/imageformats/qgif.dll",
+      "module": "Qt6Gui/imageformats",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Standard Qt imageformats baseline plugin.",
+      "security_note": "Depends strictly on Qt6Core/Qt6Gui."
+    },
+    {
+      "path": "PySide6/plugins/imageformats/qjpeg.dll",
+      "module": "Qt6Gui/imageformats",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Standard Qt imageformats baseline plugin.",
+      "security_note": "Depends strictly on Qt6Core/Qt6Gui."
+    },
+    {
+      "path": "PySide6/translations/qtbase_es.qm",
+      "module": "Qt6Core/translations",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Spanish translations for built-in Qt standard dialog controls.",
+      "security_note": "Compiled translation resource only."
+    },
+    {
+      "path": "PySide6/translations/qt_es.qm",
+      "module": "Qt6Core/translations",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Spanish meta-catalog translation for built-in Qt standard dialogs.",
+      "security_note": "Compiled translation resource only."
+    },
+    {
+      "path": "shiboken6/shiboken6.abi3.dll",
+      "module": "shiboken6",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Shared shiboken6 C++ wrapper runtime library required by PySide6.",
+      "security_note": "Unmodified upstream wheel binary."
+    },
+    {
+      "path": "shiboken6/Shiboken.pyd",
+      "module": "shiboken6.Shiboken",
+      "version": "6.12.0",
+      "spdx_license": "LGPL-3.0-only",
+      "reason": "Python extension binding for shiboken6 runtime.",
+      "security_note": "Unmodified upstream wheel binary."
+    }
+  ],
+  "allowed_msvc_runtime_dlls": [
+    "concrt140.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_2.dll",
+    "msvcp140_codecvt_ids.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll"
+  ],
+  "forbidden_patterns": [
+    "Qt6Network",
+    "QtNetwork",
+    "qcertonlybackend",
+    "qopensslbackend",
+    "qschannelbackend",
+    "qnetworklistmanager",
+    "Qt6Lottie",
+    "Qt6Quick",
+    "Qt6Qml",
+    "Qt6WebEngine",
+    "Qt6WebSockets",
+    "Qt6WebChannel",
+    "Qt6Sql",
+    "Qt6Svg",
+    "Qt6Pdf",
+    "Qt6Test",
+    "Qt6DBus",
+    "Qt6OpenGL",
+    "Qt6PrintSupport",
+    "Qt6Designer",
+    "Qt6Help",
+    "Qt6Labs",
+    "Qt6Concurrent",
+    "Qt6UiTools",
+    "Qt6Xml",
+    "LicenseRef-Qt-Commercial",
+    "Project.xsd",
+    "pytest",
+    "mypy",
+    "ruff",
+    "importlinter",
+    "hypothesis",
+    "setuptools",
+    "pip"
+  ]
+}

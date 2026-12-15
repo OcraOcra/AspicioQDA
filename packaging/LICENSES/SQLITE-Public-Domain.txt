@@ -1,0 +1,15 @@
+SQLite 3.53.4 — Public Domain Dedication
+
+AspicioQDA uses the SQLite 3.53.4 library bundled with the official CPython 3.15.2
+Windows x64 distribution (sqlite3.dll and _sqlite3.pyd).
+
+Upstream copyright notice (https://www.sqlite.org/copyright.html):
+
+The author disclaims copyright to the SQLite source code. In place of a legal
+notice, here is a blessing:
+
+    May you do good and not evil.
+    May you find forgiveness for yourself and forgive others.
+    May you share freely, never taking more than you give.
+
+SPDX-License-Identifier: LicenseRef-Public-Domain / blessing

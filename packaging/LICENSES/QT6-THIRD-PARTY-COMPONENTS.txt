@@ -1,0 +1,42 @@
+Third-Party Components Embedded in Qt 6.12.0 / PySide6-Essentials 6.12.0 Binaries
+
+Per Qt's third-party attributions and docs/roadmap/LGPL_COMPLIANCE_CHECKLIST.md §2,
+the dynamically linked Qt 6.12.0 libraries shipped in _internal\PySide6\
+(Qt6Core.dll, Qt6Gui.dll, Qt6Widgets.dll, and the allowlisted Windows plugins
+qwindows.dll, qmodernwindowsstyle.dll, qico.dll, qgif.dll, qjpeg.dll) include
+third-party components whose notices are reproduced below:
+
+1. The FreeType Project (FreeType License, FTL)
+   Portions of this software are copyright (C) The FreeType Project
+   (https://www.freetype.org/). All rights reserved.
+
+2. Independent JPEG Group / libjpeg-turbo (IJG / BSD-3-Clause / Zlib)
+   The imageformats/qjpeg.dll plugin is based in part on the work of the
+   Independent JPEG Group (libjpeg-turbo).
+
+3. libpng (libpng-2.0) and zlib (Zlib)
+   Used by Qt6Core.dll / Qt6Gui.dll for DEFLATE compression and PNG image
+   support. Copyright (C) Jean-loup Gailly and Mark Adler (zlib) and the PNG
+   Development Group / Glenn Randers-Pehrson / Cosmin Truta (libpng).
+
+4. HarfBuzz (MIT)
+   Used by Qt6Gui.dll for OpenType text shaping.
+
+5. PCRE2 (BSD-3-Clause)
+   Used by Qt6Core.dll for regular expression support.
+
+6. double-conversion (BSD-3-Clause)
+   Used by Qt6Core.dll for binary-decimal conversion routines.
+
+7. Unicode Character Database (Unicode-3.0 / Unicode-DFS-2016)
+   Copyright (C) Unicode, Inc. Used by Qt6Core.dll and Qt6Gui.dll for Unicode
+   character properties and bidirectional/text layout tables.
+
+8. Microsoft Visual C++ Redistributable Runtime (Windows x64)
+   Bundled MSVC C/C++ runtime DLLs (vcruntime140*.dll, msvcp140*.dll,
+   concrt140.dll) originate from the official PSF CPython 3.15.2 / PySide6
+   6.12.0 Windows runtime distribution.
+
+Upstream Qt 6.12.0 and PySide6 6.12.0 corresponding source & attribution archive:
+- https://code.qt.io/cgit/pyside/pyside-setup.git/
+- https://download.qt.io/official_releases/qt/6.12/6.12.0/

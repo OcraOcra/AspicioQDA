@@ -258,6 +258,7 @@ from aspicioqda.ui.filter_dialog import (
 )
 from aspicioqda.ui.group_dialogs import GroupFormDialog, GroupMembersDialog
 from aspicioqda.ui.layout_utils import fit_dialog_to_screen, scaled_px
+from aspicioqda.ui.licenses_dialog import LicensesDialog
 from aspicioqda.ui.memo_dialogs import (
     MemoLinkDialog,
     QuotationCommentDialog,
@@ -1221,6 +1222,8 @@ class MainWindow(QMainWindow):
         self._comparison_context_dialog: ContextDialog | None = None
         #: Stage A12.3: modal read-only REFI-QDA export report dialog tracked for clean project-close dismissal.
         self._refi_report_dialog: RefiExportReportDialog | None = None
+        #: Stage A14.2: modal read-only About / Third-Party Licenses dialog tracked for clean shutdown dismissal.
+        self._licenses_dialog: LicensesDialog | None = None
         #: Stage A13.2: keep references to Qt 6.12 styleHints/accessibilityHints to prevent shiboken6 lifetime crash.
         self._style_hints: QStyleHints | None = None
         self._accessibility_hints: QAccessibilityHints | None = None
@@ -1659,6 +1662,7 @@ class MainWindow(QMainWindow):
 
         for bar in (toolbar, codebook, groups_bar, memos_bar):
             self._label_toolbar_overflow(bar)
+        self.action_licenses = self._plain_action(messages.ACTION_LICENSES, self.open_licenses_dialog)
         self._build_menu_bar()
         with contextlib.suppress(RuntimeError, AttributeError):
             hints = QGuiApplication.styleHints()
@@ -1739,6 +1743,10 @@ class MainWindow(QMainWindow):
         self.menu_file.addSeparator()
         self.menu_file.addAction(self.action_filter_documents)
         self.menu_file.addAction(self.action_clear_filter)
+        self.menu_file.addSeparator()
+        self.menu_about = self.menu_file.addMenu(messages.MENU_ABOUT)
+        self.menu_about.setObjectName("menuAbout")
+        self.menu_about.addAction(self.action_licenses)
 
         self.menu_quotations = menu_bar.addMenu(messages.MENU_QUOTATIONS)
         self.menu_quotations.setObjectName("menuQuotations")
@@ -2022,6 +2030,8 @@ class MainWindow(QMainWindow):
         self.action_export_all_memos.setEnabled(free and is_open)
         self.action_export_refi_qda.setEnabled(free and is_open)
         self.export_menu_button.setEnabled(readable)
+        if hasattr(self, "action_licenses"):
+            self.action_licenses.setEnabled(not self._closing)
         # Stage A10.3: full-corpus search tab
         self.action_show_search.setEnabled(not self._closing)
         self.search_menu_button.setEnabled(not self._closing)
@@ -5079,6 +5089,33 @@ class MainWindow(QMainWindow):
             with contextlib.suppress(RuntimeError):
                 child.dismiss()
 
+    def open_licenses_dialog(self) -> None:
+        """Show the modal read-only About / Third-Party Licenses dialog (Stage A14.2)."""
+        if self._closing or self._licenses_dialog is not None:
+            return
+
+        def show_dialog() -> None:
+            dialog = LicensesDialog(self)
+            self._licenses_dialog = dialog
+            try:
+                dialog.exec()
+            finally:
+                if self._licenses_dialog is dialog:
+                    self._licenses_dialog = None
+                dialog.deleteLater()
+
+        self._run_modal_prompt(show_dialog, require_project=False)
+
+    def _dismiss_licenses_dialog(self) -> None:
+        dialog = self._licenses_dialog
+        if dialog is not None:
+            self._licenses_dialog = None
+            with contextlib.suppress(RuntimeError):
+                dialog.dismiss()
+        for child in self.findChildren(LicensesDialog):
+            with contextlib.suppress(RuntimeError):
+                child.dismiss()
+
     def _refi_export_failed(self, error: ErrorInfo) -> None:
         self._show(
             "error" if error.category == "internal" or error.integrity else "refusal",
@@ -6551,6 +6588,7 @@ class MainWindow(QMainWindow):
         self._dismiss_memo_evidence_dialog()
         self._dismiss_comparison_context_dialog()
         self._dismiss_refi_report_dialog()
+        self._dismiss_licenses_dialog()
         if not self._closing:
             self._closing = True  # from now on nothing new is submitted
             if self._accessibility_hints is not None:

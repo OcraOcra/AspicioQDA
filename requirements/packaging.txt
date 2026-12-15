@@ -1,0 +1,27 @@
+# Windows packaging build closure for CPython 3.15 / Windows x64 (never shipped with the application).
+# Authorized by owner decision D2=A (2026-12-14) for isolated .venv-build packaging only;
+# never included in pyproject.toml [project].dependencies, requirements/runtime.txt, or requirements/dev.txt.
+# Install offline from a verified wheel cache:
+#   .venv-build\Scripts\python.exe -I -m pip install --require-hashes --only-binary=:all: --no-index --find-links <wheel-dir> -r requirements\packaging.txt
+
+# via pyinstaller (BSD-2-Clause / PSF-2.0 / Apache-2.0)
+altgraph==0.17.5 \
+    --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
+# via pyinstaller (Apache-2.0 OR BSD-2-Clause)
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+# via pyinstaller (MIT)
+pefile==2024.8.26 \
+    --hash=sha256:76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f
+# requested (GPL-2.0-or-later WITH Bootloader-exception)
+pyinstaller==6.22.3 \
+    --hash=sha256:500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b
+# via pyinstaller (GPL-2.0-or-later OR Apache-2.0)
+pyinstaller-hooks-contrib==2026.11 \
+    --hash=sha256:20709535dc4e30d19b1767097ce622f40e12c3112b88d084a1289d01f1183f1b
+# via pyinstaller (BSD-3-Clause)
+pywin32-ctypes==0.2.3 \
+    --hash=sha256:8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8
+# via pyinstaller (MIT)
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2

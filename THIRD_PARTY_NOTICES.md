@@ -47,7 +47,7 @@ In accordance with LGPL-3.0 obligations (`docs/roadmap/LGPL_COMPLIANCE_CHECKLIST
   - Upstream `PySide6-Essentials` wheels contain modules licensed solely under `GPL-3.0-only` (such as `Qt6Lottie*`, `Qt6QuickTimeline*`, `Qt6QmlCompiler*`, Quick 3D, Virtual Keyboard, and Graphs). Those GPL-only Qt libraries are **never** imported by AspicioQDA and must **never** be bundled into distribution packages (`A14.2` release allowlist gate).
 - **Third-party libraries embedded inside Qt 6.12.0 binaries (`LGPL_COMPLIANCE_CHECKLIST.md` §2):**
   - Qt 6 binaries incorporate third-party components including FreeType (*Portions of this software are copyright The FreeType Project, `www.freetype.org`*, FreeType License), libjpeg-turbo / Independent JPEG Group (IJG acknowledgement), libpng, libtiff, libwebp, HarfBuzz, zlib, PCRE2, double-conversion, and Unicode Character Database data, alongside Microsoft Visual C++ Redistributable runtime components on Windows.
-  - Generation of the exact per-file artifact inventory (`dist-inventory.json`), extraction of exact Qt `6.12.0` SBOM third-party license texts into the package `LICENSES/` directory, and verification of MSVC runtime redistribution terms are scheduled in **`A14.2`** when the Windows `0.1.0` `onedir` bundle is built.
+  - In `A14.2`, the Windows `0.1.0` `onedir` build (`tools/build_windows.py`, `packaging/aspicioqda.spec`, `packaging/qt_allowlist.json`) generates the exact per-file inventory (`dist/dist-inventory.json`), bundles `LICENSES/` (`GPL-3.0-or-later.txt`, `LGPL-3.0-only.txt`, `PSF-2.0.txt`, `REGEX-Apache-2.0-CNRI.txt`, `SQLITE-Public-Domain.txt`, `QT6-THIRD-PARTY-COMPONENTS.txt`), and enforces the Qt allowlist (zero `Qt6Network.dll`, zero TLS/network plugins, zero GPL-only Qt libraries, and zero `LicenseRef-Qt-Commercial.txt` in `dist/AspicioQDA/`). PyInstaller retains CPython's transitive stdlib extensions (`_socket.pyd`, `_ssl.pyd`, `libssl-3.dll`) inside `_internal/`, while `aspicioqda` itself contains zero imports of `socket`, `ssl`, `urllib`, or `http` (enforced by `import-linter`) and opens zero TCP/UDP sockets at runtime.
 - **Corresponding source availability (`LGPL_COMPLIANCE_CHECKLIST.md` §4):**
   - Upstream source repositories for exact versions `Qt 6.12.0`, `PySide6-Essentials 6.12.0`, and `shiboken6 6.12.0` are <https://code.qt.io/cgit/pyside/pyside-setup.git/> and <https://download.qt.io/official_releases/qt/6.12/6.12.0/>.
   - Before any public binary distribution of AspicioQDA, a project-operated SHA-256-verified mirror of the exact Qt `6.12.0` and PySide6/shiboken6 `6.12.0` source archives and/or a written offer valid for at least three years must be published and linked from the distribution package and `Acerca de -> Licencias`.
@@ -104,7 +104,7 @@ Per `docs/decisions/ADR-001-stack.md` and `docs/roadmap/LGPL_COMPLIANCE_CHECKLIS
 - **Qt / Binding Versions:** `Qt 6.12.0`, `PySide6-Essentials 6.12.0`, `shiboken6 6.12.0`
 - **Installation Paths (`onedir`):**
   - `<install-dir>\_internal\PySide6\` (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `PySide6` `.pyd` bindings, and `plugins\platforms\`, `plugins\styles\`, `plugins\imageformats\`)
-  - `<install-dir>\_internal\shiboken6\` (`shiboken6.dll` / `shiboken6.abi3.dll` and Python bindings)
+  - `<install-dir>\_internal\shiboken6\` (`shiboken6.abi3.dll` and `Shiboken.pyd`)
 
 ### Replacement Procedure
 
@@ -114,21 +114,21 @@ Per `docs/decisions/ADR-001-stack.md` and `docs/roadmap/LGPL_COMPLIANCE_CHECKLIS
 4. **Replace the dynamic libraries** (e.g., `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, Qt platform/style/imageformat plugin DLLs, or compatible `PySide6`/`shiboken6` binaries) inside `<install-dir>\_internal\PySide6\` and `<install-dir>\_internal\shiboken6\`, preserving the exact directory structure and filenames.
 5. **Launch `AspicioQDA.exe`** and verify that the application starts, displays the Spanish user interface, opens a synthetic project, and renders documents normally.
 
-AspicioQDA applies no integrity check or executable signature enforcement that prevents launching with user-replaced Qt6, PySide6, or shiboken6 shared libraries. Standalone `REPLACING_QT.md` inside the release folder and the automated DLL-replacement test on the built `onedir` artifact are scheduled in **`A14.2`**.
+AspicioQDA applies no integrity check or executable signature enforcement that prevents launching with user-replaced Qt6, PySide6, or shiboken6 shared libraries. Standalone `REPLACING_QT.md` sits inside `<install-dir>` (and inside the `Acerca de -> Licencias…` dialog), and replacement of `Qt6Core.dll`, `Qt6Gui.dll`, and `Qt6Widgets.dll` from the SHA-256-verified `PySide6-Essentials==6.12.0` wheel is verified in `A14.2`.
 
 ---
 
 ## 4. `LGPL_COMPLIANCE_CHECKLIST.md` §5 Release-Verification Status
 
-`A14.1` prepares repository license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`) and audits runtime `.dist-info` metadata locally. **No public binary distribution is permitted until all §5 release-verification items below are completed, verified on the release candidate, and recorded.**
+`A14.1` and `A14.2` prepare repository license files, the `Acerca de -> Licencias` dialog, and the local Windows `0.1.0` `onedir` release candidate (`dist/AspicioQDA-0.1.0-win64.zip`). **No public binary distribution is permitted until ALL §5 release-verification items below (including §5.6–§5.9) are completed, verified, and signed off.**
 
-| §5 Item | Requirement (`LGPL_COMPLIANCE_CHECKLIST.md`) | Status at `A14.1` | Scheduled Stage / Gate |
+| §5 Item | Requirement (`LGPL_COMPLIANCE_CHECKLIST.md`) | Status at `A14.2` | Scheduled Stage / Gate |
 |---|---|---|---|
-| **5.1** | Per-file release inventory (`dist-inventory.json`) generated from release candidate artifacts | **Pending** | **`A14.2`** (`AspicioQDA-0.1.0-win64.zip` build) |
-| **5.2** | Versioned Qt module allowlist check passed (zero GPL-only or unreviewed Qt modules) | **Pending** | **`A14.2`** |
-| **5.3** | Independent offline operation & socket/endpoint capture verified on release candidate | **Pending** | **`A14.2`** |
-| **5.4** | `LICENSES/`, `THIRD_PARTY_NOTICES`, `Acerca de -> Licencias` UI screen, and `REPLACING_QT.md` present and matching inventory | **Partial** (`LICENSE` & `THIRD_PARTY_NOTICES.md` created in `A14.1`; `Acerca de -> Licencias`, `LICENSES/`, `REPLACING_QT.md` pending) | **`A14.2`** |
-| **5.5** | Qt/PySide6 DLL replacement test passed on release candidate `onedir` artifact | **Pending** | **`A14.2`** |
+| **5.1** | Per-file release inventory (`dist-inventory.json`) generated from release candidate artifacts | **Verified locally** (`dist/dist-inventory.json`, 59 files, 0 unknown) | Completed in `A14.2`; re-verify per release tag |
+| **5.2** | Versioned Qt module allowlist check passed (zero GPL-only or unreviewed Qt modules) | **Verified locally** (`packaging/qt_allowlist.json` `0.1.0-1`; 0 forbidden DLLs) | Completed in `A14.2` |
+| **5.3** | Independent offline operation & socket/endpoint capture verified on release candidate | **Verified locally** (`S5`: 0 `Qt6Network`/TLS DLLs, 0 TCP/UDP sockets on live `.exe`; CPython stdlib `_socket`/`_ssl` inventoried as unused by `aspicioqda`) | Optional firewall-deny capture before public upload |
+| **5.4** | `LICENSES/`, `THIRD_PARTY_NOTICES`, `Acerca de -> Licencias` UI screen, and `REPLACING_QT.md` present and matching inventory | **Verified locally** (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `REPLACING_QT.md`, `LICENSES/*`, and `Archivo -> Acerca de -> Licencias`) | Completed in `A14.2` |
+| **5.5** | Qt/PySide6 DLL replacement test passed on release candidate `onedir` artifact | **Verified locally** (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll` replaced from SHA-256-verified wheel; relaunch & clean exit 0) | Completed in `A14.2` |
 | **5.6** | Corresponding Qt/PySide6 source mirror / 3-year written offer live and SHA-256-verified | **Pending** | Pre-distribution release gate |
 | **5.7** | Installer/archive and repository/website texts reviewed for zero extra restrictions | **Pending** | Pre-distribution release gate |
 | **5.8** | Legal review closed by a qualified person | **Pending** | Pre-distribution / institutional gate |
