@@ -304,11 +304,15 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
     # a document's values are added, replaced or cleared in one batch; they touch only the two attribute tables.
     # Stage A8.2 adds analytic memos and links (schema v3: memo title/body updates, memo deletion cascading its links,
     # single-link unlinking) and narrow quotation comment editing (comment, modified_at, modified_by only).
-    # Nothing changes or removes a revision, document (apart from insert_document's own undo), quotation anchor/snapshot
-    # or quotation row.
+    # Tier A A5/A6 adds the explicit structural deletion commands: delete_code re-parents direct children and removes
+    # only its codings/memo links; delete_quotation unlinks memo links and lets its codings cascade; delete_document
+    # removes only the confirmed document's rows. They never change a revision's bytes/text in place.
     changing = {name for name in names if re.match(r"(update|delete|remove|set|replace|edit)_", name)}
     assert changing == {
         "delete_coding",
+        "delete_code",
+        "delete_quotation",
+        "delete_document",
         "update_code",
         "update_document_group",
         "delete_document_group",
@@ -323,8 +327,12 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
     }
     source = inspect.getsource(repo)
     assert not re.search(r"\bREPLACE\b|INSERT OR", source)
-    # update_quotation_comment, update_code, update_document_group, update_attribute, replaced value, update_memo
-    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE"] * 6
+    # update_quotation_comment, update_code, update_document_group, update_attribute, replaced value, update_memo and
+    # delete_code's direct-child re-parenting (only parent_id, modified_at, modified_by)
+    assert re.findall(r"\bUPDATE\b", source) == ["UPDATE"] * 7
+    assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.delete_code)) == [
+        ("code", "parent_id = ?, modified_at = ?, modified_by = ? WHERE parent_id = ?")
+    ]  # never the id, name, color, description, is_codable or creation metadata
     assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_quotation_comment)) == [
         ("quotation", "comment = ?, modified_at = ?, modified_by = ? WHERE id = ? AND modified_at = ?")
     ]  # never the id, document_id, revision, anchor, snapshot or creation metadata
@@ -343,14 +351,26 @@ def test_revisions_cannot_be_changed_through_the_repository() -> None:
     assert re.findall(r"\bUPDATE (\w+) SET ([^\"]*)\"", inspect.getsource(repo.update_memo)) == [
         ("memo", "title = ?, body = ?, modified_at = ?, modified_by = ? WHERE id = ? AND modified_at = ?")
     ]  # never the id or the creation metadata
-    # fixed memo_link delete SQL (3 target kinds), insert_document's own undo, delete_coding's single row, the two
-    # group tables, the two attribute tables and delete_memo
+    # fixed memo_link delete SQL (3 target kinds), insert_document's own undo, the A5/A6 structural deletes, the
+    # delete_coding single row, the two group tables, the two attribute tables and delete_memo
     assert re.findall(r"DELETE FROM (\w+)", source) == [
         "memo_link",
         "memo_link",
         "memo_link",
         "document",
+        "memo_link",
         "coding",
+        "quotation",
+        "document_attribute_value",
+        "document_group_member",
+        "source_revision",
+        "document",
+        "memo_link",
+        "quotation",
+        "coding",
+        "memo_link",
+        "coding",
+        "code",
         "document_group",
         "document_group_member",
         "attribute",

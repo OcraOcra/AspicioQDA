@@ -697,9 +697,14 @@ def test_document_quotations_context_menu_has_remove_coding_and_other_menus_unto
     assert window.action_remove_coding in window.document_quotations.actions()
     assert window.action_quotation_comment in window.document_quotations.actions()
     assert window.action_quotation_memos in window.document_quotations.actions()
-    assert window.documents.actions() == [window.action_filter_documents, window.action_clear_filter]
+    assert window.documents.actions() == [
+        window.action_filter_documents,
+        window.action_clear_filter,
+        window.action_delete_document,
+    ]
     assert window.coded_quotations.actions() == [
         window.action_view_context,
+        window.action_delete_quotation,
         window.action_filter_retrieval,
         window.action_clear_retrieval_filter,
         window.action_retrieval_details,

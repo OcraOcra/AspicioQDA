@@ -155,7 +155,7 @@ def test_the_navigator_has_one_small_filter_button_with_a_menu_and_a_fixed_heigh
     assert menu.actions() == [w.action_filter_documents, w.action_clear_filter]
     assert [a.text() for a in menu.actions()] == [messages.FILTER_DOCUMENTS, messages.CLEAR_FILTERS]
     assert w.documents.contextMenuPolicy() == Qt.ContextMenuPolicy.ActionsContextMenu
-    assert w.documents.actions() == [w.action_filter_documents, w.action_clear_filter]
+    assert w.documents.actions() == [w.action_filter_documents, w.action_clear_filter, w.action_delete_document]
     assert isinstance(w.filter_summary, ElidedLabel)
     assert w.filter_summary.minimumHeight() == w.filter_summary.maximumHeight()  # a fixed height
     assert w.filter_button.focusPolicy() != Qt.FocusPolicy.NoFocus and w.filter_button.accessibleName()

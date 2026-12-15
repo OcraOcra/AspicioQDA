@@ -188,9 +188,15 @@ from aspicioqda.app.attributes import (
 )
 from aspicioqda.app.commands import (
     CodeChange,
+    CodeDeletion,
+    CodeDeletionImpact,
     CodingRemoval,
+    DocumentDeletion,
+    DocumentDeletionImpact,
     ImportReport,
     QuotationCommentChange,
+    QuotationDeletion,
+    QuotationDeletionImpact,
     QuotationReport,
 )
 from aspicioqda.app.comparative import ComparativeRetrieval
@@ -245,6 +251,13 @@ from aspicioqda.text.search import fold_query_text
 from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.backup_dialog import BackupSelectionDialog
+from aspicioqda.ui.code_picker import (
+    CodePick,
+    CodePickerDialog,
+    ExistingCodePick,
+    NewCodePick,
+    code_picker_name_is_blank,
+)
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
 from aspicioqda.ui.comparison_dialog import ComparisonDialog
 from aspicioqda.ui.comparison_panel import ComparisonPanel
@@ -283,8 +296,11 @@ from aspicioqda.ui.worker import (
     CreateProject,
     CreateQuotation,
     DeleteAttribute,
+    DeleteCode,
+    DeleteDocument,
     DeleteGroup,
     DeleteMemo,
+    DeleteQuotation,
     DocumentLoaded,
     EditAttribute,
     EditCode,
@@ -304,11 +320,13 @@ from aspicioqda.ui.worker import (
     LoadAttributes,
     LoadAuthors,
     LoadBackups,
+    LoadCodeDeletionImpact,
     LoadCodeRetrieval,
     LoadCodes,
     LoadComparativeRetrieval,
     LoadDocument,
     LoadDocumentAttributes,
+    LoadDocumentDeletionImpact,
     LoadDocuments,
     LoadFilteredCodeRetrieval,
     LoadFilteredDocuments,
@@ -319,6 +337,7 @@ from aspicioqda.ui.worker import (
     LoadMemos,
     LoadMemosForTarget,
     LoadQuotationContext,
+    LoadQuotationDeletionImpact,
     LoadQuotations,
     LoadRetrievalFilterOptions,
     LoadSearchResults,
@@ -367,6 +386,9 @@ CHANGES: Final = (
     MoveCode,
     ApplyCode,
     RemoveCoding,
+    DeleteCode,
+    DeleteQuotation,
+    DeleteDocument,
     AddAuthor,
     SelectAuthor,
     ExportResults,
@@ -646,6 +668,16 @@ class Prompts(Protocol):
 
     def confirm_removal(self, parent: QWidget, text: str) -> bool:
         """The explicit confirmation before a coding is removed; ``False`` cancels (nothing changes)."""
+        ...
+
+    def confirm_deletion_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        """The explicit confirmation before deleting a code, quotation, document or memo; ``False`` cancels."""
+        ...
+
+    def choose_code(
+        self, parent: QWidget, nodes: tuple[CodeNode, ...], recent_ids: tuple[CodeId, ...]
+    ) -> CodePick | None:
+        """The Ctrl+K type-ahead code picker (existing code or a new name), or ``None`` to cancel."""
         ...
 
     def edit_code(
@@ -938,6 +970,15 @@ class QtPrompts:
         box.exec()
         return box.clickedButton() is remove
 
+    def confirm_deletion_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        return self.confirm_group_action(parent, title, text, accept_label)
+
+    def choose_code(
+        self, parent: QWidget, nodes: tuple[CodeNode, ...], recent_ids: tuple[CodeId, ...]
+    ) -> CodePick | None:
+        dialog = CodePickerDialog(parent, nodes, recent_ids)
+        return dialog.pick() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
     def edit_code(
         self, parent: QWidget, name: str, description: str, color: str | None
     ) -> tuple[str, str, str | None] | None:
@@ -1141,6 +1182,8 @@ class MainWindow(QMainWindow):
         self._document_request: int | None = None
         self._quotations: dict[str, QuotationView] = {}
         self._acting_author: AuthorId | None = None
+        #: Session-only recency order for the Ctrl+K code picker (newest first; reset when a project closes).
+        self._recent_code_ids: list[CodeId] = []
         #: The coded quotations listed for the selected code, by quotation id (Stage 5.7).
         self._coded: dict[str, QuotationView] = {}
         #: The codings that matched for each listed quotation (Stage 6b).
@@ -1567,6 +1610,7 @@ class MainWindow(QMainWindow):
         self.action_show_memos.setToolTip(messages.SHOW_MEMOS_TIP)
         self.addAction(self.action_show_memos)
         self.action_new_memo = self._plain_action(messages.MEMO_NEW, self.new_memo)
+        self.action_delete_memo = self._plain_action(messages.MEMO_DELETE, self.delete_memo)
         self.action_document_memos = self._plain_action(messages.DOCUMENT_MEMOS, self.open_document_memos)
         self.action_code_memos = self._plain_action(messages.CODE_MEMOS, self.open_code_memos)
         self.action_quotation_memos = self._plain_action(messages.QUOTATION_MEMOS, self.open_quotation_memos)
@@ -1578,6 +1622,7 @@ class MainWindow(QMainWindow):
         self.memos_menu.setObjectName("memosMenu")
         self.memos_menu.addAction(self.action_show_memos)
         self.memos_menu.addAction(self.action_new_memo)
+        self.memos_menu.addAction(self.action_delete_memo)
         self.memos_menu.addSeparator()
         self.memos_menu.addAction(self.action_document_memos)
         self.memos_menu.addAction(self.action_code_memos)
@@ -1703,6 +1748,18 @@ class MainWindow(QMainWindow):
             self._label_toolbar_overflow(bar)
         self.action_licenses = self._plain_action(messages.ACTION_LICENSES, self.open_licenses_dialog)
         self.action_restore_backup = self._plain_action(messages.ACTION_RESTORE_BACKUP, self.restore_backup)
+        self.action_delete_code = self._plain_action(messages.DELETE_CODE, self.delete_code)
+        self.action_delete_quotation = self._plain_action(messages.DELETE_QUOTATION, self.delete_quotation)
+        self.action_delete_document = self._plain_action(messages.DELETE_DOCUMENT, self.delete_document)
+        self.codes.addAction(self.action_delete_code)
+        self.document_quotations.addAction(self.action_delete_quotation)
+        self.action_quote.setToolTip(messages.CREATE_QUOTATION_SHORTCUT_TIP)
+        self._shortcut_create_quotation = QShortcut(QKeySequence("Ctrl+Q"), self.text_view)
+        self._shortcut_create_quotation.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._shortcut_create_quotation.activated.connect(self.create_quotation)
+        self._shortcut_code_picker = QShortcut(QKeySequence("Ctrl+K"), self.text_view)
+        self._shortcut_code_picker.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._shortcut_code_picker.activated.connect(self.code_selected_passage)
         self._build_menu_bar()
         with contextlib.suppress(RuntimeError, AttributeError):
             hints = QGuiApplication.styleHints()
@@ -1716,6 +1773,7 @@ class MainWindow(QMainWindow):
         self.documents.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the keyboard menu key
         self.documents.addAction(self.action_filter_documents)
         self.documents.addAction(self.action_clear_filter)
+        self.documents.addAction(self.action_delete_document)
         self.coded_quotations.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)  # also the menu key
         # Stage A9.3c2b2: the context preview. Alt+Enter belongs to this list alone (a widget shortcut: it is not
         # active anywhere else); Enter and double-click keep going to the passage (``itemActivated``).
@@ -1723,6 +1781,7 @@ class MainWindow(QMainWindow):
         self.action_view_context.setShortcuts([QKeySequence("Alt+Return"), QKeySequence("Alt+Enter")])
         self.action_view_context.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.coded_quotations.addAction(self.action_view_context)
+        self.coded_quotations.addAction(self.action_delete_quotation)
         self.coded_quotations.addAction(self.action_filter_retrieval)
         self.coded_quotations.addAction(self.action_clear_retrieval_filter)
         self.coded_quotations.addAction(self.action_retrieval_details)
@@ -1781,6 +1840,7 @@ class MainWindow(QMainWindow):
         self.menu_file.addSeparator()
         self.menu_file.addAction(self.action_import)
         self.menu_file.addAction(self.action_add_author)
+        self.menu_file.addAction(self.action_delete_document)
         self.menu_file.addSeparator()
         self.menu_file.addAction(self.action_filter_documents)
         self.menu_file.addAction(self.action_clear_filter)
@@ -1798,6 +1858,7 @@ class MainWindow(QMainWindow):
         self.menu_quotations.addSeparator()
         self.menu_quotations.addAction(self.action_quotation_comment)
         self.menu_quotations.addAction(self.action_quotation_memos)
+        self.menu_quotations.addAction(self.action_delete_quotation)
         self.menu_quotations.addSeparator()
         self.menu_quotations.addAction(self.action_go_to)
 
@@ -1807,6 +1868,7 @@ class MainWindow(QMainWindow):
         self.menu_codes.addAction(self.action_new_subcode)
         self.menu_codes.addAction(self.action_edit_code)
         self.menu_codes.addAction(self.action_move_code)
+        self.menu_codes.addAction(self.action_delete_code)
         self.menu_codes.addSeparator()
         self.menu_codes.addAction(self.action_show_retrieval_tab)
         self.menu_codes.addAction(self.action_compare_code)
@@ -1829,6 +1891,7 @@ class MainWindow(QMainWindow):
         self.menu_analysis.setObjectName("menuAnalysis")
         self.menu_analysis.addAction(self.action_show_memos)
         self.menu_analysis.addAction(self.action_new_memo)
+        self.menu_analysis.addAction(self.action_delete_memo)
         self.menu_analysis.addAction(self.action_document_memos)
         self.menu_analysis.addSeparator()
         self.menu_analysis.addAction(self.action_show_search)
@@ -2015,6 +2078,11 @@ class MainWindow(QMainWindow):
             action.setEnabled(free and is_open)
         selected = self._quotations.get(self._selected_id(self.document_quotations) or "")
         self.action_remove_coding.setEnabled(free and is_open and selected is not None and bool(selected.codings))
+        self.action_delete_document.setEnabled(free and is_open and self._selected_document_id() is not None)
+        active_quotation_for_delete = self._active_quotation_view()
+        self.action_delete_quotation.setEnabled(free and is_open and active_quotation_for_delete is not None)
+        node_for_delete = self.codes.current_node()
+        self.action_delete_code.setEnabled(free and is_open and node_for_delete is not None)
         self.action_go_to.setEnabled(
             not self._closing and is_open and self._selected_id(self.coded_quotations) is not None
         )  # a read: allowed while a change is pending
@@ -2065,6 +2133,9 @@ class MainWindow(QMainWindow):
         active_quotation = self._active_quotation_view()
         self.action_quotation_memos.setEnabled(readable and active_quotation is not None)
         self.action_quotation_comment.setEnabled(free and is_open and active_quotation is not None)
+        self.action_delete_memo.setEnabled(
+            free and is_open and self.memos_panel.mode == "loaded" and self.memos_panel.loaded_detail is not None
+        )
         self.memos_panel.set_project_state(project_open=is_open, busy=self._closing or self.change_pending)
         self.action_export_memo.setEnabled(
             free and is_open and self.memos_panel.mode == "loaded" and self.memos_panel.loaded_detail is not None
@@ -2503,6 +2574,7 @@ class MainWindow(QMainWindow):
         self._document_request = None
         self._quotations = {}
         self._acting_author = None
+        self._recent_code_ids = []
         self._coded = {}
         self._coded_matches = {}
         self._retrieval_seq += 1  # replies still on their way belong to the closed project
@@ -3044,11 +3116,19 @@ class MainWindow(QMainWindow):
             )
 
     def _chained_code_applied(self, report: QuotationReport, code_id: CodeId) -> None:
+        self._touch_recent_code(code_id)
         if report.splits_cluster:
             self._show("warning", f"{self._saved_text(report)} {messages.CODE_APPLIED}")
         else:
             self._show("info", messages.QUOTATION_SAVED_AND_CODED)
         self._refresh_codings(report.document_id, report.quotation_id)
+
+    def _touch_recent_code(self, code_id: CodeId) -> None:
+        """Record a code as most recently applied for the session-only Ctrl+K picker order."""
+        with contextlib.suppress(ValueError):
+            self._recent_code_ids.remove(code_id)
+        self._recent_code_ids.insert(0, code_id)
+        del self._recent_code_ids[12:]
 
     def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
         """After a coding change: the codes shown on the document's quotations and the coded-quotation results."""
@@ -4853,13 +4933,397 @@ class MainWindow(QMainWindow):
             self._show("refusal", messages.SELECTION["no_quotation"])
             return
         quotation_id, document_id = view.quotation_id, view.document_id
+        code_id = code.code_id
         self._submit(
-            ApplyCode(quotation_id, code.code_id), lambda _value: self._code_applied(document_id, quotation_id)
+            ApplyCode(quotation_id, code_id),
+            lambda _value: self._code_applied(document_id, quotation_id, code_id),
         )
 
-    def _code_applied(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
+    def _code_applied(self, document_id: DocumentId, quotation_id: QuotationId, code_id: CodeId | None = None) -> None:
+        if code_id is not None:
+            self._touch_recent_code(code_id)
         self._show("info", messages.CODE_APPLIED)
         self._refresh_codings(document_id, quotation_id)
+
+    # --- Ctrl+K code picker and Ctrl+Q quotation shortcut (Tier A A5/A6) --------------------------------------------
+
+    def code_selected_passage(self) -> None:
+        """Ctrl+K: pick an existing code or create a new one and code a quotation from the document selection."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        selected = self._selected_anchor()
+        if selected is None:
+            return
+        document_id, anchor = selected
+        generation = self._generation
+        invoker = QApplication.focusWidget() or self.text_view
+        nodes = self._code_nodes_snapshot()
+        recent = tuple(self._recent_code_ids)
+        pick = self._run_modal_prompt(lambda: self.prompts.choose_code(self, nodes, recent), invoker=invoker)
+        if pick is None or self._closing or not self._project_open or generation != self._generation:
+            return
+        if not self._may_start_change():
+            return
+        selected_again = self._selected_anchor()
+        if selected_again is None:
+            return
+        if selected_again != selected:
+            self._show("refusal", messages.SELECTION["stale_binding"])
+            return
+        if isinstance(pick, ExistingCodePick):
+            node = self.codes.node(pick.code_id)
+            if node is None or not node.is_codable:
+                self._show("refusal", messages.NOT_CODABLE)
+                return
+            code_id = pick.code_id
+            self._submit(CreateQuotation(document_id, anchor), lambda value: self._quotation_created(value, code_id))
+            return
+        if isinstance(pick, NewCodePick):
+            if code_picker_name_is_blank(pick.name):
+                self._show("refusal", messages.CODE_PICKER_WHITESPACE_NAME)
+                return
+            self._submit(
+                CreateQuotation(document_id, anchor),
+                lambda value: self._quotation_created_for_new_code(value, pick.name),
+            )
+
+    def _quotation_created_for_new_code(self, value: object, name: str) -> None:
+        assert isinstance(value, QuotationReport)
+        self._show("warning" if value.splits_cluster else "info", self._saved_text(value))
+        self._reload_quotations(value.document_id, select=value.quotation_id)
+        self._submit(
+            CreateCode(name),
+            lambda code_id: self._apply_picked_new_code(value, CodeId(str(code_id))),
+            self._picked_new_code_failed,
+        )
+
+    def _apply_picked_new_code(self, report: QuotationReport, code_id: CodeId) -> None:
+        self._touch_recent_code(code_id)
+        self._submit(
+            ApplyCode(report.quotation_id, code_id),
+            lambda _value: self._chained_code_applied(report, code_id),
+            self._chained_code_failed,
+        )
+        self._reload_codes(select=code_id)
+
+    def _picked_new_code_failed(self, error: ErrorInfo) -> None:
+        self._show("partial", messages.coding_failed_text(self._error_text(error)))
+        if self._project_open and not self._closing:
+            self._refresh_codebook()
+
+    # --- safe deletion commands (Tier A A5/A6) ----------------------------------------------------------------------
+
+    def _deletion_impact_failed(self, error: ErrorInfo, *, refresh: Callable[[], None] | None = None) -> bool:
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.deletion_error_text(error, error.reason),
+        )
+        if error.code == "REFERENCE_NOT_FOUND" and self._project_open and not self._closing and refresh is not None:
+            refresh()
+        return True
+
+    def _deletion_failed(self, error: ErrorInfo, *, refresh: Callable[[], None] | None = None) -> None:
+        self._show(
+            "error" if error.category == "internal" else "refusal",
+            messages.deletion_error_text(error, error.reason),
+        )
+        if error.code == "REFERENCE_NOT_FOUND" and self._project_open and not self._closing and refresh is not None:
+            refresh()
+
+    def _focus_deletion_fallback(self, preferred: QWidget | None, fallback: QWidget | None = None) -> None:
+        """Give focus to a deterministic visible fallback after the deleted item's widget or row is gone."""
+        if self._closing or not self._project_open:
+            return
+        for candidate in (preferred, fallback, self.text_view, self.documents):
+            if candidate is None:
+                continue
+            with contextlib.suppress(RuntimeError):
+                if (
+                    candidate.isVisible()
+                    and candidate.isEnabled()
+                    and candidate.focusPolicy() != Qt.FocusPolicy.NoFocus
+                ):
+                    candidate.setFocus(Qt.FocusReason.OtherFocusReason)
+                    return
+
+    @staticmethod
+    def _neighbor_id(widget: QListWidget, current_id: str) -> str | None:
+        items = [str(widget.item(i).data(ID_ROLE)) for i in range(widget.count())]
+        if current_id not in items:
+            return None
+        index = items.index(current_id)
+        for candidate in range(index + 1, widget.count()):
+            if not widget.item(candidate).isHidden():
+                return items[candidate]
+        for candidate in range(index - 1, -1, -1):
+            if not widget.item(candidate).isHidden():
+                return items[candidate]
+        if index + 1 < len(items):
+            return items[index + 1]
+        return items[index - 1] if index > 0 else None
+
+    def _refresh_memos_after_deletion(self) -> None:
+        if not self._project_open or self._closing:
+            return
+        if self._memos_loaded_once:
+            self._reload_memos(keep_editor=True)
+            self._refresh_open_memo_links()
+        elif self.is_memos_tab_active():
+            self._reload_memos()
+
+    def _code_fallback_after(self, code_id: CodeId) -> CodeId | None:
+        ordered = self.codes.code_ids()
+        if code_id not in ordered:
+            return None
+        node = self.codes.node(code_id)
+        if node is not None and node.parent_id is not None and self.codes.node(node.parent_id) is not None:
+            return node.parent_id
+        index = ordered.index(code_id)
+        if index + 1 < len(ordered):
+            return CodeId(ordered[index + 1])
+        return CodeId(ordered[index - 1]) if index > 0 else None
+
+    def delete_code(self) -> None:
+        """Request the exact impact of deleting the selected code, confirm it and delete it safely."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        node = self.codes.current_node()
+        if node is None:
+            self._show("refusal", messages.SELECTION["no_code"])
+            return
+        generation = self._generation
+        invoker = QApplication.focusWidget() or self.codes
+        self._submit(
+            LoadCodeDeletionImpact(node.code_id),
+            lambda value: self._code_delete_impact_loaded(value, generation, invoker),
+            lambda error: self._deletion_impact_failed(error, refresh=self._refresh_codebook),
+        )
+
+    def _code_delete_impact_loaded(self, value: object, generation: int, invoker: QWidget | None) -> bool:
+        if generation != self._generation or self._closing or not self._project_open:
+            return False
+        assert isinstance(value, CodeDeletionImpact)
+        if self.codes.current_code_id() != value.code_id:
+            return False
+        if not self._may_start_change():
+            return True
+        confirmed = self._run_modal_prompt(
+            lambda: self.prompts.confirm_deletion_action(
+                self,
+                messages.DELETE_CODE.rstrip("\u2026"),
+                messages.code_delete_confirmation(
+                    value.name,
+                    codings=value.codings,
+                    child_codes=value.child_codes,
+                    memo_links=value.memo_links,
+                ),
+                messages.DELETE_CODE_ACCEPT,
+            ),
+            invoker=invoker,
+        )
+        if not confirmed:
+            if self._project_open and not self._closing:
+                self._show("info", messages.DELETION_CANCELLED)
+            return True
+        if self._closing or not self._project_open or generation != self._generation or not self._may_start_change():
+            return True
+        fallback = self._code_fallback_after(value.code_id)
+        self._submit(
+            DeleteCode(value),
+            lambda deleted: self._code_deleted(deleted, fallback),
+            lambda error: self._deletion_failed(error, refresh=self._refresh_codebook),
+        )
+        return True
+
+    def _code_deleted(self, value: object, fallback: CodeId | None) -> None:
+        assert isinstance(value, CodeDeletion)
+        self._show(
+            "info",
+            messages.code_deleted_text(value.removed_codings, value.reparented_children, value.removed_memo_links),
+        )
+        self._reload_codes(select=fallback)
+        binding = self._binding
+        if binding is not None:
+            quotation = self._selected_id(self.document_quotations)
+            self._reload_quotations(binding.document_id, None if quotation is None else QuotationId(quotation))
+        self._refresh_memos_after_deletion()
+        self._focus_deletion_fallback(
+            self.codes if fallback is not None else None,
+            self.text_view if fallback is not None else self.documents,
+        )
+
+    def delete_quotation(self) -> None:
+        """Request the exact impact of deleting the active quotation, confirm it and delete it safely."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        view = self._active_quotation_view()
+        if view is None:
+            self._show(
+                "refusal",
+                messages.NO_CODED_QUOTATION if self.is_retrieval_tab_active() else messages.SELECTION["no_quotation"],
+            )
+            return
+        generation = self._generation
+        retrieval_active = self.is_retrieval_tab_active()
+        default_invoker = self.coded_quotations if retrieval_active else self.document_quotations
+        invoker = QApplication.focusWidget() or default_invoker
+        quotation_id = view.quotation_id
+        document_id = view.document_id
+        self._submit(
+            LoadQuotationDeletionImpact(quotation_id),
+            lambda value: self._quotation_delete_impact_loaded(
+                value, quotation_id, retrieval_active, generation, invoker
+            ),
+            lambda error: self._deletion_impact_failed(
+                error, refresh=lambda: self._refresh_codings(document_id, quotation_id)
+            ),
+        )
+
+    def _quotation_delete_impact_loaded(
+        self,
+        value: object,
+        target_id: QuotationId,
+        retrieval_active: bool,
+        generation: int,
+        invoker: QWidget | None,
+    ) -> bool:
+        if generation != self._generation or self._closing or not self._project_open:
+            return False
+        assert isinstance(value, QuotationDeletionImpact)
+        active = self._active_quotation_view()
+        if value.quotation_id != target_id or active is None or active.quotation_id != target_id:
+            return False
+        if not self._may_start_change():
+            return True
+        confirmed = self._run_modal_prompt(
+            lambda: self.prompts.confirm_deletion_action(
+                self,
+                messages.DELETE_QUOTATION.rstrip("\u2026"),
+                messages.quotation_delete_confirmation(
+                    _preview(active), codings=value.codings, memo_links=value.memo_links
+                ),
+                messages.DELETE_QUOTATION_ACCEPT,
+            ),
+            invoker=invoker,
+        )
+        if not confirmed:
+            if self._project_open and not self._closing:
+                self._show("info", messages.DELETION_CANCELLED)
+            return True
+        if self._closing or not self._project_open or generation != self._generation or not self._may_start_change():
+            return True
+        doc_fallback = self._neighbor_id(self.document_quotations, str(value.quotation_id))
+        coded_fallback = self._neighbor_id(self.coded_quotations, str(value.quotation_id))
+        self._submit(
+            DeleteQuotation(value),
+            lambda deleted: self._quotation_deleted(deleted, doc_fallback, coded_fallback, retrieval_active),
+            lambda error: self._deletion_failed(
+                error, refresh=lambda: self._refresh_codings(active.document_id, target_id)
+            ),
+        )
+        return True
+
+    def _quotation_deleted(
+        self,
+        value: object,
+        doc_fallback: str | None,
+        coded_fallback: str | None,
+        retrieval_active: bool,
+    ) -> None:
+        assert isinstance(value, QuotationDeletion)
+        self._show("info", messages.quotation_deleted_text(value.removed_codings, value.removed_memo_links))
+        binding = self._binding
+        if binding is not None and binding.document_id == value.document_id:
+            self._reload_quotations(value.document_id, None if doc_fallback is None else QuotationId(doc_fallback))
+        code = self.codes.current_code_id()
+        if code is not None:
+            self._reload_coded(CodeId(code))
+        self._comparison_codings_changed()
+        self._refresh_memos_after_deletion()
+        if retrieval_active and self.is_retrieval_tab_active():
+            retrieval_preferred = self.coded_quotations if coded_fallback is not None else self.retrieval_filter_button
+            self._focus_deletion_fallback(retrieval_preferred, self.coded_quotations)
+        else:
+            document_preferred = self.document_quotations if doc_fallback is not None else self.text_view
+            self._focus_deletion_fallback(document_preferred, self.text_view)
+
+    def delete_document(self) -> None:
+        """Request the exact impact of deleting the selected document, confirm it and delete it safely."""
+        if not self._may_start_change() or not self._project_open:
+            return
+        document_id = self._selected_document_id()
+        if document_id is None:
+            self._show("refusal", messages.SELECTION["no_document"])
+            return
+        generation = self._generation
+        invoker = QApplication.focusWidget() or self.documents
+        self._submit(
+            LoadDocumentDeletionImpact(document_id),
+            lambda value: self._document_delete_impact_loaded(value, generation, invoker),
+            lambda error: self._deletion_impact_failed(error, refresh=self._reload_documents),
+        )
+
+    def _document_delete_impact_loaded(self, value: object, generation: int, invoker: QWidget | None) -> bool:
+        if generation != self._generation or self._closing or not self._project_open:
+            return False
+        assert isinstance(value, DocumentDeletionImpact)
+        if self._selected_document_id() != value.document_id:
+            return False
+        if not self._may_start_change():
+            return True
+        confirmed = self._run_modal_prompt(
+            lambda: self.prompts.confirm_deletion_action(
+                self,
+                messages.DELETE_DOCUMENT.rstrip("\u2026"),
+                messages.document_delete_confirmation(
+                    value.name,
+                    quotations=value.quotations,
+                    codings=value.codings,
+                    memo_links=value.memo_links,
+                    group_memberships=value.group_memberships,
+                    attribute_values=value.attribute_values,
+                    revisions=value.revisions,
+                ),
+                messages.DELETE_DOCUMENT_ACCEPT,
+            ),
+            invoker=invoker,
+        )
+        if not confirmed:
+            if self._project_open and not self._closing:
+                self._show("info", messages.DELETION_CANCELLED)
+            return True
+        if self._closing or not self._project_open or generation != self._generation or not self._may_start_change():
+            return True
+        fallback = self._neighbor_id(self.documents, str(value.document_id))
+        self._submit(
+            DeleteDocument(value),
+            lambda deleted: self._document_deleted(deleted, fallback),
+            lambda error: self._deletion_failed(error, refresh=self._reload_documents),
+        )
+        return True
+
+    def _document_deleted(self, value: object, fallback: str | None) -> None:
+        assert isinstance(value, DocumentDeletion)
+        self._show(
+            "info",
+            messages.document_deleted_text(
+                value.removed_quotations,
+                value.removed_codings,
+                value.removed_memo_links,
+                value.removed_group_memberships,
+                value.removed_attribute_values,
+                value.removed_revisions,
+            ),
+        )
+        self._reload_documents(select=None if fallback is None else DocumentId(fallback))
+        if fallback is None:
+            self._document_selected(None, None)
+        self._reload_codes()
+        self._reload_groups()
+        self._reload_attributes()
+        self._retrieval_inputs_changed()
+        self._refresh_memos_after_deletion()
+        self._focus_deletion_fallback(self.documents, self.text_view)
 
     @staticmethod
     def _selected_id(widget: QListWidget) -> str | None:
@@ -5427,6 +5891,7 @@ class MainWindow(QMainWindow):
         if value.memo_id != memo_id:
             return False
         self.memos_panel.show_memo_detail(value)
+        self._update_actions()
         if after_load is not None:
             after_load()
         return True
@@ -5671,8 +6136,12 @@ class MainWindow(QMainWindow):
     def _memo_deleted(self, value: object) -> None:
         assert isinstance(value, MemoDeletion)
         self._show("info", messages.memo_deleted_text(value.removed_links))
+        had_other = self.memos_panel.memo_list.count() > 1
         self.memos_panel.clear_editor()
         self._reload_memos()
+        if self.is_memos_tab_active():
+            preferred = self.memos_panel.memo_list if had_other else self.memos_panel.new_button
+            self._focus_deletion_fallback(preferred, self.memos_panel.new_button)
 
     def link_current_memo(self) -> None:
         """Open the target selector to link an existing document, code or quotation to the current memo."""
@@ -6191,13 +6660,19 @@ class MainWindow(QMainWindow):
             self._update_actions()
 
     def _search_inputs_changed(self) -> None:
-        """Reconcile an active search scope after document/group/attribute mutations (zero work when scope is empty)."""
+        """Refresh active unfiltered results or reconcile an active search scope after metadata mutations."""
         self._search_options = None
         if not self._project_open or self._closing:
             return
-        if self._search_criteria.is_empty and not self._search_scope_dialog_wanted:
-            return
-        if not self._search_criteria.is_empty:
+        if self._search_criteria.is_empty:
+            if self._search_active_query is not None:
+                self._search_shown = None
+                self._update_actions()
+                if not self._search_scope_dialog_wanted and not self._search_scope_dialog_open:
+                    self._submit_search(self._search_active_query, self._search_criteria, offset=0, append=False)
+            if not self._search_scope_dialog_wanted:
+                return
+        else:
             self._search_shown = None
             self._update_actions()
         if not self._search_scope_dialog_open:

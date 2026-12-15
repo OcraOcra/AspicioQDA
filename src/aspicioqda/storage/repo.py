@@ -20,7 +20,9 @@ an older revision is never changed or removed by this module and is still return
 the integrity checker's job (DATA_MODEL §6, Step 3.5). In M1 a document has exactly one revision (ADR-005).
 
 The only other changes to stored rows are narrow: ``delete_coding`` removes one coding (Stage 5.7) and
-``update_code`` changes one code's name, description, colour and parent (Stage 5.8).
+``update_code`` changes one code's name, description, colour and parent (Stage 5.8). The explicit Tier A A5/A6 deletion
+commands (``delete_document``, ``delete_quotation`` and ``delete_code``) remove only the rows named by their confirmed
+impact counts and never rewrite a revision's bytes or text in place (DATA_MODEL section 4).
 """
 
 import re
@@ -490,6 +492,101 @@ def list_documents(q: Reader) -> list[Document]:
     return [_load("document", row, _document) for row in rows]
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentDeletionCounts:
+    """Rows that deleting one document removes explicitly, in cascade-audit order (DATA_MODEL section 4)."""
+
+    quotations: int
+    codings: int
+    memo_links: int
+    group_memberships: int
+    attribute_values: int
+    revisions: int
+
+
+def document_deletion_counts(q: Reader, document_id: DocumentId) -> DocumentDeletionCounts | None:
+    """The exact impact of deleting ``document_id`` (read-only), or ``None`` if the document does not exist."""
+    q = _reader(q)
+    if get_document(q, document_id) is None:
+        return None
+    quotations = int(q.query("SELECT count(*) FROM quotation WHERE document_id = ?", (document_id,))[0][0])
+    codings = int(
+        q.query(
+            "SELECT count(*) FROM coding WHERE quotation_id IN (SELECT id FROM quotation WHERE document_id = ?)",
+            (document_id,),
+        )[0][0]
+    )
+    memo_links = int(
+        q.query(
+            "SELECT count(*) FROM memo_link"
+            " WHERE document_id = ? OR quotation_id IN (SELECT id FROM quotation WHERE document_id = ?)",
+            (document_id, document_id),
+        )[0][0]
+    )
+    memberships = int(q.query("SELECT count(*) FROM document_group_member WHERE document_id = ?", (document_id,))[0][0])
+    values = int(q.query("SELECT count(*) FROM document_attribute_value WHERE document_id = ?", (document_id,))[0][0])
+    revisions = int(q.query("SELECT count(*) FROM source_revision WHERE document_id = ?", (document_id,))[0][0])
+    return DocumentDeletionCounts(quotations, codings, memo_links, memberships, values, revisions)
+
+
+def delete_document(
+    tx: WriteTransaction,
+    document_id: DocumentId,
+    *,
+    expected: DocumentDeletionCounts,
+    expected_revision_id: RevisionId,
+) -> DocumentDeletionCounts:
+    """Delete one document and exactly the rows its confirmed impact reported, in one transaction.
+
+    The document, its current revision id and the exact impact counts are re-checked inside this transaction; a
+    changed state raises ``REFERENCE_NOT_FOUND`` (``entity=document``, ``reason=changed``) and deletes nothing.
+    Memos, codes, groups, attributes and other documents are never touched: memo links are explicitly unlinked,
+    codings and quotations are deleted explicitly, then attribute values, group memberships, revisions and the
+    document itself. No row outside the confirmed document is removed.
+    """
+    tx = _writer(tx)
+    if type(expected) is not DocumentDeletionCounts or type(expected_revision_id) is not str:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    stored = get_document(tx, document_id)
+    meta = get_current_revision_meta(tx, document_id)
+    actual = document_deletion_counts(tx, document_id)
+    if stored is None or meta is None or meta[0] != expected_revision_id or actual != expected:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(document_id),
+            detail={"entity": "document", "reason": "changed"},
+        )
+    assert actual is not None
+    deleted_memo_links = tx.execute(
+        "DELETE FROM memo_link"
+        " WHERE document_id = ? OR quotation_id IN (SELECT id FROM quotation WHERE document_id = ?)",
+        (document_id, document_id),
+    )
+    deleted_codings = tx.execute(
+        "DELETE FROM coding WHERE quotation_id IN (SELECT id FROM quotation WHERE document_id = ?)",
+        (document_id,),
+    )
+    deleted_quotations = tx.execute("DELETE FROM quotation WHERE document_id = ?", (document_id,))
+    deleted_values = tx.execute("DELETE FROM document_attribute_value WHERE document_id = ?", (document_id,))
+    deleted_memberships = tx.execute("DELETE FROM document_group_member WHERE document_id = ?", (document_id,))
+    deleted_revisions = tx.execute("DELETE FROM source_revision WHERE document_id = ?", (document_id,))
+    deleted_document = tx.execute("DELETE FROM document WHERE id = ?", (document_id,))
+    if (
+        deleted_memo_links != actual.memo_links
+        or deleted_codings != actual.codings
+        or deleted_quotations != actual.quotations
+        or deleted_values != actual.attribute_values
+        or deleted_memberships != actual.group_memberships
+        or deleted_revisions != actual.revisions
+        or deleted_document != 1
+    ):  # pragma: no cover - the counts were read just above, in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "document_delete_counts"})
+    left = document_deletion_counts(tx, document_id)
+    if left is not None:  # pragma: no cover - every child row was deleted just above in this transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "document_not_deleted"})
+    return actual
+
+
 def get_revision(q: Reader, revision_id: RevisionId) -> SourceRevision | None:
     """One revision by id, current or not. Its digests and length are re-verified while loading."""
     rows = _reader(q).query(f"SELECT {_REVISION_COLUMNS} FROM source_revision WHERE id = ?", (revision_id,))
@@ -914,6 +1011,61 @@ def update_quotation_comment(
         raise InternalError(ErrorCode.INTERNAL, detail={"reason": "quotation_not_changed"})
 
 
+@dataclass(frozen=True, slots=True)
+class QuotationDeletionCounts:
+    """Rows that deleting one quotation removes or unlinks (DATA_MODEL section 4)."""
+
+    codings: int
+    memo_links: int
+
+
+def quotation_deletion_counts(q: Reader, quotation_id: QuotationId) -> QuotationDeletionCounts | None:
+    """The exact impact of deleting ``quotation_id`` (read-only), or ``None`` if the quotation does not exist."""
+    q = _reader(q)
+    if get_quotation(q, quotation_id) is None:
+        return None
+    codings = int(q.query("SELECT count(*) FROM coding WHERE quotation_id = ?", (quotation_id,))[0][0])
+    memo_links = int(q.query("SELECT count(*) FROM memo_link WHERE quotation_id = ?", (quotation_id,))[0][0])
+    return QuotationDeletionCounts(codings, memo_links)
+
+
+def delete_quotation(
+    tx: WriteTransaction,
+    quotation_id: QuotationId,
+    *,
+    expected: QuotationDeletionCounts,
+    expected_modified_at: str,
+) -> QuotationDeletionCounts:
+    """Delete one quotation, unlink its memo links and let its codings cascade, exactly as confirmed.
+
+    The quotation, its ``modified_at`` and the exact impact counts are re-checked inside this transaction; a changed
+    state raises ``REFERENCE_NOT_FOUND`` (``entity=quotation``, ``reason=changed``) and deletes nothing. The document,
+    its revisions and source bytes, memos, codes and other quotations are preserved.
+    """
+    tx = _writer(tx)
+    if type(expected) is not QuotationDeletionCounts or type(expected_modified_at) is not str:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    stored = get_quotation(tx, quotation_id)
+    actual = quotation_deletion_counts(tx, quotation_id)
+    if stored is None or stored.modified_at != expected_modified_at or actual != expected:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(quotation_id),
+            detail={"entity": "quotation", "reason": "changed"},
+        )
+    assert actual is not None
+    deleted_links = tx.execute("DELETE FROM memo_link WHERE quotation_id = ?", (quotation_id,))
+    deleted_quotation = tx.execute("DELETE FROM quotation WHERE id = ?", (quotation_id,))
+    if deleted_links != actual.memo_links or deleted_quotation != 1:  # pragma: no cover - read just above
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "quotation_delete_counts"})
+    left_codings = int(tx.query("SELECT count(*) FROM coding WHERE quotation_id = ?", (quotation_id,))[0][0])
+    if left_codings != 0:  # pragma: no cover - the foreign key cascades exactly the quotation's codings
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "coding_cascade"})
+    if get_quotation(tx, quotation_id) is not None:  # pragma: no cover - deleted just above
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "quotation_not_deleted"})
+    return actual
+
+
 # --- codes and codings ----------------------------------------------------------------------------------------------
 
 
@@ -1121,6 +1273,97 @@ def list_codings_for_quotations(
         found.extend(_load("coding", row, _coding) for row in rows)
     found.sort(key=lambda c: (c.created_at, c.id))
     return found
+
+
+@dataclass(frozen=True, slots=True)
+class CodeDeletionCounts:
+    """Rows that deleting one code removes or re-parents (DATA_MODEL section 4)."""
+
+    codings: int
+    child_codes: int
+    memo_links: int
+
+
+def code_deletion_counts(q: Reader, code_id: CodeId) -> CodeDeletionCounts | None:
+    """The exact impact of deleting ``code_id`` (read-only), or ``None`` if the code does not exist."""
+    q = _reader(q)
+    if get_code(q, code_id) is None:
+        return None
+    codings = int(q.query("SELECT count(*) FROM coding WHERE code_id = ?", (code_id,))[0][0])
+    children = int(q.query("SELECT count(*) FROM code WHERE parent_id = ?", (code_id,))[0][0])
+    memo_links = int(q.query("SELECT count(*) FROM memo_link WHERE code_id = ?", (code_id,))[0][0])
+    return CodeDeletionCounts(codings, children, memo_links)
+
+
+def check_code_deletion(
+    q: Reader, code_id: CodeId, *, expected: CodeDeletionCounts, expected_modified_at: str
+) -> tuple[Code, list[Code]]:
+    """Validate a code deletion against the caller's view (read or write transaction; raises typed errors).
+
+    Returns the stored code and its direct children. A stale or missing code raises ``REFERENCE_NOT_FOUND``
+    (``entity=code``, ``reason=changed``). Re-parenting the direct children to the deleted code's parent must not
+    create duplicate sibling names; that raises ``DUPLICATE_NAME`` (``entity=code``).
+    """
+    q = _reader(q)
+    if type(expected) is not CodeDeletionCounts or type(expected_modified_at) is not str:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    stored = get_code(q, code_id)
+    actual = code_deletion_counts(q, code_id)
+    if stored is None or stored.modified_at != expected_modified_at or actual != expected:
+        raise ValidationError(
+            ErrorCode.REFERENCE_NOT_FOUND,
+            entity_ids=_ids(code_id),
+            detail={"entity": "code", "reason": "changed"},
+        )
+    rows = q.query(f"SELECT {_CODE_COLUMNS} FROM code WHERE parent_id = ? ORDER BY created_at, id", (code_id,))
+    children = [_load("code", row, _code) for row in rows]
+    if len(children) != expected.child_codes:  # pragma: no cover - count and rows share this transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "code_delete_children"})
+    for child in children:
+        conflict = q.query(
+            "SELECT 1 FROM code WHERE parent_id IS ? AND name = ? AND id <> ?",
+            (stored.parent_id, child.name, child.id),
+        )
+        if conflict:
+            raise ValidationError(ErrorCode.DUPLICATE_NAME, entity_ids=_ids(code_id), detail={"entity": "code"})
+    return stored, children
+
+
+def delete_code(
+    tx: WriteTransaction,
+    code_id: CodeId,
+    *,
+    expected: CodeDeletionCounts,
+    expected_modified_at: str,
+    now: Timestamp,
+    author: AuthorId,
+) -> CodeDeletionCounts:
+    """Delete one code: re-parent direct children to its parent, unlink memo links, remove its codings, then the code.
+
+    The caller's view and the exact impact counts are re-checked inside this transaction (``check_code_deletion``).
+    Quotations, memos, other codes, documents and source bytes are preserved: a child code keeps its own descendants
+    and codings; quotations and memos keep existing while their link/coding rows are removed explicitly.
+    """
+    tx = _writer(tx)
+    stored, children = check_code_deletion(tx, code_id, expected=expected, expected_modified_at=expected_modified_at)
+    parse_timestamp(now, field="modified_at")
+    _require_authors(tx, author)
+    reparented = tx.execute(
+        "UPDATE code SET parent_id = ?, modified_at = ?, modified_by = ? WHERE parent_id = ?",
+        (stored.parent_id, now, author, code_id),
+    )
+    if reparented != len(children):  # pragma: no cover - checked just above in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "code_reparent_counts"})
+    deleted_links = tx.execute("DELETE FROM memo_link WHERE code_id = ?", (code_id,))
+    deleted_codings = tx.execute("DELETE FROM coding WHERE code_id = ?", (code_id,))
+    deleted_code = tx.execute("DELETE FROM code WHERE id = ?", (code_id,))
+    if (
+        deleted_links != expected.memo_links or deleted_codings != expected.codings or deleted_code != 1
+    ):  # pragma: no cover - counts were checked just above in the same transaction
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "code_delete_counts"})
+    if get_code(tx, code_id) is not None or code_deletion_counts(tx, code_id) is not None:  # pragma: no cover
+        raise InternalError(ErrorCode.INTERNAL, detail={"reason": "code_not_deleted"})
+    return expected
 
 
 # --- document groups and their members (schema v2; Stage A7.3) ------------------------------------------------------

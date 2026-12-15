@@ -237,6 +237,7 @@ def test_the_panel_offers_two_actions_in_its_own_menu_and_the_codes_toolbar_is_u
     # A9.3c2b2 put "Ver contexto de la cita" first in the list's own menu; the three actions below keep their order.
     assert w.coded_quotations.actions() == [
         w.action_view_context,
+        w.action_delete_quotation,
         w.action_filter_retrieval,
         w.action_clear_retrieval_filter,
         w.action_retrieval_details,

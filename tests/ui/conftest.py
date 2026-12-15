@@ -37,6 +37,7 @@ from aspicioqda.domain.ids import AttributeId, CodeId
 from aspicioqda.domain.retrieval_filter import RetrievalFilter
 from aspicioqda.interchange.coded_quotations import ExportFormat
 from aspicioqda.interchange.refi_export import RefiExportSummary
+from aspicioqda.ui.code_picker import CodePick
 from aspicioqda.ui.main_window import MainWindow
 from aspicioqda.ui.memo_dialogs import TargetMemoAction, UnsavedMemoChoice
 from aspicioqda.ui.refi_report_dialog import RefiExportReportDialog
@@ -145,6 +146,11 @@ class FakePrompts:
     refi_reports_shown: list[tuple[str, str, RefiExportSummary]] = field(default_factory=list)
     #: Optional callback receiving the live modal ``RefiExportReportDialog`` to test real modal Exec / Escape / close.
     refi_report_step: Callable[[RefiExportReportDialog], None] | None = None
+    #: Tier A A5/A6: deletion confirmations, Ctrl+K code picker choices and what was offered.
+    deletion_confirmations: list[bool] = field(default_factory=list)
+    deletion_confirmations_shown: list[tuple[str, str, str]] = field(default_factory=list)
+    code_picks: list[CodePick | None] = field(default_factory=list)
+    code_picker_offered: list[tuple[tuple[CodeNode, ...], tuple[CodeId, ...]]] = field(default_factory=list)
     #: Tier A1: scripted answers, recordings, and hook for backup selection and restoration confirmations.
     backup_choices: list[str | None] = field(default_factory=list)
     backup_offered: list[tuple[BackupSummary, ...]] = field(default_factory=list)
@@ -177,6 +183,16 @@ class FakePrompts:
     def confirm_removal(self, parent: QWidget, text: str) -> bool:
         self.confirmation_texts.append(text)
         return self.confirmations.pop(0) if self.confirmations else False
+
+    def confirm_deletion_action(self, parent: QWidget, title: str, text: str, accept_label: str) -> bool:
+        self.deletion_confirmations_shown.append((title, text, accept_label))
+        return self.deletion_confirmations.pop(0) if self.deletion_confirmations else False
+
+    def choose_code(
+        self, parent: QWidget, nodes: tuple[CodeNode, ...], recent_ids: tuple[CodeId, ...]
+    ) -> CodePick | None:
+        self.code_picker_offered.append((nodes, recent_ids))
+        return self.code_picks.pop(0) if self.code_picks else None
 
     def edit_code(
         self, parent: QWidget, name: str, description: str, color: str | None

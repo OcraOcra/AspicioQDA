@@ -17,6 +17,9 @@ offsets, sizes and limits, never text, names or paths. A failed command leaves n
   (ADR-004, destructive commands; Stage 5.7). The quotation and the code are kept.
 - ``edit_code`` / ``move_code``: change one code's name, description, colour or parent (Stage 5.8) after the same
   pre-change backup; ids, ``is_codable``, creation metadata and every coding are kept.
+- ``delete_document`` / ``delete_quotation`` / ``delete_code`` (Tier A A5/A6): exact impact preview queries and explicit
+  confirmation-checked deletions after the mandatory pre-destructive backup; cascade/unlink effects match DATA_MODEL
+  section 4, each in one transaction and with explicit result counts. Memos are never deleted by them.
 """
 
 from dataclasses import dataclass, replace
@@ -442,6 +445,287 @@ def remove_coding(
         repo.delete_coding(tx, coding_id, quotation_id=quotation_id, code_id=code_id)
         remaining = len(repo.list_codings(tx, quotation_id))
     return CodingRemoval(coding_id, quotation_id, code_id, remaining, backup)
+
+
+# --- safe deletion commands (Tier A A5/A6) ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentDeletionImpact:
+    """What deleting one document would remove (content-free counts shown before an explicit confirmation)."""
+
+    document_id: DocumentId
+    name: str
+    current_revision_id: RevisionId
+    quotations: int
+    codings: int
+    memo_links: int
+    group_memberships: int
+    attribute_values: int
+    revisions: int
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentDeletion:
+    """A completed document deletion: the exact removed counts and the mandatory pre-change backup."""
+
+    document_id: DocumentId
+    removed_quotations: int
+    removed_codings: int
+    removed_memo_links: int
+    removed_group_memberships: int
+    removed_attribute_values: int
+    removed_revisions: int
+    backup: BackupOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationDeletionImpact:
+    """What deleting one quotation would remove or unlink (content-free counts shown before confirmation)."""
+
+    quotation_id: QuotationId
+    document_id: DocumentId
+    modified_at: str
+    codings: int
+    memo_links: int
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationDeletion:
+    """A completed quotation deletion: codings and memo links removed, backup used; document and memos preserved."""
+
+    quotation_id: QuotationId
+    document_id: DocumentId
+    removed_codings: int
+    removed_memo_links: int
+    backup: BackupOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class CodeDeletionImpact:
+    """What deleting one code would remove, re-parent or unlink (content-free counts shown before confirmation)."""
+
+    code_id: CodeId
+    name: str
+    parent_id: CodeId | None
+    modified_at: str
+    codings: int
+    child_codes: int
+    memo_links: int
+
+
+@dataclass(frozen=True, slots=True)
+class CodeDeletion:
+    """A completed code deletion: codings and memo links removed, children re-parented, backup used."""
+
+    code_id: CodeId
+    removed_codings: int
+    reparented_children: int
+    removed_memo_links: int
+    backup: BackupOutcome
+
+
+def _canonical_deletion_id[T: str](value: T, field: str) -> T:
+    try:
+        canonical = parse_id(value) if type(value) is str else None
+    except ValueError:
+        canonical = None
+    if canonical is None or canonical != value:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": field, "reason": "id_format"})
+    return value
+
+
+def _changed(entity: str, entity_id: str) -> ValidationError:
+    return ValidationError(
+        ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(entity_id,), detail={"entity": entity, "reason": "changed"}
+    )
+
+
+def _pre_change_backup(session: ProjectSession) -> BackupOutcome:
+    try:
+        return session.ensure_pre_destructive_backup()
+    except StorageError as exc:
+        raise StorageError(exc.code, detail={"reason": "pre_change_backup"}) from None
+
+
+def document_deletion_impact(session: ProjectSession, document_id: DocumentId) -> DocumentDeletionImpact:
+    """Read-only exact impact of deleting ``document_id``; ``REFERENCE_NOT_FOUND`` if unknown."""
+    document_id = _canonical_deletion_id(document_id, "document_id")
+    store, _author = session_store(session)
+    with store.read() as read:
+        document = repo.get_document(read, document_id)
+        counts = repo.document_deletion_counts(read, document_id)
+        meta = repo.get_current_revision_meta(read, document_id)
+    if document is None or counts is None or meta is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(document_id,), detail={"entity": "document"})
+    return DocumentDeletionImpact(
+        document.id,
+        document.name,
+        meta[0],
+        counts.quotations,
+        counts.codings,
+        counts.memo_links,
+        counts.group_memberships,
+        counts.attribute_values,
+        counts.revisions,
+    )
+
+
+def delete_document(
+    session: ProjectSession, document_id: DocumentId, *, expected: DocumentDeletionImpact
+) -> DocumentDeletion:
+    """Delete one document with the exact impact the user confirmed, after the mandatory verified backup.
+
+    ``expected`` is the confirmed preview: a changed document, revision or impact count is refused
+    (``REFERENCE_NOT_FOUND``, ``entity=document``, ``reason=changed``) before any backup, and again inside the single
+    transaction. Memos, codes, groups and attributes are preserved; the document's quotations, codings, original
+    bytes/revisions, memo links, memberships and attribute values are removed explicitly as reported.
+    """
+    document_id = _canonical_deletion_id(document_id, "document_id")
+    if type(expected) is not DocumentDeletionImpact:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    store, _author = session_store(session)
+    expected_counts = repo.DocumentDeletionCounts(
+        expected.quotations,
+        expected.codings,
+        expected.memo_links,
+        expected.group_memberships,
+        expected.attribute_values,
+        expected.revisions,
+    )
+    with store.read() as read:
+        document = repo.get_document(read, document_id)
+        counts = repo.document_deletion_counts(read, document_id)
+        meta = repo.get_current_revision_meta(read, document_id)
+        if (
+            expected.document_id != document_id
+            or document is None
+            or counts is None
+            or meta is None
+            or (document.name, meta[0], counts) != (expected.name, expected.current_revision_id, expected_counts)
+        ):
+            raise _changed("document", document_id)
+    backup = _pre_change_backup(session)
+    with store.transaction() as tx:
+        removed = repo.delete_document(
+            tx, document_id, expected=expected_counts, expected_revision_id=expected.current_revision_id
+        )
+    return DocumentDeletion(
+        document_id,
+        removed.quotations,
+        removed.codings,
+        removed.memo_links,
+        removed.group_memberships,
+        removed.attribute_values,
+        removed.revisions,
+        backup,
+    )
+
+
+def quotation_deletion_impact(session: ProjectSession, quotation_id: QuotationId) -> QuotationDeletionImpact:
+    """Read-only exact impact of deleting ``quotation_id``; ``REFERENCE_NOT_FOUND`` if unknown."""
+    quotation_id = _canonical_deletion_id(quotation_id, "quotation_id")
+    store, _author = session_store(session)
+    with store.read() as read:
+        stored = repo.get_quotation(read, quotation_id)
+        counts = repo.quotation_deletion_counts(read, quotation_id)
+    if stored is None or counts is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(quotation_id,), detail={"entity": "quotation"})
+    return QuotationDeletionImpact(stored.id, stored.document_id, stored.modified_at, counts.codings, counts.memo_links)
+
+
+def delete_quotation(
+    session: ProjectSession, quotation_id: QuotationId, *, expected: QuotationDeletionImpact
+) -> QuotationDeletion:
+    """Delete one quotation after the mandatory verified backup, unlinking its memo links and removing its codings.
+
+    The confirmed view (document, modification time and exact counts) is re-checked before the backup and inside the
+    single transaction; a stale view is refused with ``REFERENCE_NOT_FOUND`` (``entity=quotation``,
+    ``reason=changed``). The document, its revision/source bytes, memos, codes and other quotations are preserved.
+    """
+    quotation_id = _canonical_deletion_id(quotation_id, "quotation_id")
+    if type(expected) is not QuotationDeletionImpact:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    store, _author = session_store(session)
+    expected_counts = repo.QuotationDeletionCounts(expected.codings, expected.memo_links)
+    with store.read() as read:
+        stored = repo.get_quotation(read, quotation_id)
+        counts = repo.quotation_deletion_counts(read, quotation_id)
+        if (
+            expected.quotation_id != quotation_id
+            or stored is None
+            or counts is None
+            or (stored.document_id, stored.modified_at, counts)
+            != (expected.document_id, expected.modified_at, expected_counts)
+        ):
+            raise _changed("quotation", quotation_id)
+    backup = _pre_change_backup(session)
+    with store.transaction() as tx:
+        removed = repo.delete_quotation(
+            tx,
+            quotation_id,
+            expected=expected_counts,
+            expected_modified_at=expected.modified_at,
+        )
+    return QuotationDeletion(quotation_id, expected.document_id, removed.codings, removed.memo_links, backup)
+
+
+def code_deletion_impact(session: ProjectSession, code_id: CodeId) -> CodeDeletionImpact:
+    """Read-only exact impact of deleting ``code_id``; ``REFERENCE_NOT_FOUND`` if unknown."""
+    code_id = _canonical_deletion_id(code_id, "code_id")
+    store, _author = session_store(session)
+    with store.read() as read:
+        stored = repo.get_code(read, code_id)
+        counts = repo.code_deletion_counts(read, code_id)
+    if stored is None or counts is None:
+        raise ValidationError(ErrorCode.REFERENCE_NOT_FOUND, entity_ids=(code_id,), detail={"entity": "code"})
+    return CodeDeletionImpact(
+        stored.id,
+        stored.name,
+        stored.parent_id,
+        stored.modified_at,
+        counts.codings,
+        counts.child_codes,
+        counts.memo_links,
+    )
+
+
+def delete_code(session: ProjectSession, code_id: CodeId, *, expected: CodeDeletionImpact) -> CodeDeletion:
+    """Delete one code after the mandatory verified backup: re-parent direct children, unlink and uncode.
+
+    The confirmed view and exact counts are re-checked before the backup and inside the single transaction
+    (``REFERENCE_NOT_FOUND``, ``entity=code``, ``reason=changed``). Child re-parenting that would create duplicate
+    sibling names is refused with ``DUPLICATE_NAME`` before any backup. Quotations, memos, other codes, documents and
+    source bytes are preserved; the code's codings and memo links are removed explicitly.
+    """
+    code_id = _canonical_deletion_id(code_id, "code_id")
+    if type(expected) is not CodeDeletionImpact:
+        raise ValidationError(ErrorCode.CONSTRAINT_VIOLATION, detail={"field": "expected", "reason": "expected_type"})
+    store, author = session_store(session)
+    expected_counts = repo.CodeDeletionCounts(expected.codings, expected.child_codes, expected.memo_links)
+    with store.read() as read:
+        stored = repo.get_code(read, code_id)
+        counts = repo.code_deletion_counts(read, code_id)
+        if (
+            expected.code_id != code_id
+            or stored is None
+            or counts is None
+            or (stored.name, stored.parent_id, stored.modified_at, counts)
+            != (expected.name, expected.parent_id, expected.modified_at, expected_counts)
+        ):
+            raise _changed("code", code_id)
+        repo.check_code_deletion(read, code_id, expected=expected_counts, expected_modified_at=expected.modified_at)
+    backup = _pre_change_backup(session)
+    with store.transaction() as tx:
+        removed = repo.delete_code(
+            tx,
+            code_id,
+            expected=expected_counts,
+            expected_modified_at=expected.modified_at,
+            now=utc_now(),
+            author=author,
+        )
+    return CodeDeletion(code_id, removed.codings, removed.child_codes, removed.memo_links, backup)
 
 
 def add_author(session: ProjectSession, display_name: str) -> AuthorId:

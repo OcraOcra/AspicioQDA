@@ -156,6 +156,9 @@ BUSY: Final = {
     "SetDocumentAttributes": "Guardando los atributos del documento\u2026",
     "EditCode": "Guardando los cambios del c\u00f3digo (con copia de seguridad previa)\u2026",
     "MoveCode": "Moviendo el c\u00f3digo (con copia de seguridad previa)\u2026",
+    "DeleteCode": "Eliminando el c\u00f3digo\u2026",
+    "DeleteQuotation": "Eliminando la cita\u2026",
+    "DeleteDocument": "Eliminando el documento\u2026",
     "LoadCodeRetrieval": "Buscando las citas codificadas\u2026",
     "LoadQuotationContext": "Cargando el contexto\u2026",
     "LoadMemos": "Cargando los memos\u2026",
@@ -2186,6 +2189,155 @@ def refi_export_error_text(
             "(INVALID_FILE_NAME)"
         )
     return export_error_text(error)
+
+
+# --- safe deletion commands and code picker (Tier A A5/A6) ------------------------------------------------------------
+
+DELETE_DOCUMENT: Final = "Eliminar documento\u2026"
+DELETE_DOCUMENT_ACCEPT: Final = "Eliminar documento"
+DELETE_QUOTATION: Final = "Eliminar cita\u2026"
+DELETE_QUOTATION_ACCEPT: Final = "Eliminar cita"
+DELETE_CODE: Final = "Eliminar c\u00f3digo\u2026"
+DELETE_CODE_ACCEPT: Final = "Eliminar c\u00f3digo"
+DELETION_CANCELLED: Final = "Cancelado: no se elimin\u00f3 nada."
+
+CREATE_QUOTATION_SHORTCUT_TIP: Final = "Crear una cita a partir de la selecci\u00f3n del documento (Ctrl+Q)"
+CODE_PICKER_SHORTCUT_TIP: Final = "Elegir un c\u00f3digo para la selecci\u00f3n del documento (Ctrl+K)"
+
+CODE_PICKER_TITLE: Final = "Elegir c\u00f3digo"
+CODE_PICKER_HEADING: Final = "C\u00f3digo para la cita seleccionada"
+CODE_PICKER_HELP: Final = (
+    "Escriba para filtrar. Enter aplica el c\u00f3digo seleccionado; si el texto no coincide con ninguno, "
+    "se ofrece crear un c\u00f3digo nuevo con ese nombre y aplicarlo."
+)
+CODE_PICKER_SEARCH_ACCESSIBLE: Final = "Buscar o escribir un c\u00f3digo"
+CODE_PICKER_LIST_ACCESSIBLE: Final = "C\u00f3digos disponibles"
+CODE_PICKER_APPLY: Final = "Aplicar"
+CODE_PICKER_CANCEL: Final = "Cancelar"
+CODE_PICKER_EMPTY: Final = "No hay c\u00f3digos codificables. Escriba un nombre para crear uno nuevo."
+CODE_PICKER_WHITESPACE_NAME: Final = (
+    "El nombre del c\u00f3digo nuevo no puede estar vac\u00edo ni formado solo por espacios."
+)
+CODE_PICKER_RECENT_SUFFIX: Final = " (reciente)"
+
+
+def code_picker_new_label(name: str) -> str:
+    return f"Crear y aplicar c\u00f3digo nuevo: {name}"
+
+
+def code_picker_no_selection() -> str:
+    return "Seleccione un c\u00f3digo de la lista o escriba un nombre nuevo."
+
+
+def document_delete_confirmation(
+    name: str,
+    *,
+    quotations: int,
+    codings: int,
+    memo_links: int,
+    group_memberships: int,
+    attribute_values: int,
+    revisions: int,
+) -> str:
+    """Explicit confirmation before deleting a document, with every cascade/unlink count (DATA_MODEL section 4)."""
+    return (
+        f"\u00bfEliminar el documento \u00ab{name}\u00bb?\n\n"
+        f"Se eliminar\u00e1n el documento, {_count(quotations, 'cita', 'citas')}, "
+        f"{_count(codings, 'codificaci\u00f3n', 'codificaciones')}, "
+        f"{_count(revisions, 'revisi\u00f3n', 'revisiones')} (incluidos los bytes originales), "
+        f"{_count(attribute_values, 'valor de atributo', 'valores de atributo')} y "
+        f"{_count(group_memberships, 'pertenencia a grupo', 'pertenencias a grupos')}. "
+        f"Tambi\u00e9n se quitar\u00e1n {_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')} "
+        "de este documento y de sus citas. Los memos, los c\u00f3digos, los grupos y los atributos NO se eliminan.\n"
+        "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
+    )
+
+
+def document_deleted_text(
+    quotations: int,
+    codings: int,
+    memo_links: int,
+    group_memberships: int,
+    attribute_values: int,
+    revisions: int,
+) -> str:
+    return (
+        f"Documento eliminado ({_count(quotations, 'cita', 'citas')}, "
+        f"{_count(codings, 'codificaci\u00f3n', 'codificaciones')}, "
+        f"{_count(revisions, 'revisi\u00f3n', 'revisiones')}, "
+        f"{_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}, "
+        f"{_count(attribute_values, 'valor de atributo', 'valores de atributo')} y "
+        f"{_count(group_memberships, 'pertenencia', 'pertenencias')}). "
+        "Los memos, c\u00f3digos, grupos y atributos se conservan. "
+        "Se conserva la copia de seguridad verificada anterior."
+    )
+
+
+def quotation_delete_confirmation(label: str, *, codings: int, memo_links: int) -> str:
+    """Explicit confirmation before deleting a quotation: codings go, memo links unlink, document is preserved."""
+    return (
+        f"\u00bfEliminar la cita {label}?\n\n"
+        f"Se eliminar\u00e1 la cita y {_count(codings, 'codificaci\u00f3n', 'codificaciones')}. "
+        f"Tambi\u00e9n se quitar\u00e1n {_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}; "
+        "los memos se conservan. El documento y sus bytes originales NO se eliminan; los c\u00f3digos se conservan.\n"
+        "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
+    )
+
+
+def quotation_deleted_text(codings: int, memo_links: int) -> str:
+    return (
+        f"Cita eliminada ({_count(codings, 'codificaci\u00f3n', 'codificaciones')}, "
+        f"{_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}). "
+        "El documento, los memos y los c\u00f3digos se conservan. "
+        "Se conserva la copia de seguridad verificada anterior."
+    )
+
+
+def code_delete_confirmation(name: str, *, codings: int, child_codes: int, memo_links: int) -> str:
+    """Explicit confirmation before deleting a code: codings go, children move up, memo links unlink."""
+    return (
+        f"\u00bfEliminar el c\u00f3digo \u00ab{name}\u00bb?\n\n"
+        f"Se eliminar\u00e1 el c\u00f3digo y {_count(codings, 'codificaci\u00f3n', 'codificaciones')}. "
+        f"Se mover\u00e1n al mismo nivel que el c\u00f3digo eliminado "
+        f"{_count(child_codes, 'subc\u00f3digo directo', 'subc\u00f3digos directos')}; conservan sus propios "
+        "subc\u00f3digos y codificaciones. "
+        f"Tambi\u00e9n se quitar\u00e1n {_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}; "
+        "los memos se conservan. Las citas, los memos y los dem\u00e1s c\u00f3digos NO se eliminan.\n"
+        "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
+    )
+
+
+def code_deleted_text(codings: int, child_codes: int, memo_links: int) -> str:
+    return (
+        f"C\u00f3digo eliminado ({_count(codings, 'codificaci\u00f3n', 'codificaciones')}, "
+        f"{_count(child_codes, 'subc\u00f3digo reubicado', 'subc\u00f3digos reubicados')}, "
+        f"{_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}). "
+        "Las citas, los memos y los dem\u00e1s c\u00f3digos se conservan. "
+        "Se conserva la copia de seguridad verificada anterior."
+    )
+
+
+def deletion_error_text(error: ErrorInfoLike, reason: str | None) -> str:
+    """Content-free Spanish explanation for a refused or failed structural deletion command."""
+    if error.category == "internal":
+        return f"Error interno inesperado; no se elimin\u00f3 nada. ({error.code})"
+    if error.code == "REFERENCE_NOT_FOUND" and reason in ("changed", None):
+        return (
+            "El elemento cambi\u00f3 o ya no existe. No se elimin\u00f3 nada; las listas se actualizaron. "
+            f"({error.code})"
+        )
+    if error.code == "DUPLICATE_NAME":
+        return (
+            "No se puede eliminar el c\u00f3digo: un subc\u00f3digo directo tiene el mismo nombre que otro c\u00f3digo "
+            f"en el nivel de destino. No se elimin\u00f3 nada. ({error.code})"
+        )
+    if reason == "pre_change_backup":
+        return (
+            "No se pudo crear ni reutilizar una copia de seguridad verificada antes del cambio; no se elimin\u00f3 "
+            f"nada. ({error.code})"
+        )
+    detail = CODES.get(error.code, "No se pudo completar la operaci\u00f3n.")
+    return f"No se elimin\u00f3 nada. {detail} ({error.code})"
 
 
 # --- keyboard accessibility, native menu bar and toolbar/tab labels (Stage A13.1) -------------------------------------

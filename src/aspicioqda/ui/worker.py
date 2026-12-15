@@ -33,18 +33,30 @@ from aspicioqda.app.attributes import (
 )
 from aspicioqda.app.commands import (
     CodeChange,
+    CodeDeletion,
+    CodeDeletionImpact,
     CodingRemoval,
+    DocumentDeletion,
+    DocumentDeletionImpact,
     ImportReport,
     QuotationCommentChange,
+    QuotationDeletion,
+    QuotationDeletionImpact,
     QuotationReport,
     add_author,
     apply_code,
+    code_deletion_impact,
     create_code,
     create_quotation_for_anchor,
+    delete_code,
+    delete_document,
+    delete_quotation,
+    document_deletion_impact,
     edit_code,
     edit_quotation_comment,
     import_text_document,
     move_code,
+    quotation_deletion_impact,
     remove_coding,
 )
 from aspicioqda.app.comparative import ComparativeRetrieval, retrieve_comparative
@@ -248,6 +260,48 @@ class RemoveCoding:
     coding_id: CodingId
     quotation_id: QuotationId
     code_id: CodeId
+
+
+@dataclass(frozen=True, slots=True)
+class LoadCodeDeletionImpact:
+    """Read-only exact impact of deleting one code (Tier A A5/A6); the window shows it before confirming."""
+
+    code_id: CodeId
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteCode:
+    """Delete one code with the impact the user confirmed (Tier A A5/A6)."""
+
+    expected: CodeDeletionImpact
+
+
+@dataclass(frozen=True, slots=True)
+class LoadQuotationDeletionImpact:
+    """Read-only exact impact of deleting one quotation (Tier A A5/A6)."""
+
+    quotation_id: QuotationId
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteQuotation:
+    """Delete one quotation with the impact the user confirmed (Tier A A5/A6)."""
+
+    expected: QuotationDeletionImpact
+
+
+@dataclass(frozen=True, slots=True)
+class LoadDocumentDeletionImpact:
+    """Read-only exact impact of deleting one document (Tier A A5/A6)."""
+
+    document_id: DocumentId
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteDocument:
+    """Delete one document with the impact the user confirmed (Tier A A5/A6)."""
+
+    expected: DocumentDeletionImpact
 
 
 @dataclass(frozen=True, slots=True)
@@ -577,6 +631,12 @@ type Request = (
     | LoadCodes
     | ApplyCode
     | RemoveCoding
+    | LoadCodeDeletionImpact
+    | DeleteCode
+    | LoadQuotationDeletionImpact
+    | DeleteQuotation
+    | LoadDocumentDeletionImpact
+    | DeleteDocument
     | LoadCodedQuotations
     | LoadCodeRetrieval
     | LoadFilteredCodeRetrieval
@@ -710,6 +770,12 @@ class Reply:
 
 _STOP: Final = object()
 _DETAIL_TOKEN_REQUESTS: Final = (
+    LoadCodeDeletionImpact,
+    DeleteCode,
+    LoadQuotationDeletionImpact,
+    DeleteQuotation,
+    LoadDocumentDeletionImpact,
+    DeleteDocument,
     LoadMemos,
     LoadMemo,
     LoadMemosForTarget,
@@ -979,6 +1045,32 @@ class SessionWorker(QThread):
                     self._require(), request.coding_id, quotation_id=request.quotation_id, code_id=request.code_id
                 )
                 return removal
+            case LoadCodeDeletionImpact():
+                impact: CodeDeletionImpact = code_deletion_impact(self._require(), request.code_id)
+                return impact
+            case DeleteCode():
+                code_deletion: CodeDeletion = delete_code(
+                    self._require(), request.expected.code_id, expected=request.expected
+                )
+                return code_deletion
+            case LoadQuotationDeletionImpact():
+                quotation_impact: QuotationDeletionImpact = quotation_deletion_impact(
+                    self._require(), request.quotation_id
+                )
+                return quotation_impact
+            case DeleteQuotation():
+                quotation_deletion: QuotationDeletion = delete_quotation(
+                    self._require(), request.expected.quotation_id, expected=request.expected
+                )
+                return quotation_deletion
+            case LoadDocumentDeletionImpact():
+                document_impact: DocumentDeletionImpact = document_deletion_impact(self._require(), request.document_id)
+                return document_impact
+            case DeleteDocument():
+                document_deletion: DocumentDeletion = delete_document(
+                    self._require(), request.expected.document_id, expected=request.expected
+                )
+                return document_deletion
             case LoadCodedQuotations():
                 return coded_quotations(self._require(), request.code_id)
             case LoadCodeRetrieval():
