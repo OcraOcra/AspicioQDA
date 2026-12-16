@@ -9,8 +9,6 @@
 - **Author:** Marco Javier Artavia Pacheco
 - **Repository:** <https://github.com/OcraOcra/AspicioQDA>
 
-> **Independence notice:** AspicioQDA is an independent software project. It is not derived from ATLAS.ti, LucemQDA, or QualCoder, and implies no institutional affiliation or vendor endorsement (see `CLAUDE.md`).
-
 ---
 
 ## 1. Key Capabilities Implemented (`0.1.0`)
