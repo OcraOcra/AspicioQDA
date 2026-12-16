@@ -304,25 +304,41 @@ DELETE_CODE_ACCEPT: Final = "Eliminar c\u00f3digo"
 DELETION_CANCELLED: Final = "Cancelado: no se elimin\u00f3 nada."
 
 
-def document_delete_confirmation(
-    name: str,
-    *,
-    quotations: int,
-    codings: int,
-    memo_links: int,
-    group_memberships: int,
-    attribute_values: int,
-    revisions: int,
-) -> str:
+class DocumentDeletionImpactLike(Protocol):
+    """The fields of ``commands.DocumentDeletionImpact`` used by the deletion confirmation text."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def quotations(self) -> int: ...
+
+    @property
+    def codings(self) -> int: ...
+
+    @property
+    def memo_links(self) -> int: ...
+
+    @property
+    def group_memberships(self) -> int: ...
+
+    @property
+    def attribute_values(self) -> int: ...
+
+    @property
+    def revisions(self) -> int: ...
+
+
+def document_delete_confirmation(impact: DocumentDeletionImpactLike) -> str:
     """Explicit confirmation before deleting a document, with every cascade/unlink count (DATA_MODEL section 4)."""
     return (
-        f"\u00bfEliminar el documento \u00ab{name}\u00bb?\n\n"
-        f"Se eliminar\u00e1n el documento, {_count(quotations, 'cita', 'citas')}, "
-        f"{_count(codings, 'codificaci\u00f3n', 'codificaciones')}, "
-        f"{_count(revisions, 'revisi\u00f3n', 'revisiones')} (incluidos los bytes originales), "
-        f"{_count(attribute_values, 'valor de atributo', 'valores de atributo')} y "
-        f"{_count(group_memberships, 'pertenencia a grupo', 'pertenencias a grupos')}. "
-        f"Tambi\u00e9n se quitar\u00e1n {_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')} "
+        f"\u00bfEliminar el documento \u00ab{impact.name}\u00bb?\n\n"
+        f"Se eliminar\u00e1n el documento, {_count(impact.quotations, 'cita', 'citas')}, "
+        f"{_count(impact.codings, 'codificaci\u00f3n', 'codificaciones')}, "
+        f"{_count(impact.revisions, 'revisi\u00f3n', 'revisiones')} (incluidos los bytes originales), "
+        f"{_count(impact.attribute_values, 'valor de atributo', 'valores de atributo')} y "
+        f"{_count(impact.group_memberships, 'pertenencia a grupo', 'pertenencias a grupos')}. "
+        f"Tambi\u00e9n se quitar\u00e1n {_count(impact.memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')} "
         "de este documento y de sus citas. Los memos, los c\u00f3digos, los grupos y los atributos NO se eliminan.\n"
         "Antes se crear\u00e1 (o reutilizar\u00e1) una copia de seguridad verificada. No hay deshacer."
     )

@@ -133,17 +133,25 @@ def retrieval_filter_description(documents: int, groups: int, attributes: int) -
     return ", ".join(parts)
 
 
+_RETRIEVAL_FILTER_SUMMARY_STATES: Final = {
+    "unavailable": RETRIEVAL_RESULTS_UNAVAILABLE,
+    "pending": RETRIEVAL_FILTER_UPDATING,
+    "failed": RETRIEVAL_FILTER_FAILED_SHORT,
+}
+
+
+def _has_retrieval_filter_criteria(documents: int, groups: int, attributes: int) -> bool:
+    return any((documents, groups, attributes))
+
+
 def retrieval_filter_summary_text(state: str, documents: int, groups: int, attributes: int) -> str:
     """The short line above the coded quotations (it must fit a narrow panel): empty without a filter, otherwise
     ``Filtro activo: 2 documentos, 1 grupo``, ``Filtro activo: actualizando...`` or ``Filtro activo: error``."""
-    if not (documents or groups or attributes):
+    if not _has_retrieval_filter_criteria(documents, groups, attributes):
         return ""
-    if state == "unavailable":
-        return RETRIEVAL_RESULTS_UNAVAILABLE
-    if state == "pending":
-        return RETRIEVAL_FILTER_UPDATING
-    if state == "failed":
-        return RETRIEVAL_FILTER_FAILED_SHORT
+    state_text = _RETRIEVAL_FILTER_SUMMARY_STATES.get(state)
+    if state_text is not None:
+        return state_text
     return f"Filtro activo: {retrieval_filter_description(documents, groups, attributes)}"
 
 

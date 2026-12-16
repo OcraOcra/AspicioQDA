@@ -5137,15 +5137,7 @@ class MainWindow(QMainWindow):
             lambda: self.prompts.confirm_deletion_action(
                 self,
                 messages.DELETE_DOCUMENT.rstrip("\u2026"),
-                messages.document_delete_confirmation(
-                    value.name,
-                    quotations=value.quotations,
-                    codings=value.codings,
-                    memo_links=value.memo_links,
-                    group_memberships=value.group_memberships,
-                    attribute_values=value.attribute_values,
-                    revisions=value.revisions,
-                ),
+                messages.document_delete_confirmation(value),
                 messages.DELETE_DOCUMENT_ACCEPT,
             ),
             invoker=invoker,
@@ -5586,9 +5578,11 @@ class MainWindow(QMainWindow):
             messages.refi_export_error_text(
                 error,
                 error.reason,
-                entity=error.entity,
-                field=error.field,
-                codepoint=error.codepoint,
+                details=messages.RefiXmlErrorDetails(
+                    entity=error.entity,
+                    field=error.field,
+                    codepoint=error.codepoint,
+                ),
             ),
         )
 

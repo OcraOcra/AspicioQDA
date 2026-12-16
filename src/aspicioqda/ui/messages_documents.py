@@ -260,8 +260,12 @@ def attribute_delete_confirmation(name: str, values: int) -> str:
     )
 
 
+def _has_attribute_value_changes(added: int, replaced: int, cleared: int) -> bool:
+    return any((added, replaced, cleared))
+
+
 def attribute_values_saved_text(added: int, replaced: int, cleared: int) -> str:
-    if not (added or replaced or cleared):
+    if not _has_attribute_value_changes(added, replaced, cleared):
         return ATTRIBUTE_UNCHANGED
     return (
         f"Atributos guardados ({_count(added, 'a\u00f1adido', 'a\u00f1adidos')}, "

@@ -1,5 +1,6 @@
 """Spanish texts for coded-quotation, codebook, retrieval and REFI-QDA exports."""
 
+from dataclasses import dataclass
 from typing import Final
 
 from aspicioqda.interchange.codebook import CodebookSummary
@@ -95,12 +96,19 @@ def _is_xml_disallowed_error(error: ContextErrorLike, reason: str | None) -> boo
     return reason == "xml_disallowed_char"
 
 
-def _refi_xml_disallowed_text(
-    error: ContextErrorLike, entity: str | None, field: str | None, codepoint: int | None
-) -> str:
-    entity_label = REFI_XML_ENTITIES.get(entity or "", entity or "registro")
-    field_label = REFI_XML_FIELDS.get(field or "", field or "campo")
-    cp_text = f"U+{codepoint:04X}" if codepoint is not None else "no admitido"
+@dataclass(frozen=True, slots=True)
+class RefiXmlErrorDetails:
+    """Fixed entity/field tokens and code point reported for a REFI-QDA XML 1.0 refusal."""
+
+    entity: str | None = None
+    field: str | None = None
+    codepoint: int | None = None
+
+
+def _refi_xml_disallowed_text(error: ContextErrorLike, details: RefiXmlErrorDetails) -> str:
+    entity_label = REFI_XML_ENTITIES.get(details.entity or "", details.entity or "registro")
+    field_label = REFI_XML_FIELDS.get(details.field or "", details.field or "campo")
+    cp_text = f"U+{details.codepoint:04X}" if details.codepoint is not None else "no admitido"
     return (
         f"No se pudo crear el paquete REFI-QDA (.qdpx): el campo \u00ab{field_label}\u00bb de un registro de "
         f"\u00ab{entity_label}\u00bb contiene un car\u00e1cter no permitido en XML 1.0 ({cp_text}). "
@@ -504,9 +512,7 @@ def refi_export_error_text(
     error: ContextErrorLike,
     reason: str | None,
     *,
-    entity: str | None = None,
-    field: str | None = None,
-    codepoint: int | None = None,
+    details: RefiXmlErrorDetails | None = None,
 ) -> str:
     """Content-free Spanish explanation for a refused or failed REFI-QDA .qdpx export (incl. D10)."""
     if error.category == "internal":
@@ -515,7 +521,7 @@ def refi_export_error_text(
     if text is not None:
         return text
     if _is_xml_disallowed_error(error, reason):
-        return _refi_xml_disallowed_text(error, entity, field, codepoint)
+        return _refi_xml_disallowed_text(error, details or RefiXmlErrorDetails())
     if _is_non_internal_export_suffix_error(error, reason):
         return (
             "Ese destino no se puede usar: el nombre debe terminar en .qdpx. No se export\u00f3 nada. "
