@@ -33,6 +33,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QWidget
 
+from aspicioqda.ui.quotation_highlights import (
+    DARK_QUOTATION_TOKENS,
+    LIGHT_QUOTATION_TOKENS,
+    tokens_for_palette,
+)
+
 if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
@@ -45,10 +51,12 @@ if sys.platform == "win32":
         ]
 
 
-HIGHLIGHT: Final = QColor(255, 214, 102, 120)
-HIGHLIGHT_SELECTED: Final = QColor(255, 140, 0, 170)
+HIGHLIGHT: Final = QColor(LIGHT_QUOTATION_TOKENS.resting_background)
+HIGHLIGHT_SELECTED: Final = QColor(LIGHT_QUOTATION_TOKENS.active_background)
 HIGHLIGHT_SEARCH: Final = QColor(120, 200, 255, 130)
 MATCH_TINT: Final = QColor(255, 214, 102, 110)
+QUOTATION_LIGHT_TOKENS: Final = LIGHT_QUOTATION_TOKENS
+QUOTATION_DARK_TOKENS: Final = DARK_QUOTATION_TOKENS
 
 HIGH_CONTRAST_PROPERTY: Final = "aspicioqda_high_contrast"
 _SPI_GETHIGHCONTRAST: Final = 0x0042
@@ -210,23 +218,31 @@ def _pick_accent_color(palette: QPalette, bg: QColor, *, min_ratio: float = 3.0)
 
 def highlight_format(kind: HighlightKind, palette: QPalette, *, high_contrast: bool) -> QTextCharFormat:
     """Return a ``QTextCharFormat`` for document viewer highlights preserving standard colors and HC legibility."""
-    fmt = QTextCharFormat()
     if not high_contrast:
-        text_fg = palette.color(QPalette.ColorRole.Text)
-        if kind == "quotation":
-            fmt.setBackground(HIGHLIGHT)
-            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.DotLine)
-            fmt.setUnderlineColor(text_fg)
-        elif kind == "selected":
-            fmt.setBackground(HIGHLIGHT_SELECTED)
-            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SingleUnderline)
-            fmt.setUnderlineColor(text_fg)
-        else:
-            fmt.setBackground(HIGHLIGHT_SEARCH)
-            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.DashUnderline)
-            fmt.setUnderlineColor(text_fg)
-        return fmt
+        return _standard_highlight_format(kind, palette)
+    return _high_contrast_highlight_format(kind, palette)
 
+
+def _standard_highlight_format(kind: HighlightKind, palette: QPalette) -> QTextCharFormat:
+    fmt = QTextCharFormat()
+    tokens = tokens_for_palette(palette)
+    if kind == "quotation":
+        fmt.setBackground(QColor(tokens.resting_background))
+        fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.DotLine)
+        fmt.setUnderlineColor(QColor(tokens.resting_underline))
+    elif kind == "selected":
+        fmt.setBackground(QColor(tokens.active_background))
+        fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SingleUnderline)
+        fmt.setUnderlineColor(QColor(tokens.outline))
+    else:
+        fmt.setBackground(HIGHLIGHT_SEARCH)
+        fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.DashUnderline)
+        fmt.setUnderlineColor(palette.color(QPalette.ColorRole.Text))
+    return fmt
+
+
+def _high_contrast_highlight_format(kind: HighlightKind, palette: QPalette) -> QTextCharFormat:
+    fmt = QTextCharFormat()
     base_bg = palette.color(QPalette.ColorRole.Base)
     text_fg = _best_contrasting_color(
         palette,

@@ -2230,6 +2230,22 @@ CODE_PICKER_WHITESPACE_NAME: Final = (
 CODE_PICKER_RECENT_SUFFIX: Final = " (reciente)"
 
 
+# --- quotation highlights and floating codes popover (Issue #7) -----------------------------------------------------
+
+QUOTATION_POPOVER_ACCESSIBLE: Final = "C\u00f3digos de la cita"
+QUOTATION_POPOVER_MORE_ACCESSIBLE: Final = "M\u00e1s acciones de la cita"
+QUOTATION_POPOVER_ADD_CODE: Final = "A\u00f1adir c\u00f3digo..."
+QUOTATION_POPOVER_EMPTY_CODES: Final = "Sin c\u00f3digos asignados"
+
+
+def quotation_popover_label(start: int, end: int) -> str:
+    return f"Cita [{start}\u2013{end}]"
+
+
+def quotation_popover_code_row(index: int, name: str) -> str:
+    return f"{index}. {name}"
+
+
 def code_picker_new_label(name: str) -> str:
     return f"Crear y aplicar c\u00f3digo nuevo: {name}"
 

@@ -125,22 +125,25 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
-from PySide6.QtCore import QCollator, QEvent, QEventLoop, QLocale, QObject, QSize, Qt
+from PySide6.QtCore import QCollator, QEvent, QEventLoop, QLocale, QObject, QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QAccessibilityHints,
     QAction,
     QCloseEvent,
+    QColor,
     QCursor,
     QFocusEvent,
     QFontMetrics,
     QFontMetricsF,
     QGuiApplication,
+    QIcon,
     QKeySequence,
     QPainter,
     QPaintEvent,
     QPalette,
     QShortcut,
     QStyleHints,
+    QTextCharFormat,
     QTextCursor,
 )
 from PySide6.QtWidgets import (
@@ -275,6 +278,12 @@ from aspicioqda.ui.memo_dialogs import (
     UnsavedMemoChoice,
 )
 from aspicioqda.ui.memos_panel import MemosPanel
+from aspicioqda.ui.quotation_highlights import (
+    QuotationTextView,
+    random_pastel_color,
+    tokens_for_palette,
+)
+from aspicioqda.ui.quotation_popover import PopoverCodeItem, QuotationCodesPopover, popover_position
 from aspicioqda.ui.refi_report_dialog import RefiExportReportDialog
 from aspicioqda.ui.search_panel import SearchPanel
 from aspicioqda.ui.text_bridge import DisplayedDocument
@@ -354,6 +363,7 @@ from aspicioqda.ui.worker import (
 )
 
 ID_ROLE = Qt.ItemDataRole.UserRole
+QUOTATION_COLOR_ROLE = Qt.ItemDataRole.UserRole + 2
 
 type RequestState = Literal["queued", "running", "completed", "failed", "discarded"]
 #: The state of the document filter (Stage A7.6): ``none`` (nothing restricts the list), ``pending`` (criteria are set
@@ -1172,6 +1182,12 @@ class MainWindow(QMainWindow):
         self._binding: DisplayedDocument | None = None
         self._document_request: int | None = None
         self._quotations: dict[str, QuotationView] = {}
+        #: Issue #7: session-only pastel color per quotation id and the last assigned color (never repeated).
+        self._quotation_colors: dict[str, str] = {}
+        self._last_quotation_color: str | None = None
+        self._popover_quotation_id: QuotationId | None = None
+        self._selection_palette_backup: tuple[QColor, QColor] | None = None
+        self._selection_palette_customized = False
         self._acting_author: AuthorId | None = None
         #: Session-only recency order for the Ctrl+K code picker (newest first; reset when a project closes).
         self._recent_code_ids: list[CodeId] = []
@@ -1328,7 +1344,7 @@ class MainWindow(QMainWindow):
         self.documents.setObjectName("documents")
         self.documents.setAccessibleName(messages.DOCUMENTS_ACCESSIBLE)
         self.documents.setMinimumHeight(36)  # Stage A13.1 (D6(B)): reclaim vertical headroom for QMenuBar & 200% DPI
-        self.text_view = QPlainTextEdit()
+        self.text_view = QuotationTextView()
         self.text_view.setObjectName("documentText")
         self.text_view.setAccessibleName(messages.DOCUMENT_TEXT_ACCESSIBLE)
         self.text_view.setAccessibleDescription(messages.DOCUMENT_TEXT_ACCESSIBLE_DESCRIPTION)
@@ -1341,6 +1357,14 @@ class MainWindow(QMainWindow):
         self.text_view.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
+        self.quotation_popover = QuotationCodesPopover(self.text_view.viewport())
+        self.quotation_popover.hide()
+        self.quotation_popover.add_code_requested.connect(self._add_code_to_active_quotation)
+        self.quotation_popover.dismiss_requested.connect(self._dismiss_active_quotation)
+        self.text_view.clicked.connect(self._handle_text_click)
+        self.text_view.selection_started.connect(self._handle_selection_started)
+        self.text_view.dismiss_requested.connect(self._dismiss_active_quotation)
+        self.text_view.geometry_changed.connect(self._position_quotation_popover)
         self.document_quotations = QListWidget()
         self.document_quotations.setObjectName("documentQuotations")
         self.document_quotations.setAccessibleName(messages.DOCUMENT_QUOTATIONS_ACCESSIBLE)
@@ -1745,6 +1769,11 @@ class MainWindow(QMainWindow):
         self.action_delete_document = self._plain_action(messages.DELETE_DOCUMENT, self.delete_document)
         self.codes.addAction(self.action_delete_code)
         self.document_quotations.addAction(self.action_delete_quotation)
+        self.quotation_popover_menu = QMenu(self.quotation_popover)
+        self.quotation_popover_menu.addAction(self.action_remove_coding)
+        self.quotation_popover_menu.addAction(self.action_quotation_comment)
+        self.quotation_popover_menu.addAction(self.action_quotation_memos)
+        self.quotation_popover.menu_button.setMenu(self.quotation_popover_menu)
         self.action_quote.setToolTip(messages.CREATE_QUOTATION_SHORTCUT_TIP)
         self._shortcut_create_quotation = QShortcut(QKeySequence("Ctrl+Q"), self.text_view)
         self._shortcut_create_quotation.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -2333,9 +2362,13 @@ class MainWindow(QMainWindow):
     def _refresh_theme_visuals(self) -> None:
         if self._closing or not hasattr(self, "text_view") or not hasattr(self, "context_preview"):
             return
+        self._sync_selection_palette_for_theme()
         self._render_highlights()
         self._sync_banner_icon()
         self.codes.refresh_swatches()
+        theme_palette = QPalette(self.palette())
+        self._refresh_quotation_swatches(theme_palette)
+        self.quotation_popover.refresh_theme(theme_palette)
         self.memos_panel.refresh_theme()
         self.search_panel.refresh_theme()
         self.context_preview.refresh_theme()
@@ -2591,6 +2624,11 @@ class MainWindow(QMainWindow):
         self.author_combo.blockSignals(True)
         self.author_combo.clear()
         self.author_combo.blockSignals(False)
+        self._hide_quotation_popover()
+        self._restore_selection_palette()
+        self.text_view.set_active_range(None)
+        self._quotation_colors = {}
+        self._last_quotation_color = None
         self.text_view.setExtraSelections([])
         self.text_view.clear()
         self.show_document_tab()
@@ -2653,11 +2691,14 @@ class MainWindow(QMainWindow):
         if self._range_target is not None and (current is None or current.data(ID_ROLE) != self._range_target[0]):
             self._range_target = None  # the user chose another document: an earlier search jump is abandoned
         self._search_highlight = None
+        self._hide_quotation_popover()
+        self._restore_selection_palette()
         self._binding = None  # any earlier selection is stale from now on
         self._document_request = None
         self._quotations = {}
         self._show_filter_rows()  # the chosen row stays visible; the row that was left may hide again
         self._reload_document_attributes(new_document=True)  # its own request; stale replies are discarded by identity
+        self.text_view.set_active_range(None)
         self.text_view.setExtraSelections([])
         self.text_view.clear()
         self.document_quotations.blockSignals(True)
@@ -2696,7 +2737,10 @@ class MainWindow(QMainWindow):
         for view in quotations:
             assert isinstance(view, QuotationView)
             self._quotations[view.quotation_id] = view
+            color = self._quotation_color_for(view)
             entry = _item(_quotation_label(view), view.quotation_id)
+            entry.setData(QUOTATION_COLOR_ROLE, color)
+            entry.setIcon(self._quotation_swatch(color))
             if view.comment:
                 entry.setToolTip(f"{messages.QUOTATION_COMMENT_TITLE}: {view.comment}")
             self.document_quotations.addItem(entry)
@@ -2706,6 +2750,7 @@ class MainWindow(QMainWindow):
                 self.document_quotations.setCurrentRow(row)  # navigates and highlights
                 return
         self._render_highlights()
+        self._sync_popover_for_selection()
         self._update_actions()
 
     def _reload_quotations(self, document_id: DocumentId, select: QuotationId | None = None) -> None:
@@ -3003,42 +3048,62 @@ class MainWindow(QMainWindow):
         except PositionError, InvalidRangeError:
             return None
 
+    def _extra_selection(self, start: int, end: int, fmt: QTextCharFormat) -> QTextEdit.ExtraSelection:
+        cursor = QTextCursor(self.text_view.document())
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        extra = QTextEdit.ExtraSelection()
+        extra.cursor = cursor
+        extra.format = fmt
+        return extra
+
+    def _quotation_extra_selection(
+        self, view: QuotationView, selected: str | None, pal: QPalette, high_contrast: bool
+    ) -> QTextEdit.ExtraSelection | None:
+        shown = self._displayed_range(view)
+        if shown is None:
+            return None
+        kind: Literal["selected", "quotation"] = "selected" if view.quotation_id == selected else "quotation"
+        fmt = theme.highlight_format(kind, pal, high_contrast=high_contrast)
+        return self._extra_selection(shown.start, shown.end, fmt)
+
+    def _search_extra_selection(self, pal: QPalette, high_contrast: bool) -> QTextEdit.ExtraSelection | None:
+        if self._search_highlight is None:
+            return None
+        search_shown = self._displayed_anchor_range(*self._search_highlight)
+        if search_shown is None:
+            return None
+        fmt = theme.highlight_format("search", pal, high_contrast=high_contrast)
+        return self._extra_selection(search_shown.start, search_shown.end, fmt)
+
+    def _sync_active_quotation_range(self, selected: str | None) -> None:
+        view = self._quotations.get(selected or "")
+        shown = None if view is None else self._displayed_range(view)
+        if shown is None:
+            self.text_view.set_active_range(None)
+            return
+        self.text_view.set_active_range(shown.start, shown.end)
+
     def _render_highlights(self) -> None:
         selected = self._selected_id(self.document_quotations)
         ordered = sorted(self._quotations.values(), key=lambda v: v.quotation_id == selected)  # selected last
         pal = self.text_view.palette()
         hc = theme.is_high_contrast(self.text_view)
-        selections = []
-        for view in ordered:
-            shown = self._displayed_range(view)
-            if shown is None:
-                continue
-            cursor = QTextCursor(self.text_view.document())
-            cursor.setPosition(shown.start)
-            cursor.setPosition(shown.end, QTextCursor.MoveMode.KeepAnchor)
-            extra = QTextEdit.ExtraSelection()
-            extra.cursor = cursor
-            extra.format = theme.highlight_format(
-                "selected" if view.quotation_id == selected else "quotation",
-                pal,
-                high_contrast=hc,
-            )
-            selections.append(extra)
-        if self._search_highlight is not None:
-            search_shown = self._displayed_anchor_range(*self._search_highlight)
-            if search_shown is not None:
-                cursor = QTextCursor(self.text_view.document())
-                cursor.setPosition(search_shown.start)
-                cursor.setPosition(search_shown.end, QTextCursor.MoveMode.KeepAnchor)
-                extra = QTextEdit.ExtraSelection()
-                extra.cursor = cursor
-                extra.format = theme.highlight_format("search", pal, high_contrast=hc)
-                selections.append(extra)
+        selections = [
+            extra for view in ordered if (extra := self._quotation_extra_selection(view, selected, pal, hc)) is not None
+        ]
+        search_extra = self._search_extra_selection(pal, hc)
+        if search_extra is not None:
+            selections.append(search_extra)
         self.text_view.setExtraSelections(selections)
+        self._sync_active_quotation_range(selected)
+        self._position_quotation_popover()
 
     def _quotation_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
+        self._restore_selection_palette()
         self._render_highlights()
         self._update_actions()
+        self._sync_popover_for_selection()
         if current is None:
             return
         view = self._quotations.get(str(current.data(ID_ROLE)))
@@ -3053,6 +3118,244 @@ class MainWindow(QMainWindow):
         cursor.setPosition(shown.start)
         self.text_view.setTextCursor(cursor)
         self.text_view.ensureCursorVisible()
+
+    # --- quotation clicking, popover and pastel colors (Issue #7) ----------------------------------------------------
+
+    def _quotation_color_for(self, view: QuotationView) -> str:
+        key = str(view.quotation_id)
+        existing = self._quotation_colors.get(key)
+        if existing is not None:
+            return existing
+        color = random_pastel_color(self._last_quotation_color)
+        self._quotation_colors[key] = color
+        self._last_quotation_color = color
+        return color
+
+    def quotation_color(self, quotation_id: QuotationId | str) -> str | None:
+        return self._quotation_colors.get(str(quotation_id))
+
+    def _quotation_swatch(self, color: str, palette: QPalette | None = None) -> QIcon:
+        swatch_palette = self.document_quotations.palette() if palette is None else palette
+        return theme.code_swatch(color, swatch_palette, self.devicePixelRatioF())
+
+    def _refresh_quotation_list_swatches(self, widget: QListWidget, palette: QPalette) -> None:
+        for row in range(widget.count()):
+            item = widget.item(row)
+            color = item.data(QUOTATION_COLOR_ROLE)
+            if not isinstance(color, str):
+                continue
+            item.setIcon(self._quotation_swatch(color, palette))
+
+    def _refresh_quotation_swatches(self, palette: QPalette) -> None:
+        self._refresh_quotation_list_swatches(self.document_quotations, palette)
+        self._refresh_quotation_list_swatches(self.coded_quotations, palette)
+
+    def _active_document_quotation(self) -> QuotationView | None:
+        identifier = self._selected_id(self.document_quotations)
+        if identifier is None:
+            return None
+        return self._quotations.get(identifier)
+
+    def _popover_code_items(self, view: QuotationView) -> tuple[PopoverCodeItem, ...]:
+        items: list[PopoverCodeItem] = []
+        for coding in view.codings:
+            node = self.codes.node(coding.code_id)
+            color = None if node is None else node.color
+            items.append(PopoverCodeItem(coding.code_name, color))
+        return tuple(items)
+
+    def _hide_quotation_popover(self) -> None:
+        self._popover_quotation_id = None
+        if hasattr(self, "quotation_popover"):
+            self.quotation_popover.hide()
+
+    def _refresh_quotation_popover(self) -> None:
+        view = self._active_document_quotation()
+        if view is None:
+            self._hide_quotation_popover()
+            return
+        label = messages.quotation_popover_label(view.start, view.end)
+        color = self._quotation_colors.get(str(view.quotation_id))
+        self.quotation_popover.set_content(label, color, self._popover_code_items(view))
+        self._position_quotation_popover()
+
+    def _show_quotation_popover(self, view: QuotationView) -> None:
+        self._popover_quotation_id = view.quotation_id
+        self._refresh_quotation_popover()
+        self.quotation_popover.show()
+        self.quotation_popover.raise_()
+        self._position_quotation_popover()
+
+    def _sync_popover_for_selection(self) -> None:
+        if not self.quotation_popover.isVisible():
+            return
+        current = self._selected_id(self.document_quotations)
+        if current is None:
+            self._hide_quotation_popover()
+            return
+        if current != self._popover_quotation_id:
+            self._hide_quotation_popover()
+            return
+        self._refresh_quotation_popover()
+
+    def _position_quotation_popover(self) -> None:
+        if not hasattr(self, "quotation_popover"):
+            return
+        if not self.quotation_popover.isVisible():
+            return
+        box = self.text_view.active_box()
+        if box is None:
+            return
+        viewport = QRectF(self.text_view.viewport().rect())
+        size = self.quotation_popover.size()
+        self.quotation_popover.move(popover_position(box.bounding, size, viewport))
+
+    def _quotation_at_position(self, pos: QPoint) -> QuotationView | None:
+        position = self.text_view.cursorForPosition(pos).position()
+        matches: list[tuple[int, QuotationView]] = []
+        for view in self._quotations.values():
+            shown = self._displayed_range(view)
+            if shown is None:
+                continue
+            if shown.start <= position < shown.end:
+                matches.append((shown.end - shown.start, view))
+        if not matches:
+            return None
+        return min(matches, key=lambda item: item[0])[1]
+
+    def _document_quotation_row(self, quotation_id: QuotationId) -> int:
+        widget = self.document_quotations
+        for row in range(widget.count()):
+            if widget.item(row).data(ID_ROLE) == quotation_id:
+                return row
+        return -1
+
+    def _set_document_quotation_selection(self, quotation_id: QuotationId) -> None:
+        row = self._document_quotation_row(quotation_id)
+        widget = self.document_quotations
+        widget.blockSignals(True)
+        if row < 0:
+            widget.setCurrentRow(-1)
+            widget.clearSelection()
+        else:
+            widget.setCurrentRow(row)
+        widget.blockSignals(False)
+
+    def _select_quotation_text_range(self, shown: U16Range) -> None:
+        cursor = QTextCursor(self.text_view.document())
+        cursor.setPosition(shown.start)
+        cursor.setPosition(shown.end, QTextCursor.MoveMode.KeepAnchor)
+        self.text_view.setTextCursor(cursor)
+
+    def _selection_matches_shown(self, shown: U16Range) -> bool:
+        cursor = self.text_view.textCursor()
+        if not cursor.hasSelection():
+            return False
+        return cursor.selectionStart() == shown.start and cursor.selectionEnd() == shown.end
+
+    def _active_text_selection_shown(self) -> U16Range | None:
+        view = self._active_document_quotation()
+        if view is None:
+            return None
+        shown = self._displayed_range(view)
+        if shown is None:
+            return None
+        if not self._selection_matches_shown(shown):
+            return None
+        return shown
+
+    def _apply_active_selection_palette(self) -> None:
+        if self._selection_palette_backup is not None:
+            return
+        if theme.is_high_contrast(self.text_view):
+            return
+        palette = self.text_view.palette()
+        backup = (
+            QColor(palette.color(QPalette.ColorRole.Highlight)),
+            QColor(palette.color(QPalette.ColorRole.HighlightedText)),
+        )
+        tokens = tokens_for_palette(palette)
+        self._selection_palette_backup = backup
+        self._selection_palette_customized = True
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(tokens.active_background))
+        palette.setColor(QPalette.ColorRole.HighlightedText, palette.color(QPalette.ColorRole.Text))
+        self.text_view.setPalette(palette)
+
+    def _restore_selection_palette(self) -> None:
+        backup = self._selection_palette_backup
+        if backup is None:
+            return
+        self._selection_palette_backup = None
+        self._selection_palette_customized = True
+        palette = self.text_view.palette()
+        palette.setColor(QPalette.ColorRole.Highlight, backup[0])
+        palette.setColor(QPalette.ColorRole.HighlightedText, backup[1])
+        self.text_view.setPalette(palette)
+
+    def _sync_selection_palette_for_theme(self) -> None:
+        if not self._selection_palette_customized:
+            return
+        self._selection_palette_backup = None
+        self.text_view.setPalette(QPalette(self.palette()))
+        if self._active_text_selection_shown() is None:
+            return
+        self._apply_active_selection_palette()
+
+    def _collapse_text_selection(self) -> None:
+        cursor = self.text_view.textCursor()
+        if not cursor.hasSelection():
+            return
+        cursor.setPosition(cursor.selectionStart())
+        self.text_view.setTextCursor(cursor)
+
+    def _clear_active_quotation(self, *, collapse_selection: bool = False) -> None:
+        if collapse_selection:
+            self._collapse_text_selection()
+        self._restore_selection_palette()
+        self._hide_quotation_popover()
+        widget = self.document_quotations
+        widget.blockSignals(True)
+        widget.setCurrentRow(-1)
+        widget.clearSelection()
+        widget.blockSignals(False)
+        self._render_highlights()
+        self._update_actions()
+
+    def _activate_quotation_from_text(self, view: QuotationView, shown: U16Range) -> None:
+        self._set_document_quotation_selection(view.quotation_id)
+        self._select_quotation_text_range(shown)
+        self._apply_active_selection_palette()
+        self._render_highlights()
+        self._update_actions()
+        self._show_quotation_popover(view)
+
+    def _handle_text_click(self, pos: QPoint) -> None:
+        view = self._quotation_at_position(pos)
+        if view is None:
+            self._clear_active_quotation()
+            return
+        shown = self._displayed_range(view)
+        if shown is None:
+            self._clear_active_quotation()
+            return
+        self._activate_quotation_from_text(view, shown)
+
+    def _handle_selection_started(self) -> None:
+        self._clear_active_quotation()
+
+    def _dismiss_active_quotation(self) -> None:
+        self._clear_active_quotation(collapse_selection=True)
+
+    def _add_code_to_active_quotation(self) -> None:
+        view = self._active_document_quotation()
+        if view is None:
+            return
+        shown = self._displayed_range(view)
+        if shown is None:
+            return
+        self._select_quotation_text_range(shown)
+        self._apply_active_selection_palette()
+        self.code_selected_passage()
 
     # --- quotations and codes (handlers live in coding_controller.CodingController) ----------------------------------
 
@@ -3169,6 +3472,7 @@ class MainWindow(QMainWindow):
         if current is None or not self.codes.select_code(current):
             self._code_selected(None, None)  # nothing (or a vanished code) selected: no stale coded results
         self._comparison_codes_changed()
+        self._sync_popover_for_selection()
 
     def _code_selected(self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None) -> None:
         self._clear_coded()  # also invalidates every retrieval request still on its way
@@ -3283,6 +3587,9 @@ class MainWindow(QMainWindow):
                 matches = [(m.match is MatchKind.DIRECT, m.path) for m in item.matched]
                 text += f"\n{messages.retrieval_match_text(matches)}"
             row = _item(text, view.quotation_id)
+            color = self._quotation_color_for(view)
+            row.setData(QUOTATION_COLOR_ROLE, color)
+            row.setIcon(self._quotation_swatch(color, self.coded_quotations.palette()))
             row.setToolTip(text)
             self.coded_quotations.addItem(row)
             if view.quotation_id == keep:
