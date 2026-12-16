@@ -99,17 +99,19 @@ def select_row(widget: QListWidget, identifier: str) -> None:
 
 def emphasis_share(image: QImage, x0: int, x1: int, top: int, height: int) -> tuple[float, int]:
     """The fraction of non-text background pixels in the box that have the emphasis colour, and their count."""
-    orange = other = 0
+    expected = (HIGHLIGHT_SELECTED.red(), HIGHLIGHT_SELECTED.green(), HIGHLIGHT_SELECTED.blue())
+    minimum_sum = 0.8 * sum(expected)
+    emphasis = other = 0
     for x in range(x0, x1):
         for y in range(top, top + height):
             c = QColor(image.pixel(x, y))
-            if c.red() + c.green() + c.blue() < 300:
+            if c.red() + c.green() + c.blue() < minimum_sum:
                 continue  # a glyph pixel
-            if c.red() >= 240 and c.blue() <= 120 and 120 <= c.green() <= 200:
-                orange += 1
+            if all(abs(have - want) <= 7 for have, want in zip((c.red(), c.green(), c.blue()), expected, strict=True)):
+                emphasis += 1
             else:
                 other += 1
-    return orange / max(1, orange + other), orange
+    return emphasis / max(1, emphasis + other), emphasis
 
 
 def lock_is_free(path: Path) -> bool:
@@ -292,12 +294,11 @@ def test_a_selected_quotation_is_painted_with_the_emphasis_colour(
         height = min(px(first.height()), image.height() - top)
         inside_share, inside_count = emphasis_share(image, px(first.left() + 1), px(last.left()), top, height)
 
-        # What the emphasis colour really is on this platform: the selected highlight (a translucent colour) over the
-        # viewport's own background (white offscreen, #f3f3f3 on native Windows 11, which the palette does not say: the
-        # style paints it). The background is read where no quotation can reach, the last pixel column of the image.
-        # Glyph edges are not the emphasis colour: native text is drawn with ClearType, whose colour fringes (for
-        # example #f3b26c) fall inside the loose orange band that ``emphasis_share`` uses, and are identical with the
-        # quotation selected or not (A9.3c3.4 evidence).
+        # What the emphasis colour really is on this platform: the opaque pastel selected highlight over the viewport's
+        # own background (the style paints it; the palette does not say it). The background is read where no quotation
+        # can reach, the last pixel column of the image. Glyph edges are not the emphasis colour: native text is drawn
+        # with ClearType, so the pixel helpers skip glyph antialias pixels darker than the background and allow a small
+        # per-channel tolerance for rounding and ClearType fringes (A9.3c3.4 evidence).
         edge = Counter(QColor(image.pixel(image.width() - 1, y)).rgb() for y in range(image.height()))
         background = QColor(edge.most_common(1)[0][0])
         channels = (background.red(), background.green(), background.blue())
@@ -317,15 +318,16 @@ def test_a_selected_quotation_is_painted_with_the_emphasis_colour(
             x0: int, x1: int, image: QImage = image, top: int = top, height: int = height, expected: Any = expected
         ) -> tuple[int, int]:
             """(pixels equal to the expected emphasis colour, pixels that are not glyph) in the box; the colour match
-            allows one level per channel for the rounding of the blend and nothing else."""
+            allows a small per-channel tolerance for rounding and ClearType fringes and nothing else."""
             exact = other = 0
+            minimum_sum = 0.8 * sum(expected)
             for x in range(max(x0, 0), min(x1, image.width())):
                 for y in range(top, top + height):
                     c = QColor(image.pixel(x, y))
-                    if c.red() + c.green() + c.blue() < 300:
+                    if c.red() + c.green() + c.blue() < minimum_sum:
                         continue  # a glyph pixel
                     if all(
-                        abs(have - want) <= 1
+                        abs(have - want) <= 7
                         for have, want in zip((c.red(), c.green(), c.blue()), expected, strict=True)
                     ):
                         exact += 1
@@ -758,7 +760,8 @@ def painted_emphasis(view: QPlainTextEdit, first: QRect, last: QRect) -> tuple[f
 
     def emphasis_at(x: int, y: int) -> bool:
         c = QColor(image.pixel(x, y))
-        return c.red() >= 240 and c.blue() <= 120 and 120 <= c.green() <= 200 and c.red() + c.green() + c.blue() >= 300
+        expected = (HIGHLIGHT_SELECTED.red(), HIGHLIGHT_SELECTED.green(), HIGHLIGHT_SELECTED.blue())
+        return all(abs(have - want) <= 7 for have, want in zip((c.red(), c.green(), c.blue()), expected, strict=True))
 
     def solid_beyond_end() -> int:
         # Emphasis-coloured pixels with an emphasis-coloured pixel on both sides: the highlight itself. Isolated
