@@ -18,14 +18,14 @@ import contextlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from aspicioqda.app.commands import CodingRemoval, QuotationReport
-from aspicioqda.app.queries import QuotationView
+from aspicioqda.app.queries import CodingView, QuotationView
 from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError
 from aspicioqda.ui import messages
-from aspicioqda.ui.code_picker import ExistingCodePick, NewCodePick, code_picker_name_is_blank
+from aspicioqda.ui.code_picker import CodePick, ExistingCodePick, NewCodePick, code_picker_name_is_blank
 from aspicioqda.ui.text_bridge import SelectionRefused
 from aspicioqda.ui.worker import ApplyCode, CreateCode, CreateQuotation, ErrorInfo, RemoveCoding
 
@@ -75,9 +75,13 @@ class CodingController:
         quotation_id = window._selected_id(window.document_quotations)
         if quotation_id is None:
             return None
-        view = window._quotations.get(quotation_id)
         binding = window._binding
-        if view is None or binding is None or view.document_id != binding.document_id:
+        if binding is None:
+            return None
+        view = window._quotations.get(quotation_id)
+        if view is None:
+            return None
+        if view.document_id != binding.document_id:
             return None
         return view
 
@@ -225,26 +229,13 @@ class CodingController:
         window = self.window
         if not window._may_start_change() or not window._project_open:
             return
-        view = window._quotations.get(window._selected_id(window.document_quotations) or "")
+        view = self._selected_removal_view()
         if view is None:
-            window._show("refusal", messages.SELECTION["no_quotation"])
-            return
-        if not view.codings:
-            window._show("info", messages.QUOTATION_HAS_NO_CODES)
             return
         invoker = QApplication.focusWidget() or window.focusWidget()
-        choice = view.codings[0]
-        if len(view.codings) > 1:
-            selected_code = window.codes.current_code_id()
-            current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
-            labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
-            index = window._run_modal_prompt(
-                lambda: window.prompts.choose_coding(window, labels, current), invoker=invoker
-            )
-            if index is None or not 0 <= index < len(view.codings):
-                window._show("info", messages.REMOVAL_CANCELLED)
-                return
-            choice = view.codings[index]
+        choice = self._select_coding_to_remove(view, invoker)
+        if choice is None:
+            return
         text = messages.remove_confirmation_text(choice.code_name, quotation_preview(view))
         if not window._run_modal_prompt(lambda: window.prompts.confirm_removal(window, text), invoker=invoker):
             window._show("info", messages.REMOVAL_CANCELLED)
@@ -254,6 +245,31 @@ class CodingController:
             lambda value: self._coding_removed(value, view.document_id),
             lambda error: self._removal_failed(error, view.document_id, view.quotation_id),
         )
+
+    def _selected_removal_view(self) -> QuotationView | None:
+        window = self.window
+        view = window._quotations.get(window._selected_id(window.document_quotations) or "")
+        if view is None:
+            window._show("refusal", messages.SELECTION["no_quotation"])
+            return None
+        if not view.codings:
+            window._show("info", messages.QUOTATION_HAS_NO_CODES)
+            return None
+        return view
+
+    def _select_coding_to_remove(self, view: QuotationView, invoker: QWidget | None) -> CodingView | None:
+        """Pick the coding to unlink: the only one, or the one chosen in the prompt; ``None`` when cancelled."""
+        window = self.window
+        if len(view.codings) <= 1:
+            return view.codings[0]
+        selected_code = window.codes.current_code_id()
+        current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
+        labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
+        index = window._run_modal_prompt(lambda: window.prompts.choose_coding(window, labels, current), invoker=invoker)
+        if index is None or not 0 <= index < len(view.codings):
+            window._show("info", messages.REMOVAL_CANCELLED)
+            return None
+        return view.codings[index]
 
     def _coding_removed(self, value: object, document_id: DocumentId) -> None:
         window = self.window
@@ -317,53 +333,73 @@ class CodingController:
         nodes = window._code_nodes_snapshot()
         recent = tuple(window._recent_code_ids)
         pick = window._run_modal_prompt(lambda: window.prompts.choose_code(window, nodes, recent), invoker=invoker)
-        if pick is None or window._closing or not window._project_open or generation != window._generation:
+        if not self._validate_pick_session(pick, generation, target):
             return
+        assert pick is not None
+        if isinstance(pick, ExistingCodePick):
+            self._apply_existing_code_pick(target, pick)
+            return
+        self._apply_new_code_pick(target, pick)
+
+    def _validate_pick_session(self, pick: CodePick | None, generation: int, target: _CodingTarget) -> bool:
+        window = self.window
+        if pick is None:
+            return False
+        if window._closing:
+            return False
+        if not window._project_open:
+            return False
+        if generation != window._generation:
+            return False
         if not window._may_start_change():
-            return
+            return False
         target_again = self._resolve_coding_target()
         if target_again is None:
-            return
+            return False
         if target_again != target:
             window._show("refusal", messages.SELECTION["stale_binding"])
+            return False
+        return True
+
+    def _apply_existing_code_pick(self, target: _CodingTarget, pick: ExistingCodePick) -> None:
+        window = self.window
+        node = window.codes.node(pick.code_id)
+        if node is None or not node.is_codable:
+            window._show("refusal", messages.NOT_CODABLE)
             return
-        if isinstance(pick, ExistingCodePick):
-            node = window.codes.node(pick.code_id)
-            if node is None or not node.is_codable:
-                window._show("refusal", messages.NOT_CODABLE)
-                return
-            code_id = pick.code_id
-            if target.quotation_id is not None:
-                quotation_id = target.quotation_id
-                document_id = target.document_id
-                window._submit(
-                    ApplyCode(quotation_id, code_id),
-                    lambda _value: self._code_applied(document_id, quotation_id, code_id),
-                )
-                return
-            assert target.anchor is not None
+        code_id = pick.code_id
+        if target.quotation_id is not None:
+            quotation_id = target.quotation_id
+            document_id = target.document_id
             window._submit(
-                CreateQuotation(target.document_id, target.anchor),
-                lambda value: self._quotation_created(value, code_id),
+                ApplyCode(quotation_id, code_id),
+                lambda _value: self._code_applied(document_id, quotation_id, code_id),
             )
             return
-        if isinstance(pick, NewCodePick):
-            if code_picker_name_is_blank(pick.name):
-                window._show("refusal", messages.CODE_PICKER_WHITESPACE_NAME)
-                return
-            if target.quotation_id is not None:
-                quotation_id = target.quotation_id
-                document_id = target.document_id
-                window._submit(
-                    CreateCode(pick.name),
-                    lambda code_id: self._apply_picked_new_code_to_quotation(code_id, document_id, quotation_id),
-                )
-                return
-            assert target.anchor is not None
+        assert target.anchor is not None
+        window._submit(
+            CreateQuotation(target.document_id, target.anchor),
+            lambda value: self._quotation_created(value, code_id),
+        )
+
+    def _apply_new_code_pick(self, target: _CodingTarget, pick: NewCodePick) -> None:
+        window = self.window
+        if code_picker_name_is_blank(pick.name):
+            window._show("refusal", messages.CODE_PICKER_WHITESPACE_NAME)
+            return
+        if target.quotation_id is not None:
+            quotation_id = target.quotation_id
+            document_id = target.document_id
             window._submit(
-                CreateQuotation(target.document_id, target.anchor),
-                lambda value: self._quotation_created_for_new_code(value, pick.name),
+                CreateCode(pick.name),
+                lambda code_id: self._apply_picked_new_code_to_quotation(code_id, document_id, quotation_id),
             )
+            return
+        assert target.anchor is not None
+        window._submit(
+            CreateQuotation(target.document_id, target.anchor),
+            lambda value: self._quotation_created_for_new_code(value, pick.name),
+        )
 
     def _quotation_created_for_new_code(self, value: object, name: str) -> None:
         window = self.window
