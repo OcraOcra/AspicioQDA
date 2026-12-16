@@ -16,3 +16,6 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# Local release staging directory (uploaded as GitHub Release assets, not tracked in Git)
+release-0.1.0/
