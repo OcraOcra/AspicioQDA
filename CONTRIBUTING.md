@@ -1,6 +1,6 @@
 # Contributing to AspicioQDA
 
-Thank you for your interest in contributing to **AspicioQDA** (provisional name). Before opening an issue or preparing a patch, please read `CLAUDE.md` and `docs/development/PROJECT_HANDOFF.md` carefully. `CLAUDE.md` is the supreme engineering authority in this repository.
+Thank you for your interest in contributing to **AspicioQDA**. Before opening an issue or preparing a patch, please read `CLAUDE.md` and `docs/development/PROJECT_HANDOFF.md` carefully. `CLAUDE.md` is the supreme engineering authority in this repository.
 
 ---
 
