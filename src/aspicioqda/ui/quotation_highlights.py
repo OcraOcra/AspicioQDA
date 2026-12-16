@@ -27,6 +27,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QResizeEvent,
+    QTextBlock,
     QTextCursor,
     QTextLine,
 )
@@ -109,38 +110,53 @@ def random_pastel_color(previous: str | None = None, rng: random.Random | None =
     return rng.choice(candidates)
 
 
+@dataclass(frozen=True, slots=True)
+class _SegmentContext:
+    view: QPlainTextEdit
+    block_position: int
+    start: int
+    end: int
+
+
 def _block_line_segments(view: QPlainTextEdit, start: int, end: int) -> list[QRectF]:
-    document = view.document()
     segments: list[QRectF] = []
-    block = document.findBlock(start)
-    while block.isValid():
-        block_position = block.position()
-        if block_position > end:
-            break
-        layout = block.layout()
-        for index in range(layout.lineCount()):
-            segment = _line_segment(view, block_position, layout.lineAt(index), start, end)
-            if segment is None:
-                continue
-            segments.append(segment)
+    block = view.document().findBlock(start)
+    while block.isValid() and block.position() <= end:
+        context = _SegmentContext(view, block.position(), start, end)
+        segments.extend(_line_segments_for_block(context, block))
         block = block.next()
     return segments
 
 
-def _line_segment(view: QPlainTextEdit, block_position: int, line: QTextLine, start: int, end: int) -> QRectF | None:
-    line_start = block_position + line.textStart()
+def _line_segments_for_block(context: _SegmentContext, block: QTextBlock) -> list[QRectF]:
+    layout = block.layout()
+    segments: list[QRectF] = []
+    for index in range(layout.lineCount()):
+        segments.extend(_line_segment_or_empty(context, layout.lineAt(index)))
+    return segments
+
+
+def _line_segment_or_empty(context: _SegmentContext, line: QTextLine) -> list[QRectF]:
+    segment = _line_segment(context, line)
+    if segment is None:
+        return []
+    return [segment]
+
+
+def _line_segment(context: _SegmentContext, line: QTextLine) -> QRectF | None:
+    line_start = context.block_position + line.textStart()
     line_end = line_start + line.textLength()
-    overlap_start = max(start, line_start)
-    overlap_end = min(end, line_end)
+    overlap_start = max(context.start, line_start)
+    overlap_end = min(context.end, line_end)
     if overlap_end <= overlap_start:
         return None
-    local_start = overlap_start - block_position
-    local_end = overlap_end - block_position
+    local_start = overlap_start - context.block_position
+    local_end = overlap_end - context.block_position
     x1 = _cursor_to_x(line, local_start)
     x2 = _cursor_to_x(line, local_end)
     if x2 < x1:
         x1, x2 = x2, x1
-    cursor_rect = _cursor_rect(view, max(line_start, start))
+    cursor_rect = _cursor_rect(context.view, max(line_start, context.start))
     width = max(x2 - x1, 1.0)
     return QRectF(x1, float(cursor_rect.top()), width, float(cursor_rect.height()))
 
