@@ -32,6 +32,11 @@ An accepted ADR wins over any other text. A *Proposed* ADR is not a decision.
 - No network access, telemetry or automatic transmission. Logs never contain research content (PRIVACY_SECURITY).
 - Research fixtures enter only via `docs/research-baseline/` with SHA-256 hashes; synthetic, user-authored data only.
 
+## Code Health & Complexity
+- Keep new and refactored functions under cyclomatic complexity 9 by extracting small, single-purpose helpers.
+- Avoid nested conditionals deeper than 1 level (prevent Bumpy Road warnings).
+- Split compound `if` conditions with more than 2 boolean clauses into sequential early-return guard helpers.
+
 ## Workflow
 1. Read the relevant docs/ADRs; find the real build/test commands instead of guessing.
 2. Propose a small, cohesive change with acceptance criteria and failure cases.

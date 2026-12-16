@@ -8,3 +8,4 @@
    - Full quality gate: `.venv\Scripts\python.exe -I tools\check.py`
    - Native Windows UI tests require a fresh pytest process with `ASPICIOQDA_UI_TEST_PLATFORM=windows`.
 5. **Strict Authorization Gate:** Never commit, push, switch branches, add dependencies, modify ADRs/MVP scope, run destructive/irreversible schema migrations, add network features, restructure/publish the repository, or touch real research data without explicit user authorization. Leave every completed increment **uncommitted** for independent audit and owner acceptance.
+6. **Code Health & Complexity:** Before finishing an increment, verify that all new or modified functions obey the complexity limits in `CLAUDE.md`.
