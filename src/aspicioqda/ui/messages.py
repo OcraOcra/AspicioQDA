@@ -273,6 +273,15 @@ def coding_failed_text(failure: str) -> str:
     )
 
 
+def new_code_apply_failed_text(failure: str) -> str:
+    """The picked new code was created; applying it to an existing quotation afterwards failed."""
+    return (
+        f"El c\u00f3digo nuevo se cre\u00f3, pero no se aplic\u00f3 a la cita. {failure} "
+        "La cita no se modific\u00f3: selecci\u00f3nela en la lista y use \u00abAplicar c\u00f3digo\u00bb "
+        "para intentarlo de nuevo (no se crea otra cita)."
+    )
+
+
 # --- export (Stage 5.5) -------------------------------------------------------------------------------------------
 
 EXPORT_DIALOG_TITLE: Final = "Exportar resultados (el archivo contendr\u00e1 texto literal de la investigaci\u00f3n)"

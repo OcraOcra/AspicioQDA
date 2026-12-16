@@ -190,14 +190,12 @@ from aspicioqda.app.commands import (
     CodeChange,
     CodeDeletion,
     CodeDeletionImpact,
-    CodingRemoval,
     DocumentDeletion,
     DocumentDeletionImpact,
     ImportReport,
     QuotationCommentChange,
     QuotationDeletion,
     QuotationDeletionImpact,
-    QuotationReport,
 )
 from aspicioqda.app.comparative import ComparativeRetrieval
 from aspicioqda.app.comparative_export import ShownComparison, shown_comparison
@@ -251,14 +249,9 @@ from aspicioqda.text.search import fold_query_text
 from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttributesDialog
 from aspicioqda.ui.backup_dialog import BackupSelectionDialog
-from aspicioqda.ui.code_picker import (
-    CodePick,
-    CodePickerDialog,
-    ExistingCodePick,
-    NewCodePick,
-    code_picker_name_is_blank,
-)
+from aspicioqda.ui.code_picker import CodePick, CodePickerDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
+from aspicioqda.ui.coding_controller import CodingController, quotation_preview
 from aspicioqda.ui.comparison_dialog import ComparisonDialog
 from aspicioqda.ui.comparison_panel import ComparisonPanel
 from aspicioqda.ui.context_dialog import ContextDialog
@@ -284,7 +277,7 @@ from aspicioqda.ui.memo_dialogs import (
 from aspicioqda.ui.memos_panel import MemosPanel
 from aspicioqda.ui.refi_report_dialog import RefiExportReportDialog
 from aspicioqda.ui.search_panel import SearchPanel
-from aspicioqda.ui.text_bridge import DisplayedDocument, SelectionRefused
+from aspicioqda.ui.text_bridge import DisplayedDocument
 from aspicioqda.ui.worker import (
     AddAuthor,
     ApplyCode,
@@ -1144,9 +1137,7 @@ def _item(text: str, identifier: str) -> QListWidgetItem:
 
 
 def _preview(view: QuotationView) -> str:
-    snippet = view.text_snapshot.replace("\n", " ")
-    snippet = snippet if len(snippet) <= 60 else snippet[:57] + "..."
-    return f"[{view.start}\u2013{view.end}] {snippet}"
+    return quotation_preview(view)
 
 
 def _codes_text(view: QuotationView) -> str:
@@ -1310,6 +1301,7 @@ class MainWindow(QMainWindow):
         self._style_hints: QStyleHints | None = None
         self._accessibility_hints: QAccessibilityHints | None = None
         self._last_center_tab_index: int = 0
+        self.coding = CodingController(self)
 
         # Stage A9.3c3.2: both header labels are elided and never ask for a minimum width: a status text (the busy
         # indicator appears for a few milliseconds around every request) must not decide the window's minimum width.
@@ -3062,86 +3054,16 @@ class MainWindow(QMainWindow):
         self.text_view.setTextCursor(cursor)
         self.text_view.ensureCursorVisible()
 
-    # --- quotations and codes ----------------------------------------------------------------------------------------
-
-    def _selected_anchor(self) -> tuple[DocumentId, CpRange] | None:
-        binding = self._binding
-        if binding is None:
-            self._show("refusal", messages.SELECTION["no_document"])
-            return None
-        try:
-            return binding.document_id, binding.selection(self.text_view)
-        except SelectionRefused as exc:
-            self._show("refusal", messages.SELECTION.get(exc.reason, messages.SELECTION["invalid_range"]))
-            return None
+    # --- quotations and codes (handlers live in coding_controller.CodingController) ----------------------------------
 
     def create_quotation(self) -> None:
-        if not self._may_start_change():
-            return
-        selected = self._selected_anchor()
-        if selected is not None:
-            self._submit(CreateQuotation(*selected), self._quotation_created)
+        self.coding.create_quotation()
 
     def create_quotation_and_code(self) -> None:
-        """Two separate changes: create the quotation, then (only if it was saved) apply the selected code to it."""
-        if not self._may_start_change():
-            return
-        code = self.codes.current_node()
-        if code is None:
-            self._show("refusal", messages.SELECTION["no_code"])
-            return
-        if not code.is_codable:
-            self._show("refusal", messages.NOT_CODABLE)
-            return
-        selected = self._selected_anchor()
-        if selected is not None:
-            code_id = code.code_id
-            self._submit(CreateQuotation(*selected), lambda value: self._quotation_created(value, code_id))
-
-    @staticmethod
-    def _saved_text(report: QuotationReport) -> str:
-        if report.splits_cluster:
-            return messages.split_warning_text(report.split_start is not None, report.split_end is not None)
-        return messages.QUOTATION_SAVED
-
-    def _quotation_created(self, value: object, code_id: CodeId | None = None) -> None:
-        assert isinstance(value, QuotationReport)
-        self._show("warning" if value.splits_cluster else "info", self._saved_text(value))
-        self._reload_quotations(value.document_id, select=value.quotation_id)
-        if code_id is not None:  # the quotation is saved; coding it is a separate change that may fail on its own
-            self._submit(
-                ApplyCode(value.quotation_id, code_id),
-                lambda _value: self._chained_code_applied(value, code_id),
-                lambda error: self._chained_code_failed(error),
-            )
-
-    def _chained_code_applied(self, report: QuotationReport, code_id: CodeId) -> None:
-        self._touch_recent_code(code_id)
-        if report.splits_cluster:
-            self._show("warning", f"{self._saved_text(report)} {messages.CODE_APPLIED}")
-        else:
-            self._show("info", messages.QUOTATION_SAVED_AND_CODED)
-        self._refresh_codings(report.document_id, report.quotation_id)
-
-    def _touch_recent_code(self, code_id: CodeId) -> None:
-        """Record a code as most recently applied for the session-only Ctrl+K picker order."""
-        with contextlib.suppress(ValueError):
-            self._recent_code_ids.remove(code_id)
-        self._recent_code_ids.insert(0, code_id)
-        del self._recent_code_ids[12:]
+        self.coding.create_quotation_and_code()
 
     def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
-        """After a coding change: the codes shown on the document's quotations and the coded-quotation results."""
-        binding = self._binding
-        if binding is not None and binding.document_id == document_id:
-            self._reload_quotations(document_id, select=quotation_id)
-        code = self.codes.current_code_id()
-        if code is not None:
-            self._reload_coded(CodeId(code))
-        self._comparison_codings_changed()
-
-    def _chained_code_failed(self, error: ErrorInfo) -> None:
-        self._show("partial", messages.coding_failed_text(self._error_text(error)))
+        self.coding._refresh_codings(document_id, quotation_id)
 
     # --- codebook (Stage 5.8) ----------------------------------------------------------------------------------------
 
@@ -4868,148 +4790,19 @@ class MainWindow(QMainWindow):
         self._invalidate_context()
         self._show_bottom_page(self.attribute_panel, origin if usable and origin is not None else self.attributes)
 
-    # --- removing one coding (Stage 5.7) ------------------------------------------------------------------------------
+    # --- removing one coding, applying codes and Ctrl+K (handlers live in coding_controller.CodingController) ---------
 
     def remove_coding(self) -> None:
-        """Unlink one code from the selected quotation after an explicit confirmation (nothing else is deleted)."""
-        if not self._may_start_change() or not self._project_open:
-            return
-        view = self._quotations.get(self._selected_id(self.document_quotations) or "")
-        if view is None:
-            self._show("refusal", messages.SELECTION["no_quotation"])
-            return
-        if not view.codings:
-            self._show("info", messages.QUOTATION_HAS_NO_CODES)
-            return
-        invoker = QApplication.focusWidget() or self.focusWidget()
-        choice = view.codings[0]
-        if len(view.codings) > 1:
-            selected_code = self.codes.current_code_id()
-            current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
-            labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
-            index = self._run_modal_prompt(lambda: self.prompts.choose_coding(self, labels, current), invoker=invoker)
-            if index is None or not 0 <= index < len(view.codings):
-                self._show("info", messages.REMOVAL_CANCELLED)
-                return
-            choice = view.codings[index]
-        text = messages.remove_confirmation_text(choice.code_name, _preview(view))
-        if not self._run_modal_prompt(lambda: self.prompts.confirm_removal(self, text), invoker=invoker):
-            self._show("info", messages.REMOVAL_CANCELLED)
-            return
-        self._submit(
-            RemoveCoding(choice.coding_id, view.quotation_id, choice.code_id),
-            lambda value: self._coding_removed(value, view.document_id),
-            lambda error: self._removal_failed(error, view.document_id, view.quotation_id),
-        )
-
-    def _coding_removed(self, value: object, document_id: DocumentId) -> None:
-        assert isinstance(value, CodingRemoval)
-        self._show("info", messages.CODING_REMOVED if value.remaining_codings else messages.CODING_REMOVED_LAST)
-        self._refresh_codings(document_id, value.quotation_id)
-
-    def _removal_failed(self, error: ErrorInfo, document_id: DocumentId, quotation_id: QuotationId) -> None:
-        self._show(
-            "error" if error.category == "internal" else "refusal", messages.removal_failed_text(error, error.reason)
-        )
-        self._refresh_codings(document_id, quotation_id)  # show what is actually stored now; never retried
+        self.coding.remove_coding()
 
     def apply_code(self) -> None:
-        """Apply the selected code to the selected, existing quotation (also the retry after a partial success)."""
-        if not self._may_start_change() or not self._project_open:
-            return
-        quotation = self._selected_id(self.document_quotations)
-        code = self.codes.current_node()
-        if quotation is None:
-            self._show("refusal", messages.SELECTION["no_quotation"])
-            return
-        if code is None:
-            self._show("refusal", messages.SELECTION["no_code"])
-            return
-        if not code.is_codable:
-            self._show("refusal", messages.NOT_CODABLE)  # a category: only its subcodes are applied
-            return
-        view = self._quotations.get(quotation)
-        if view is None:
-            self._show("refusal", messages.SELECTION["no_quotation"])
-            return
-        quotation_id, document_id = view.quotation_id, view.document_id
-        code_id = code.code_id
-        self._submit(
-            ApplyCode(quotation_id, code_id),
-            lambda _value: self._code_applied(document_id, quotation_id, code_id),
-        )
+        self.coding.apply_code()
 
     def _code_applied(self, document_id: DocumentId, quotation_id: QuotationId, code_id: CodeId | None = None) -> None:
-        if code_id is not None:
-            self._touch_recent_code(code_id)
-        self._show("info", messages.CODE_APPLIED)
-        self._refresh_codings(document_id, quotation_id)
-
-    # --- Ctrl+K code picker and Ctrl+Q quotation shortcut (Tier A A5/A6) --------------------------------------------
+        self.coding._code_applied(document_id, quotation_id, code_id)
 
     def code_selected_passage(self) -> None:
-        """Ctrl+K: pick an existing code or create a new one and code a quotation from the document selection."""
-        if not self._may_start_change() or not self._project_open:
-            return
-        selected = self._selected_anchor()
-        if selected is None:
-            return
-        document_id, anchor = selected
-        generation = self._generation
-        invoker = QApplication.focusWidget() or self.text_view
-        nodes = self._code_nodes_snapshot()
-        recent = tuple(self._recent_code_ids)
-        pick = self._run_modal_prompt(lambda: self.prompts.choose_code(self, nodes, recent), invoker=invoker)
-        if pick is None or self._closing or not self._project_open or generation != self._generation:
-            return
-        if not self._may_start_change():
-            return
-        selected_again = self._selected_anchor()
-        if selected_again is None:
-            return
-        if selected_again != selected:
-            self._show("refusal", messages.SELECTION["stale_binding"])
-            return
-        if isinstance(pick, ExistingCodePick):
-            node = self.codes.node(pick.code_id)
-            if node is None or not node.is_codable:
-                self._show("refusal", messages.NOT_CODABLE)
-                return
-            code_id = pick.code_id
-            self._submit(CreateQuotation(document_id, anchor), lambda value: self._quotation_created(value, code_id))
-            return
-        if isinstance(pick, NewCodePick):
-            if code_picker_name_is_blank(pick.name):
-                self._show("refusal", messages.CODE_PICKER_WHITESPACE_NAME)
-                return
-            self._submit(
-                CreateQuotation(document_id, anchor),
-                lambda value: self._quotation_created_for_new_code(value, pick.name),
-            )
-
-    def _quotation_created_for_new_code(self, value: object, name: str) -> None:
-        assert isinstance(value, QuotationReport)
-        self._show("warning" if value.splits_cluster else "info", self._saved_text(value))
-        self._reload_quotations(value.document_id, select=value.quotation_id)
-        self._submit(
-            CreateCode(name),
-            lambda code_id: self._apply_picked_new_code(value, CodeId(str(code_id))),
-            self._picked_new_code_failed,
-        )
-
-    def _apply_picked_new_code(self, report: QuotationReport, code_id: CodeId) -> None:
-        self._touch_recent_code(code_id)
-        self._submit(
-            ApplyCode(report.quotation_id, code_id),
-            lambda _value: self._chained_code_applied(report, code_id),
-            self._chained_code_failed,
-        )
-        self._reload_codes(select=code_id)
-
-    def _picked_new_code_failed(self, error: ErrorInfo) -> None:
-        self._show("partial", messages.coding_failed_text(self._error_text(error)))
-        if self._project_open and not self._closing:
-            self._refresh_codebook()
+        self.coding.code_selected_passage()
 
     # --- safe deletion commands (Tier A A5/A6) ----------------------------------------------------------------------
 

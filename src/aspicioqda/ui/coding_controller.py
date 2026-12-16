@@ -1,0 +1,414 @@
+"""Quotation and coding action handlers extracted from ``MainWindow`` (Issue #2).
+
+The controller owns the presentation-side workflow for creating quotations, coding selected passages (``Ctrl+K``),
+coding the quotation selected in the document panel, applying codes (``apply_code``) and removing a coding. It only
+talks to the window, the worker request objects and the application query DTOs; it never touches storage or SQL, so
+the ``ui -> app -> domain`` layer boundary stays intact.
+
+**No duplicate quotation on Ctrl+K after Ctrl+Q.** Before submitting ``CreateQuotation``, the controller looks for an
+existing quotation of the active document (same revision id and text hash, exact same code-point ``(start, end)``
+anchor, never snapped to grapheme boundaries) or, when the text selection is empty, the quotation currently selected in
+the right-hand document panel. If one exists, its ``quotation_id`` is reused and the picked code is applied to it
+(``ApplyCode``); no second quotation is created. A brand-new selection still creates a new quotation exactly as before.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from PySide6.QtWidgets import QApplication
+
+from aspicioqda.app.commands import CodingRemoval, QuotationReport
+from aspicioqda.app.queries import QuotationView
+from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId
+from aspicioqda.domain.offsets import CpRange, InvalidRangeError
+from aspicioqda.ui import messages
+from aspicioqda.ui.code_picker import ExistingCodePick, NewCodePick, code_picker_name_is_blank
+from aspicioqda.ui.text_bridge import SelectionRefused
+from aspicioqda.ui.worker import ApplyCode, CreateCode, CreateQuotation, ErrorInfo, RemoveCoding
+
+if TYPE_CHECKING:
+    from aspicioqda.ui.main_window import MainWindow
+
+
+def quotation_preview(view: QuotationView) -> str:
+    """Short content-bearing label of a quotation (used by the list, memos and removal confirmation)."""
+    snippet = view.text_snapshot.replace("\n", " ")
+    snippet = snippet if len(snippet) <= 60 else snippet[:57] + "..."
+    return f"[{view.start}\u2013{view.end}] {snippet}"
+
+
+@dataclass(frozen=True, slots=True)
+class _CodingTarget:
+    """Where a coding action must land: a new anchor of the active document, or an existing quotation to reuse."""
+
+    document_id: DocumentId
+    anchor: CpRange | None
+    quotation_id: QuotationId | None
+
+
+class CodingController:
+    """Presentation handlers for quotations and codings; owned by one ``MainWindow``."""
+
+    def __init__(self, window: MainWindow) -> None:
+        self.window = window
+
+    # --- quotation creation and code application ------------------------------------------------------------------
+
+    def _selected_anchor(self) -> tuple[DocumentId, CpRange] | None:
+        window = self.window
+        binding = window._binding
+        if binding is None:
+            window._show("refusal", messages.SELECTION["no_document"])
+            return None
+        try:
+            return binding.document_id, binding.selection(window.text_view)
+        except SelectionRefused as exc:
+            window._show("refusal", messages.SELECTION.get(exc.reason, messages.SELECTION["invalid_range"]))
+            return None
+
+    def _selected_document_quotation(self) -> QuotationView | None:
+        """The quotation selected in the right-hand document panel, if it belongs to the active document."""
+        window = self.window
+        quotation_id = window._selected_id(window.document_quotations)
+        if quotation_id is None:
+            return None
+        view = window._quotations.get(quotation_id)
+        binding = window._binding
+        if view is None or binding is None or view.document_id != binding.document_id:
+            return None
+        return view
+
+    def _quotation_for_anchor(self, document_id: DocumentId, anchor: CpRange) -> QuotationView | None:
+        """An existing quotation of ``document_id`` with the exact same typed ``(start, end)`` anchor, if any.
+
+        Several quotations may legitimately share one range; the one currently selected in the right-hand document
+        panel is preferred over an arbitrary first match.
+        """
+        window = self.window
+        selected_id = window._selected_id(window.document_quotations)
+        fallback: QuotationView | None = None
+        for view in window._quotations.values():
+            if view.document_id != document_id:
+                continue
+            try:
+                stored = CpRange(view.revision_id, view.revision_text_sha256, view.start, view.end)
+            except InvalidRangeError:  # pragma: no cover - stored quotations are validated on write and read
+                continue
+            if stored != anchor:
+                continue
+            if view.quotation_id == selected_id:
+                return view
+            if fallback is None:
+                fallback = view
+        return fallback
+
+    def _resolve_coding_target(self) -> _CodingTarget | None:
+        """Resolve the selection to a new or existing quotation, or the selected panel quotation when it is empty."""
+        window = self.window
+        binding = window._binding
+        if binding is None:
+            window._show("refusal", messages.SELECTION["no_document"])
+            return None
+        try:
+            anchor = binding.selection(window.text_view)
+        except SelectionRefused as exc:
+            if exc.reason != "empty_selection":
+                window._show("refusal", messages.SELECTION.get(exc.reason, messages.SELECTION["invalid_range"]))
+                return None
+            selected = self._selected_document_quotation()
+            if selected is None:
+                window._show("refusal", messages.SELECTION["empty_selection"])
+                return None
+            return _CodingTarget(binding.document_id, None, selected.quotation_id)
+        existing = self._quotation_for_anchor(binding.document_id, anchor)
+        return _CodingTarget(binding.document_id, anchor, None if existing is None else existing.quotation_id)
+
+    def create_quotation(self) -> None:
+        window = self.window
+        if not window._may_start_change():
+            return
+        selected = self._selected_anchor()
+        if selected is not None:
+            document_id, anchor = selected
+            window._submit(CreateQuotation(document_id, anchor), self._quotation_created)
+
+    def create_quotation_and_code(self) -> None:
+        """Two separate changes: create the quotation, then (only if it was saved) apply the selected code to it.
+
+        When the selection already has an exact quotation (or a quotation is selected in the document panel and the
+        selection is empty), that quotation is reused and only the code is applied.
+        """
+        window = self.window
+        if not window._may_start_change():
+            return
+        code = window.codes.current_node()
+        if code is None:
+            window._show("refusal", messages.SELECTION["no_code"])
+            return
+        if not code.is_codable:
+            window._show("refusal", messages.NOT_CODABLE)
+            return
+        target = self._resolve_coding_target()
+        if target is None:
+            return
+        code_id = code.code_id
+        if target.quotation_id is not None:
+            quotation_id = target.quotation_id
+            document_id = target.document_id
+            window._submit(
+                ApplyCode(quotation_id, code_id),
+                lambda _value: self._code_applied(document_id, quotation_id, code_id),
+            )
+            return
+        assert target.anchor is not None
+        window._submit(
+            CreateQuotation(target.document_id, target.anchor),
+            lambda value: self._quotation_created(value, code_id),
+        )
+
+    @staticmethod
+    def _saved_text(report: QuotationReport) -> str:
+        if report.splits_cluster:
+            return messages.split_warning_text(report.split_start is not None, report.split_end is not None)
+        return messages.QUOTATION_SAVED
+
+    def _quotation_created(self, value: object, code_id: CodeId | None = None) -> None:
+        window = self.window
+        assert isinstance(value, QuotationReport)
+        window._show("warning" if value.splits_cluster else "info", self._saved_text(value))
+        window._reload_quotations(value.document_id, select=value.quotation_id)
+        if code_id is not None:  # the quotation is saved; coding it is a separate change that may fail on its own
+            window._submit(
+                ApplyCode(value.quotation_id, code_id),
+                lambda _value: self._chained_code_applied(value, code_id),
+                lambda error: self._chained_code_failed(error),
+            )
+
+    def _chained_code_applied(self, report: QuotationReport, code_id: CodeId) -> None:
+        window = self.window
+        self._touch_recent_code(code_id)
+        if report.splits_cluster:
+            window._show("warning", f"{self._saved_text(report)} {messages.CODE_APPLIED}")
+        else:
+            window._show("info", messages.QUOTATION_SAVED_AND_CODED)
+        self._refresh_codings(report.document_id, report.quotation_id)
+
+    def _touch_recent_code(self, code_id: CodeId) -> None:
+        """Record a code as most recently applied for the session-only Ctrl+K picker order."""
+        with contextlib.suppress(ValueError):
+            self.window._recent_code_ids.remove(code_id)
+        self.window._recent_code_ids.insert(0, code_id)
+        del self.window._recent_code_ids[12:]
+
+    def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
+        """After a coding change: the codes shown on the document's quotations and the coded-quotation results."""
+        window = self.window
+        binding = window._binding
+        if binding is not None and binding.document_id == document_id:
+            window._reload_quotations(document_id, select=quotation_id)
+        code = window.codes.current_code_id()
+        if code is not None:
+            window._reload_coded(CodeId(code))
+        window._comparison_codings_changed()
+
+    def _chained_code_failed(self, error: ErrorInfo) -> None:
+        window = self.window
+        window._show("partial", messages.coding_failed_text(window._error_text(error)))
+
+    # --- applying a code and removing a coding --------------------------------------------------------------------
+
+    def remove_coding(self) -> None:
+        """Unlink one code from the selected quotation after an explicit confirmation (nothing else is deleted)."""
+        window = self.window
+        if not window._may_start_change() or not window._project_open:
+            return
+        view = window._quotations.get(window._selected_id(window.document_quotations) or "")
+        if view is None:
+            window._show("refusal", messages.SELECTION["no_quotation"])
+            return
+        if not view.codings:
+            window._show("info", messages.QUOTATION_HAS_NO_CODES)
+            return
+        invoker = QApplication.focusWidget() or window.focusWidget()
+        choice = view.codings[0]
+        if len(view.codings) > 1:
+            selected_code = window.codes.current_code_id()
+            current = next((i for i, c in enumerate(view.codings) if c.code_id == selected_code), 0)
+            labels = tuple(f"{i}. {c.code_name}" for i, c in enumerate(view.codings, start=1))
+            index = window._run_modal_prompt(
+                lambda: window.prompts.choose_coding(window, labels, current), invoker=invoker
+            )
+            if index is None or not 0 <= index < len(view.codings):
+                window._show("info", messages.REMOVAL_CANCELLED)
+                return
+            choice = view.codings[index]
+        text = messages.remove_confirmation_text(choice.code_name, quotation_preview(view))
+        if not window._run_modal_prompt(lambda: window.prompts.confirm_removal(window, text), invoker=invoker):
+            window._show("info", messages.REMOVAL_CANCELLED)
+            return
+        window._submit(
+            RemoveCoding(choice.coding_id, view.quotation_id, choice.code_id),
+            lambda value: self._coding_removed(value, view.document_id),
+            lambda error: self._removal_failed(error, view.document_id, view.quotation_id),
+        )
+
+    def _coding_removed(self, value: object, document_id: DocumentId) -> None:
+        window = self.window
+        assert isinstance(value, CodingRemoval)
+        window._show("info", messages.CODING_REMOVED if value.remaining_codings else messages.CODING_REMOVED_LAST)
+        self._refresh_codings(document_id, value.quotation_id)
+
+    def _removal_failed(self, error: ErrorInfo, document_id: DocumentId, quotation_id: QuotationId) -> None:
+        window = self.window
+        window._show(
+            "error" if error.category == "internal" else "refusal", messages.removal_failed_text(error, error.reason)
+        )
+        self._refresh_codings(document_id, quotation_id)  # show what is actually stored now; never retried
+
+    def apply_code(self) -> None:
+        """Apply the selected code to the selected, existing quotation (also the retry after a partial success)."""
+        window = self.window
+        if not window._may_start_change() or not window._project_open:
+            return
+        quotation = window._selected_id(window.document_quotations)
+        code = window.codes.current_node()
+        if quotation is None:
+            window._show("refusal", messages.SELECTION["no_quotation"])
+            return
+        if code is None:
+            window._show("refusal", messages.SELECTION["no_code"])
+            return
+        if not code.is_codable:
+            window._show("refusal", messages.NOT_CODABLE)  # a category: only its subcodes are applied
+            return
+        view = window._quotations.get(quotation)
+        if view is None:
+            window._show("refusal", messages.SELECTION["no_quotation"])
+            return
+        quotation_id, document_id = view.quotation_id, view.document_id
+        code_id = code.code_id
+        window._submit(
+            ApplyCode(quotation_id, code_id),
+            lambda _value: self._code_applied(document_id, quotation_id, code_id),
+        )
+
+    def _code_applied(self, document_id: DocumentId, quotation_id: QuotationId, code_id: CodeId | None = None) -> None:
+        window = self.window
+        if code_id is not None:
+            self._touch_recent_code(code_id)
+        window._show("info", messages.CODE_APPLIED)
+        self._refresh_codings(document_id, quotation_id)
+
+    # --- Ctrl+K code picker and Ctrl+Q quotation shortcut (Tier A A5/A6) ------------------------------------------
+
+    def code_selected_passage(self) -> None:
+        """Ctrl+K: pick an existing code or create a new one and code the selection without duplicating a quotation."""
+        window = self.window
+        if not window._may_start_change() or not window._project_open:
+            return
+        target = self._resolve_coding_target()
+        if target is None:
+            return
+        generation = window._generation
+        invoker = QApplication.focusWidget() or window.text_view
+        nodes = window._code_nodes_snapshot()
+        recent = tuple(window._recent_code_ids)
+        pick = window._run_modal_prompt(lambda: window.prompts.choose_code(window, nodes, recent), invoker=invoker)
+        if pick is None or window._closing or not window._project_open or generation != window._generation:
+            return
+        if not window._may_start_change():
+            return
+        target_again = self._resolve_coding_target()
+        if target_again is None:
+            return
+        if target_again != target:
+            window._show("refusal", messages.SELECTION["stale_binding"])
+            return
+        if isinstance(pick, ExistingCodePick):
+            node = window.codes.node(pick.code_id)
+            if node is None or not node.is_codable:
+                window._show("refusal", messages.NOT_CODABLE)
+                return
+            code_id = pick.code_id
+            if target.quotation_id is not None:
+                quotation_id = target.quotation_id
+                document_id = target.document_id
+                window._submit(
+                    ApplyCode(quotation_id, code_id),
+                    lambda _value: self._code_applied(document_id, quotation_id, code_id),
+                )
+                return
+            assert target.anchor is not None
+            window._submit(
+                CreateQuotation(target.document_id, target.anchor),
+                lambda value: self._quotation_created(value, code_id),
+            )
+            return
+        if isinstance(pick, NewCodePick):
+            if code_picker_name_is_blank(pick.name):
+                window._show("refusal", messages.CODE_PICKER_WHITESPACE_NAME)
+                return
+            if target.quotation_id is not None:
+                quotation_id = target.quotation_id
+                document_id = target.document_id
+                window._submit(
+                    CreateCode(pick.name),
+                    lambda code_id: self._apply_picked_new_code_to_quotation(code_id, document_id, quotation_id),
+                )
+                return
+            assert target.anchor is not None
+            window._submit(
+                CreateQuotation(target.document_id, target.anchor),
+                lambda value: self._quotation_created_for_new_code(value, pick.name),
+            )
+
+    def _quotation_created_for_new_code(self, value: object, name: str) -> None:
+        window = self.window
+        assert isinstance(value, QuotationReport)
+        window._show("warning" if value.splits_cluster else "info", self._saved_text(value))
+        window._reload_quotations(value.document_id, select=value.quotation_id)
+        window._submit(
+            CreateCode(name),
+            lambda code_id: self._apply_picked_new_code(value, CodeId(str(code_id))),
+            self._picked_new_code_failed,
+        )
+
+    def _apply_picked_new_code(self, report: QuotationReport, code_id: CodeId) -> None:
+        window = self.window
+        self._touch_recent_code(code_id)
+        window._submit(
+            ApplyCode(report.quotation_id, code_id),
+            lambda _value: self._chained_code_applied(report, code_id),
+            self._chained_code_failed,
+        )
+        window._reload_codes(select=code_id)
+
+    def _apply_picked_new_code_to_quotation(
+        self, value: object, document_id: DocumentId, quotation_id: QuotationId
+    ) -> None:
+        """The picked new code already exists (CreateCode succeeded); apply it to the reused quotation.
+
+        The quotation is reused and never created again. If applying the new code fails, the code stays in the
+        codebook and the quotation stays unchanged; the partial-success message says exactly that.
+        """
+        window = self.window
+        code_id = CodeId(str(value))
+        window._submit(
+            ApplyCode(quotation_id, code_id),
+            lambda _applied: self._code_applied(document_id, quotation_id, code_id),
+            self._picked_new_code_apply_failed,
+        )
+        window._reload_codes(select=code_id)
+
+    def _picked_new_code_apply_failed(self, error: ErrorInfo) -> None:
+        window = self.window
+        window._show("partial", messages.new_code_apply_failed_text(window._error_text(error)))
+
+    def _picked_new_code_failed(self, error: ErrorInfo) -> None:
+        window = self.window
+        window._show("partial", messages.coding_failed_text(window._error_text(error)))
+        if window._project_open and not window._closing:
+            window._refresh_codebook()
