@@ -478,15 +478,17 @@ class ComparisonPanel(QWidget):
 
         doc_names = {choice.document_id: choice.name for choice in result.document_names}
         summary = messages.comparison_summary_text(
-            result.code_name,
-            include_subcodes=result.include_subcodes,
-            axis=str(result.axis),
-            attribute_name=result.attribute_name,
-            slice_count=len(result.slices),
-            union_distinct_quotations=result.union_distinct_quotations,
-            sum_slice_quotations=result.sum_slice_quotations,
-            unfiltered_total_quotations=result.unfiltered_total_quotations,
-            documents_total=result.documents_total,
+            messages.ComparisonSummaryCounts(
+                code_name=result.code_name,
+                include_subcodes=result.include_subcodes,
+                axis=str(result.axis),
+                attribute_name=result.attribute_name,
+                slice_count=len(result.slices),
+                union_distinct_quotations=result.union_distinct_quotations,
+                sum_slice_quotations=result.sum_slice_quotations,
+                unfiltered_total_quotations=result.unfiltered_total_quotations,
+                documents_total=result.documents_total,
+            )
         )
         self.summary_label.set_content(summary, "")
 

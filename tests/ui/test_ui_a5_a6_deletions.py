@@ -404,7 +404,7 @@ def test_document_deletion_success_refreshes_all_panels_and_focus_fallback(
     assert window.documents.count() == 1
     assert window.documents.item(0).data(Qt.ItemDataRole.UserRole) == built.doc_b
     assert window.focusWidget() is window.documents
-    assert window.banner.text() == messages.document_deleted_text(2, 3, 3, 1, 1, 1)
+    assert window.banner.text() == messages.document_deleted_text(messages.DocumentDeletionCounts(2, 3, 3, 1, 1, 1))
     wait(lambda: window.idle and window._binding is not None and window._binding.document_id == built.doc_b)
     assert window.document_quotations.count() == 1
     assert window.text_view.toPlainText() == TEXT_B

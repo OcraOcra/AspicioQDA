@@ -2,6 +2,7 @@
 
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Final, Protocol
 
 from aspicioqda.ui.messages_documents import ATTRIBUTE_VALUE_REASONS, NO_VALUE_CHECK, attribute_value_text
@@ -27,18 +28,38 @@ RETRIEVAL_HIERARCHY_DAMAGED: Final = (
 CATEGORY_NOT_APPLIED: Final = "categor\u00eda: no se aplica directamente"
 
 
-def retrieval_counts_text(
-    total: int, direct: int, subcode_only: int, matching_codings: int, *, include_subcodes: bool, codable: bool
-) -> str:
+@dataclass(frozen=True, slots=True)
+class RetrievalCounts:
+    """Counts of one coded-quotation retrieval shown under "Citas codificadas"."""
+
+    total: int
+    direct: int
+    subcode_only: int
+    matching_codings: int
+    include_subcodes: bool
+    codable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FilteredRetrievalCounts:
+    """Counts of a filtered coded-quotation retrieval plus its unfiltered and document-scope totals."""
+
+    retrieval: RetrievalCounts
+    unfiltered_total: int
+    documents_in_scope: int
+    documents_total: int
+
+
+def retrieval_counts_text(counts: RetrievalCounts) -> str:
     """The result counts under "Citas codificadas": distinct quotations and matching codings (never mixed up)."""
-    if include_subcodes:
+    if counts.include_subcodes:
         text = (
-            f"Citas: {total} (directas: {direct}; solo por subc\u00f3digos: {subcode_only})"
-            f" \u00b7 Codificaciones coincidentes: {matching_codings}"
+            f"Citas: {counts.total} (directas: {counts.direct}; solo por subc\u00f3digos: {counts.subcode_only})"
+            f" \u00b7 Codificaciones coincidentes: {counts.matching_codings}"
         )
     else:
-        text = f"Citas: {total} \u00b7 Codificaciones: {matching_codings}"
-    return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
+        text = f"Citas: {counts.total} \u00b7 Codificaciones: {counts.matching_codings}"
+    return text if counts.codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
 
 
 def retrieval_match_text(matches: list[tuple[bool, tuple[str, ...]]]) -> str:
@@ -157,7 +178,7 @@ def retrieval_filter_summary_text(state: str, documents: int, groups: int, attri
 
 def retrieval_filter_summary_tooltip(state: str, documents: int, groups: int, attributes: int) -> str:
     """The same line as a whole sentence (tooltip and accessible name)."""
-    if not (documents or groups or attributes):
+    if not _has_retrieval_filter_criteria(documents, groups, attributes):
         return ""
     if state == "failed":
         return RETRIEVAL_FILTER_FAILED
@@ -169,31 +190,24 @@ def retrieval_filter_summary_tooltip(state: str, documents: int, groups: int, at
     return f"Filtro de citas activo: {shown}"
 
 
-def filtered_retrieval_counts_text(
-    total: int,
-    unfiltered_total: int,
-    direct: int,
-    subcode_only: int,
-    matching_codings: int,
-    documents_in_scope: int,
-    documents_total: int,
-    *,
-    include_subcodes: bool,
-    codable: bool,
-) -> str:
+def filtered_retrieval_counts_text(counts: FilteredRetrievalCounts) -> str:
     """The counts under "Citas codificadas" while a filter is active: every figure comes from the result's own counts
     (never from the visible rows). The quotations that pass the filter are shown against those of the same code and
     subcode setting without a filter; the documents in scope against all the project's documents."""
-    head = f"Citas con filtro: {total} de {unfiltered_total} sin filtro"
-    if include_subcodes:
-        head += f" (directas: {direct}; solo por subc\u00f3digos: {subcode_only})"
-        coding = f"Codificaciones coincidentes: {matching_codings}"
+    retrieval = counts.retrieval
+    head = f"Citas con filtro: {retrieval.total} de {counts.unfiltered_total} sin filtro"
+    if retrieval.include_subcodes:
+        head += f" (directas: {retrieval.direct}; solo por subc\u00f3digos: {retrieval.subcode_only})"
+        coding = f"Codificaciones coincidentes: {retrieval.matching_codings}"
     else:
-        coding = f"Codificaciones: {matching_codings}"
-    text = f"{head} \u00b7 {coding} \u00b7 Documentos en el filtro: {documents_in_scope} de {documents_total}"
-    if total == 0:
+        coding = f"Codificaciones: {retrieval.matching_codings}"
+    text = (
+        f"{head} \u00b7 {coding} \u00b7 Documentos en el filtro: "
+        f"{counts.documents_in_scope} de {counts.documents_total}"
+    )
+    if retrieval.total == 0:
         text = f"{RETRIEVAL_FILTER_NO_MATCH} {text}"
-    return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
+    return text if retrieval.codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
 
 
 # Stage A9.2e: what is *painted* in the narrow right column while a filter is active. The full sentences above stay the
@@ -206,7 +220,7 @@ RETRIEVAL_FILTER_FAILED_BRIEF: Final = "Filtro con error"
 def retrieval_filter_summary_abridged(state: str, documents: int, groups: int, attributes: int) -> str:
     """The criteria line of the heading when the whole of ``retrieval_filter_summary_text`` does not fit: the state
     alone (the counts of criteria are in the tooltip and the accessible name, the dialog lists the criteria)."""
-    if not (documents or groups or attributes):
+    if not _has_retrieval_filter_criteria(documents, groups, attributes):
         return ""
     if state == "unavailable":
         return RETRIEVAL_RESULTS_UNAVAILABLE
@@ -217,17 +231,19 @@ def retrieval_filter_summary_abridged(state: str, documents: int, groups: int, a
     return RETRIEVAL_FILTER_ACTIVE_SHORT
 
 
-def filtered_retrieval_counts_abridged(
-    total: int, unfiltered_total: int, documents_in_scope: int, documents_total: int, *, codable: bool
-) -> str:
+def filtered_retrieval_counts_abridged(counts: FilteredRetrievalCounts) -> str:
     """The one-line counts under an active filter, for when ``filtered_retrieval_counts_text`` (the whole detail, the
     tooltip and the accessible name) does not fit on one line: the quotations that pass against all of them, and the
     documents in scope against all the documents. Without results it says so first (a valid empty state)."""
-    if total == 0:
-        text = f"{RETRIEVAL_FILTER_NO_MATCH.rstrip('.')} ({total} de {unfiltered_total})"
+    retrieval = counts.retrieval
+    if retrieval.total == 0:
+        text = f"{RETRIEVAL_FILTER_NO_MATCH.rstrip('.')} ({retrieval.total} de {counts.unfiltered_total})"
     else:
-        text = f"Citas: {total} de {unfiltered_total} \u00b7 Documentos: {documents_in_scope} de {documents_total}"
-    return text if codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
+        text = (
+            f"Citas: {retrieval.total} de {counts.unfiltered_total} \u00b7 Documentos: "
+            f"{counts.documents_in_scope} de {counts.documents_total}"
+        )
+    return text if retrieval.codable else f"{text} \u00b7 {CATEGORY_NOT_APPLIED}"
 
 
 def filtered_retrieval_error_text(error: ErrorInfoLike, reason: str | None) -> str:
@@ -331,11 +347,10 @@ def retrieval_value_identity(value: str) -> str:
     return "[" + " ".join(f"U+{ord(char):04X}" for char in value) + "]"
 
 
-def _append_group_criteria(
-    items: list[str], lines: list[str], singular: str, plural: str, names: Sequence[str]
-) -> None:
+def _append_group_criteria(items: list[str], lines: list[str], labels: tuple[str, str], names: Sequence[str]) -> None:
     if not names:
         return
+    singular, plural = labels
     items.extend(f"{singular} {name}" for name in names)
     lines.append(f"{plural}: " + " o ".join(names))
 
@@ -355,7 +370,7 @@ def named_retrieval_criteria(
     items: list[str] = []
     lines: list[str] = []
     for singular, plural, names in (("documento", "Documentos", documents), ("grupo", "Grupos", groups)):
-        _append_group_criteria(items, lines, singular, plural, names)
+        _append_group_criteria(items, lines, (singular, plural), names)
     for name, values, missing in attributes:
         item, line = _named_retrieval_attribute_criteria(name, values, missing)
         items.append(item)
@@ -465,7 +480,7 @@ def search_query_reason_text(reason: str) -> str:
 
 def search_scope_summary_text(documents: int, groups: int, attributes: int) -> str:
     """Content-free count summary of the active search scope (empty when unrestricted)."""
-    if not (documents or groups or attributes):
+    if not _has_retrieval_filter_criteria(documents, groups, attributes):
         return ""
     return f"{SEARCH_SCOPE_ACTIVE_PREFIX}: {retrieval_filter_description(documents, groups, attributes)}"
 
@@ -476,27 +491,31 @@ def _search_zero_hits_text(documents_searched: int, documents_total: int, *, sco
     return f"0 coincidencias ({_count(documents_searched, 'documento', 'documentos')})"
 
 
-def search_summary_text(
-    shown_hits: int,
-    total_hits: int,
-    documents_with_hits: int,
-    documents_searched: int,
-    documents_total: int,
-    *,
-    truncated: bool,
-    scoped: bool,
-) -> str:
+@dataclass(frozen=True, slots=True)
+class SearchSummaryCounts:
+    """Counts and flags of a content-free search result summary."""
+
+    shown_hits: int
+    total_hits: int
+    documents_with_hits: int
+    documents_searched: int
+    documents_total: int
+    truncated: bool
+    scoped: bool
+
+
+def search_summary_text(counts: SearchSummaryCounts) -> str:
     """Content-free summary of search results (counts only; never includes query text or corpus content)."""
-    if total_hits == 0:
-        return _search_zero_hits_text(documents_searched, documents_total, scoped=scoped)
-    if truncated or shown_hits < total_hits:
-        hits_part = f"Mostrando {shown_hits} de {_count(total_hits, 'coincidencia', 'coincidencias')}"
+    if counts.total_hits == 0:
+        return _search_zero_hits_text(counts.documents_searched, counts.documents_total, scoped=counts.scoped)
+    if counts.truncated or counts.shown_hits < counts.total_hits:
+        hits_part = f"Mostrando {counts.shown_hits} de {_count(counts.total_hits, 'coincidencia', 'coincidencias')}"
     else:
-        hits_part = _count(total_hits, "coincidencia", "coincidencias")
-    docs_part = f"en {_count(documents_with_hits, 'documento', 'documentos')}"
-    if scoped:
-        return f"{hits_part} {docs_part} \u00b7 Alcance: {documents_searched} de {documents_total} docs."
-    return f"{hits_part} {docs_part} (de {documents_searched})"
+        hits_part = _count(counts.total_hits, "coincidencia", "coincidencias")
+    docs_part = f"en {_count(counts.documents_with_hits, 'documento', 'documentos')}"
+    if counts.scoped:
+        return f"{hits_part} {docs_part} \u00b7 Alcance: {counts.documents_searched} de {counts.documents_total} docs."
+    return f"{hits_part} {docs_part} (de {counts.documents_searched})"
 
 
 def _search_query_reason_error_text(error: ContextErrorLike, reason: str | None, field: str | None) -> str | None:
@@ -606,31 +625,37 @@ def comparison_axis_label(axis: str, attribute_name: str | None) -> str:
     return COMPARISON_AXIS_GROUPS
 
 
-def comparison_summary_text(
-    code_name: str,
-    *,
-    include_subcodes: bool,
-    axis: str,
-    attribute_name: str | None,
-    slice_count: int,
-    union_distinct_quotations: int,
-    sum_slice_quotations: int,
-    unfiltered_total_quotations: int,
-    documents_total: int,
-) -> str:
+@dataclass(frozen=True, slots=True)
+class ComparisonSummaryCounts:
+    """Fields of an active comparative retrieval shown in its concise summary line."""
+
+    code_name: str
+    include_subcodes: bool
+    axis: str
+    attribute_name: str | None
+    slice_count: int
+    union_distinct_quotations: int
+    sum_slice_quotations: int
+    unfiltered_total_quotations: int
+    documents_total: int
+
+
+def comparison_summary_text(counts: ComparisonSummaryCounts) -> str:
     """Concise summary line for an active comparative retrieval (no document content or quotation excerpts)."""
-    sub_note = " (+ subc\u00f3digos)" if include_subcodes else ""
-    axis_desc = comparison_axis_label(axis, attribute_name)
-    if sum_slice_quotations != union_distinct_quotations:
+    sub_note = " (+ subc\u00f3digos)" if counts.include_subcodes else ""
+    axis_desc = comparison_axis_label(counts.axis, counts.attribute_name)
+    if counts.sum_slice_quotations != counts.union_distinct_quotations:
         quotes_part = (
-            f"Citas: {union_distinct_quotations} distintas ({sum_slice_quotations} en segmentos) "
-            f"de {unfiltered_total_quotations}"
+            f"Citas: {counts.union_distinct_quotations} distintas "
+            f"({counts.sum_slice_quotations} en segmentos) "
+            f"de {counts.unfiltered_total_quotations}"
         )
     else:
-        quotes_part = f"Citas: {union_distinct_quotations} de {unfiltered_total_quotations}"
+        quotes_part = f"Citas: {counts.union_distinct_quotations} de {counts.unfiltered_total_quotations}"
     return (
-        f"{code_name}{sub_note} \u00b7 {axis_desc} ({_count(slice_count, 'segmento', 'segmentos')}) "
-        f"\u00b7 {quotes_part} \u00b7 {_count(documents_total, 'documento', 'documentos')}"
+        f"{counts.code_name}{sub_note} \u00b7 {axis_desc} "
+        f"({_count(counts.slice_count, 'segmento', 'segmentos')}) "
+        f"\u00b7 {quotes_part} \u00b7 {_count(counts.documents_total, 'documento', 'documentos')}"
     )
 
 

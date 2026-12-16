@@ -6,6 +6,7 @@ internal errors (unexpected; reported as such).
 """
 
 import unicodedata
+from dataclasses import dataclass
 from typing import Final, Protocol
 
 from aspicioqda.app.session import BackupWarning
@@ -344,21 +345,26 @@ def document_delete_confirmation(impact: DocumentDeletionImpactLike) -> str:
     )
 
 
-def document_deleted_text(
-    quotations: int,
-    codings: int,
-    memo_links: int,
-    group_memberships: int,
-    attribute_values: int,
-    revisions: int,
-) -> str:
+@dataclass(frozen=True, slots=True)
+class DocumentDeletionCounts:
+    """Removed counts of one completed document deletion."""
+
+    quotations: int
+    codings: int
+    memo_links: int
+    group_memberships: int
+    attribute_values: int
+    revisions: int
+
+
+def document_deleted_text(counts: DocumentDeletionCounts) -> str:
     return (
-        f"Documento eliminado ({_count(quotations, 'cita', 'citas')}, "
-        f"{_count(codings, 'codificaci\u00f3n', 'codificaciones')}, "
-        f"{_count(revisions, 'revisi\u00f3n', 'revisiones')}, "
-        f"{_count(memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}, "
-        f"{_count(attribute_values, 'valor de atributo', 'valores de atributo')} y "
-        f"{_count(group_memberships, 'pertenencia', 'pertenencias')}). "
+        f"Documento eliminado ({_count(counts.quotations, 'cita', 'citas')}, "
+        f"{_count(counts.codings, 'codificaci\u00f3n', 'codificaciones')}, "
+        f"{_count(counts.revisions, 'revisi\u00f3n', 'revisiones')}, "
+        f"{_count(counts.memo_links, 'v\u00ednculo de memo', 'v\u00ednculos de memo')}, "
+        f"{_count(counts.attribute_values, 'valor de atributo', 'valores de atributo')} y "
+        f"{_count(counts.group_memberships, 'pertenencia', 'pertenencias')}). "
         "Los memos, c\u00f3digos, grupos y atributos se conservan. "
         "Se conserva la copia de seguridad verificada anterior."
     )
