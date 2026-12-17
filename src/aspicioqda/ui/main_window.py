@@ -3319,12 +3319,14 @@ class MainWindow(QMainWindow):
         self._retrieval_shown = shown_retrieval(value, EMPTY_RETRIEVAL_FILTER, include)
         self.coded_counts.show_counts(
             messages.retrieval_counts_text(
-                value.total_quotations,
-                value.direct_quotations,
-                value.subcode_only_quotations,
-                value.matching_codings,
-                include_subcodes=include,
-                codable=value.is_codable,
+                messages.RetrievalCounts(
+                    total=value.total_quotations,
+                    direct=value.direct_quotations,
+                    subcode_only=value.subcode_only_quotations,
+                    matching_codings=value.matching_codings,
+                    include_subcodes=include,
+                    codable=value.is_codable,
+                )
             )
         )
         self._close_retrieval_details()  # what it showed is no longer what the panel shows
@@ -3822,25 +3824,22 @@ class MainWindow(QMainWindow):
         self._retrieval_pending_seq = None
         self._retrieval_display = _RetrievalDisplay(seq, value.documents_in_scope)
         self._retrieval_shown = shown_retrieval(value, criteria, include)
-        self.coded_counts.show_counts(  # the whole detail is the text, tooltip and accessible name; one line is painted
-            messages.filtered_retrieval_counts_text(
-                retrieval.total_quotations,
-                value.unfiltered_total_quotations,
-                retrieval.direct_quotations,
-                retrieval.subcode_only_quotations,
-                retrieval.matching_codings,
-                value.documents_in_scope,
-                value.documents_total,
+        filtered_counts = messages.FilteredRetrievalCounts(
+            messages.RetrievalCounts(
+                total=retrieval.total_quotations,
+                direct=retrieval.direct_quotations,
+                subcode_only=retrieval.subcode_only_quotations,
+                matching_codings=retrieval.matching_codings,
                 include_subcodes=include,
                 codable=retrieval.is_codable,
             ),
-            messages.filtered_retrieval_counts_abridged(
-                retrieval.total_quotations,
-                value.unfiltered_total_quotations,
-                value.documents_in_scope,
-                value.documents_total,
-                codable=retrieval.is_codable,
-            ),
+            unfiltered_total=value.unfiltered_total_quotations,
+            documents_in_scope=value.documents_in_scope,
+            documents_total=value.documents_total,
+        )
+        self.coded_counts.show_counts(  # the whole detail is the text, tooltip and accessible name; one line is painted
+            messages.filtered_retrieval_counts_text(filtered_counts),
+            messages.filtered_retrieval_counts_abridged(filtered_counts),
         )
         self._set_retrieval_filter_state("ready")
         self._update_actions()
@@ -5137,15 +5136,7 @@ class MainWindow(QMainWindow):
             lambda: self.prompts.confirm_deletion_action(
                 self,
                 messages.DELETE_DOCUMENT.rstrip("\u2026"),
-                messages.document_delete_confirmation(
-                    value.name,
-                    quotations=value.quotations,
-                    codings=value.codings,
-                    memo_links=value.memo_links,
-                    group_memberships=value.group_memberships,
-                    attribute_values=value.attribute_values,
-                    revisions=value.revisions,
-                ),
+                messages.document_delete_confirmation(value),
                 messages.DELETE_DOCUMENT_ACCEPT,
             ),
             invoker=invoker,
@@ -5169,12 +5160,14 @@ class MainWindow(QMainWindow):
         self._show(
             "info",
             messages.document_deleted_text(
-                value.removed_quotations,
-                value.removed_codings,
-                value.removed_memo_links,
-                value.removed_group_memberships,
-                value.removed_attribute_values,
-                value.removed_revisions,
+                messages.DocumentDeletionCounts(
+                    quotations=value.removed_quotations,
+                    codings=value.removed_codings,
+                    memo_links=value.removed_memo_links,
+                    group_memberships=value.removed_group_memberships,
+                    attribute_values=value.removed_attribute_values,
+                    revisions=value.removed_revisions,
+                )
             ),
         )
         self._reload_documents(select=None if fallback is None else DocumentId(fallback))
@@ -5586,9 +5579,11 @@ class MainWindow(QMainWindow):
             messages.refi_export_error_text(
                 error,
                 error.reason,
-                entity=error.entity,
-                field=error.field,
-                codepoint=error.codepoint,
+                details=messages.RefiXmlErrorDetails(
+                    entity=error.entity,
+                    field=error.field,
+                    codepoint=error.codepoint,
+                ),
             ),
         )
 

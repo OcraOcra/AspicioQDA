@@ -321,13 +321,15 @@ class SearchPanel(QWidget):
             self.results_table.blockSignals(False)
 
         summary = messages.search_summary_text(
-            len(self._hits),
-            results.total_hits,
-            results.documents_with_hits,
-            results.documents_searched,
-            results.documents_total,
-            truncated=results.truncated,
-            scoped=not results.criteria.is_empty,
+            messages.SearchSummaryCounts(
+                shown_hits=len(self._hits),
+                total_hits=results.total_hits,
+                documents_with_hits=results.documents_with_hits,
+                documents_searched=results.documents_searched,
+                documents_total=results.documents_total,
+                truncated=results.truncated,
+                scoped=not results.criteria.is_empty,
+            )
         )
         self.summary_label.set_content(summary, self._scope_summary)
         self.state_label.set_content(messages.SEARCH_NO_HITS if results.total_hits == 0 else "", "")

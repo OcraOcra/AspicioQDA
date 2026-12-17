@@ -649,15 +649,19 @@ class Run:
             f"{label}: every count line equals the oracle",
             shown["counts"]
             == messages.filtered_retrieval_counts_text(
-                len(wanted.quotations),
-                wanted.unfiltered_total,
-                wanted.direct,
-                len(wanted.quotations) - wanted.direct,
-                wanted.matching_codings,
-                len(wanted.in_scope),
-                wanted.documents_total,
-                include_subcodes=include,
-                codable=True,
+                messages.FilteredRetrievalCounts(
+                    messages.RetrievalCounts(
+                        total=len(wanted.quotations),
+                        direct=wanted.direct,
+                        subcode_only=len(wanted.quotations) - wanted.direct,
+                        matching_codings=wanted.matching_codings,
+                        include_subcodes=include,
+                        codable=True,
+                    ),
+                    unfiltered_total=wanted.unfiltered_total,
+                    documents_in_scope=len(wanted.in_scope),
+                    documents_total=wanted.documents_total,
+                )
             ),
             f"{shown['counts']!r}",
         )
@@ -697,12 +701,14 @@ def run_scenarios(run: Run, defect: str | None) -> None:
         "unfiltered counts keep the Stage 6b wording",
         unfiltered["counts"]
         == messages.retrieval_counts_text(
-            len(base.quotations),
-            base.direct,
-            len(base.quotations) - base.direct,
-            base.matching_codings,
-            include_subcodes=True,
-            codable=True,
+            messages.RetrievalCounts(
+                total=len(base.quotations),
+                direct=base.direct,
+                subcode_only=len(base.quotations) - base.direct,
+                matching_codings=base.matching_codings,
+                include_subcodes=True,
+                codable=True,
+            )
         ),
         unfiltered["counts"],
     )
@@ -1336,7 +1342,19 @@ def run_compact(run: Run) -> None:
     run.apply(criteria)
     wanted = run.matches_oracle("compact filtered", "E", True, criteria)
     abridged = messages.filtered_retrieval_counts_abridged(
-        len(wanted.quotations), wanted.unfiltered_total, len(wanted.in_scope), wanted.documents_total, codable=True
+        messages.FilteredRetrievalCounts(
+            messages.RetrievalCounts(
+                total=len(wanted.quotations),
+                direct=wanted.direct,
+                subcode_only=len(wanted.quotations) - wanted.direct,
+                matching_codings=wanted.matching_codings,
+                include_subcodes=True,
+                codable=True,
+            ),
+            unfiltered_total=wanted.unfiltered_total,
+            documents_in_scope=len(wanted.in_scope),
+            documents_total=wanted.documents_total,
+        )
     )
     run.check(
         "filtered: the counts are one line of constant height",
@@ -1428,15 +1446,19 @@ def run_details(run: Run) -> None:
     run.apply(criteria)
     wanted = run.matches_oracle("details: the filtered panel", "E", True, criteria)
     counts_full = messages.filtered_retrieval_counts_text(
-        len(wanted.quotations),
-        wanted.unfiltered_total,
-        wanted.direct,
-        len(wanted.quotations) - wanted.direct,
-        wanted.matching_codings,
-        len(wanted.in_scope),
-        wanted.documents_total,
-        include_subcodes=True,
-        codable=True,
+        messages.FilteredRetrievalCounts(
+            messages.RetrievalCounts(
+                total=len(wanted.quotations),
+                direct=wanted.direct,
+                subcode_only=len(wanted.quotations) - wanted.direct,
+                matching_codings=wanted.matching_codings,
+                include_subcodes=True,
+                codable=True,
+            ),
+            unfiltered_total=wanted.unfiltered_total,
+            documents_in_scope=len(wanted.in_scope),
+            documents_total=wanted.documents_total,
+        )
     )
     summary_full = messages.retrieval_filter_summary_tooltip("ready", 0, 1, 0)
     expected_text = messages.retrieval_details_text(

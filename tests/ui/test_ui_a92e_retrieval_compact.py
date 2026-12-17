@@ -95,7 +95,14 @@ def test_with_a_filter_the_counts_are_one_abridged_line_and_the_whole_sentence_i
         "Documentos en el filtro: 2 de 3",
     ):
         assert figure in label.accessibleName(), figure  # nothing needed by assistive technology is abridged away
-    abridged = messages.filtered_retrieval_counts_abridged(4, 6, 2, 3, codable=True)
+    abridged = messages.filtered_retrieval_counts_abridged(
+        messages.FilteredRetrievalCounts(
+            messages.RetrievalCounts(4, 0, 0, 0, False, True),
+            unfiltered_total=6,
+            documents_in_scope=2,
+            documents_total=3,
+        )
+    )
     assert abridged == "Citas: 4 de 6 \u00b7 Documentos: 2 de 3"
     assert not label.wordWrap() and not label.hasHeightForWidth()  # one line; its height does not depend on its width
     shown = label.shown_text()
@@ -108,12 +115,34 @@ def test_with_a_filter_the_counts_are_one_abridged_line_and_the_whole_sentence_i
 
 
 def test_the_abridged_counts_name_the_quotations_and_the_documents_and_keep_the_empty_and_category_cases() -> None:
-    assert messages.filtered_retrieval_counts_abridged(2, 14, 1, 6, codable=True) == (
-        "Citas: 2 de 14 \u00b7 Documentos: 1 de 6"
+    assert (
+        messages.filtered_retrieval_counts_abridged(
+            messages.FilteredRetrievalCounts(
+                messages.RetrievalCounts(2, 0, 0, 0, False, True),
+                unfiltered_total=14,
+                documents_in_scope=1,
+                documents_total=6,
+            )
+        )
+        == "Citas: 2 de 14 \u00b7 Documentos: 1 de 6"
     )
-    empty = messages.filtered_retrieval_counts_abridged(0, 14, 0, 6, codable=True)
+    empty = messages.filtered_retrieval_counts_abridged(
+        messages.FilteredRetrievalCounts(
+            messages.RetrievalCounts(0, 0, 0, 0, False, True),
+            unfiltered_total=14,
+            documents_in_scope=0,
+            documents_total=6,
+        )
+    )
     assert empty == "Ninguna cita cumple el filtro (0 de 14)"  # a valid empty state says so first
-    category = messages.filtered_retrieval_counts_abridged(0, 3, 1, 3, codable=False)
+    category = messages.filtered_retrieval_counts_abridged(
+        messages.FilteredRetrievalCounts(
+            messages.RetrievalCounts(0, 0, 0, 0, False, False),
+            unfiltered_total=3,
+            documents_in_scope=1,
+            documents_total=3,
+        )
+    )
     assert category.endswith(messages.CATEGORY_NOT_APPLIED)
     assert "error" not in empty.lower()  # an empty result and a failure never read alike
 
