@@ -937,6 +937,18 @@ def list_quotations(q: Reader, document_id: DocumentId) -> list[Quotation]:
     return [_load("quotation", row, _quotation) for row in rows]
 
 
+def list_quotation_order(q: Reader) -> list[tuple[DocumentId, QuotationId]]:
+    """Every quotation id with its document id, in document listing order, then position and id.
+
+    Read-only deterministic display-numbering aid; it adds no schema column and changes nothing stored.
+    """
+    rows = _reader(q).query(
+        "SELECT q.document_id, q.id FROM quotation q JOIN document d ON d.id = q.document_id"
+        " ORDER BY d.created_at, d.id, q.start_cp, q.end_cp, q.id"
+    )
+    return [(DocumentId(str(row[0])), QuotationId(str(row[1]))) for row in rows]
+
+
 def list_quotations_for_code(q: Reader, code_id: CodeId) -> list[Quotation]:
     """The quotations coded with ``code_id`` (this code only, not its descendants), read-only (Stage 5.1).
 

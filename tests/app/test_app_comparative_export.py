@@ -115,7 +115,15 @@ def test_group_comparison_overlap_transparency_and_oracle_parity(
 
     detail_sheet = wb["Citas por segmento"]
     assert detail_sheet.headers == COMPARATIVE_CSV_COLUMNS
-    assert len(COMPARATIVE_CSV_COLUMNS) == 31
+    assert len(COMPARATIVE_CSV_COLUMNS) == 32
+    assert COMPARATIVE_CSV_COLUMNS[-6:] == (
+        "coincidencia",
+        "profundidad_subcodigo",
+        "ruta_codigo",
+        "codigo_seleccionado_id",
+        "incluye_subcodigos",
+        "cita_referencia",
+    )
     assert len(detail_sheet.rows) == 6
     # Overlapping quotation q2 appears in BOTH slice 1 and slice 3 (zero silent deduplication!)
     q2_slices = [r["segmento_indice"] for r in detail_sheet.rows if r["cita_id"] == q2]

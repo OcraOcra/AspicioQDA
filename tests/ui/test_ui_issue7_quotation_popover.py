@@ -259,7 +259,7 @@ def test_single_click_selects_quotation_and_single_click_outside_clears(
     assert popover.frameShape() == popover.Shape.StyledPanel
     title = popover.findChild(QLabel, "quotationPopoverLabel")
     assert title is not None
-    assert title.text() == messages.quotation_popover_label(LOW_START, LOW_END)
+    assert title.text() == messages.quotation_popover_label(2)
     assert popover.menu_button.text() == "..."
     assert popover.add_code_button.text() == messages.QUOTATION_POPOVER_ADD_CODE
     assert popover.header.objectName() == "quotationPopoverHeader"
@@ -480,7 +480,7 @@ def test_astral_character_before_quotation_maps_utf16_and_code_points_on_click(
     assert active_range(window) == expected
     title = window.quotation_popover.findChild(QLabel, "quotationPopoverLabel")
     assert title is not None
-    assert title.text() == messages.quotation_popover_label(ASTRAL_START, ASTRAL_END)
+    assert title.text() == messages.quotation_popover_label(1)
 
 
 def test_theme_switch_with_active_quotation_reapplies_and_restores_fresh_palette(

@@ -48,22 +48,29 @@ def _export_xlsx_formula_protection_note(protected_cells: int) -> str:
     )
 
 
+def _csv_formula_protection_cells(protected_cells: int) -> str:
+    """Singular/plural wording of the CSV apostrophe guard for formula-like user-text cells."""
+    if protected_cells == 1:
+        return (
+            " 1 celda del CSV empieza ahora por un ap\u00f3strofo para que las hojas de c\u00e1lculo no la "
+            "ejecuten como f\u00f3rmula (columna celdas_protegidas)"
+        )
+    return (
+        f" {protected_cells} celdas del CSV empiezan ahora por un ap\u00f3strofo para que las hojas de "
+        "c\u00e1lculo no las ejecuten como f\u00f3rmulas (columna celdas_protegidas)"
+    )
+
+
 def _export_formula_protection_note(export_format: str, protected_cells: int, *, include_exact_alt: bool) -> str:
     """Content-free Spanish explanation of spreadsheet formula protection (CSV apostrophe vs XLSX quotePrefix; D9)."""
     if not protected_cells:
         return ""
     if export_format == "xlsx":
         return _export_xlsx_formula_protection_note(protected_cells)
+    detail = _csv_formula_protection_cells(protected_cells)
     if include_exact_alt:
-        return (
-            f" {protected_cells} celdas del CSV empiezan ahora por un ap\u00f3strofo para que las hojas de "
-            "c\u00e1lculo no las ejecuten como f\u00f3rmulas (columna celdas_protegidas); el texto exacto est\u00e1 "
-            "en las exportaciones Markdown y de texto."
-        )
-    return (
-        f" {protected_cells} celdas del CSV empiezan ahora por un ap\u00f3strofo para que las hojas de "
-        "c\u00e1lculo no las ejecuten como f\u00f3rmulas (columna celdas_protegidas)."
-    )
+        return f"{detail}; el texto exacto est\u00e1 en las exportaciones Markdown y de texto."
+    return f"{detail}."
 
 
 def _is_non_internal_constraint_change(error: ErrorInfoLike, reason: str | None, reason_token: str) -> bool:
@@ -132,11 +139,16 @@ def _export_xlsx_truncation_note(truncated_cells: int) -> str:
 
 def export_completed_text(summary: ExportSummary) -> str:
     """The completed export: what was written (counts only; no names, paths or content)."""
+    codings = _count(summary.codings, "codificaci\u00f3n", "codificaciones")
+    quotations = _count(summary.quotations, "cita", "citas")
+    documents = _count(summary.documents, "documento", "documentos")
     text = (
-        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): {summary.codings} "
-        f"codificaciones de {summary.quotations} citas en {summary.documents} documentos."
+        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): "
+        f"{codings} de {quotations} en {documents}."
     )
-    if summary.uncoded_quotations:
+    if summary.uncoded_quotations == 1:
+        text += " 1 cita sin codificar no se export\u00f3."
+    elif summary.uncoded_quotations > 1:
         text += f" {summary.uncoded_quotations} citas sin codificar no se exportaron."
     text += _export_formula_protection_note(
         summary.export_format.value, summary.protected_cells, include_exact_alt=True
@@ -184,9 +196,12 @@ RETRIEVAL_EXPORT_SUPERSEDED: Final = (
 
 def retrieval_export_completed_text(summary: RetrievalExportSummary) -> str:
     """The completed export of the shown retrieval: what was written (counts only; no names, paths or content)."""
+    codings = _count(summary.codings, "codificaci\u00f3n coincidente", "codificaciones coincidentes")
+    quotations = _count(summary.quotations, "cita", "citas")
+    documents = _count(summary.documents, "documento", "documentos")
     text = (
-        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): {summary.codings} "
-        f"codificaciones coincidentes de {summary.quotations} citas en {summary.documents} documentos "
+        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): "
+        f"{codings} de {quotations} en {documents} "
         f"({summary.direct_quotations} con el c\u00f3digo seleccionado, {summary.subcode_only_quotations} solo por "
         "subc\u00f3digos)."
     )
@@ -219,10 +234,12 @@ CODEBOOK_PRIVACY_REMINDER: Final = (
 
 def codebook_completed_text(summary: CodebookSummary) -> str:
     """The completed codebook export (counts only; no names, paths or content)."""
+    codes = _count(summary.codes, "c\u00f3digo", "c\u00f3digos")
+    categories = _count(summary.non_codable, "categor\u00eda que no se aplica", "categor\u00edas que no se aplican")
+    direct = _count(summary.direct_codings, "codificaci\u00f3n directa", "codificaciones directas")
     text = (
-        f"Libro de c\u00f3digos exportado ({FORMAT_NAMES[summary.export_format.value]}): {summary.codes} "
-        f"c\u00f3digos ({summary.root_codes} en la ra\u00edz, {summary.non_codable} categor\u00edas que no se "
-        f"aplican), {summary.direct_codings} codificaciones directas."
+        f"Libro de c\u00f3digos exportado ({FORMAT_NAMES[summary.export_format.value]}): {codes} "
+        f"({summary.root_codes} en la ra\u00edz, {categories}), {direct}."
     )
     text += _export_formula_protection_note(
         summary.export_format.value, summary.protected_cells, include_exact_alt=False
@@ -372,7 +389,7 @@ def search_export_completed_text(summary: SearchExportSummary) -> str:
         f"Exportaci\u00f3n de b\u00fasqueda completada ({fmt}): "
         f"{_count(summary.exported_hits, 'coincidencia', 'coincidencias')} "
         f"en {_count(summary.documents_with_hits, 'documento', 'documentos')} "
-        f"(de {summary.documents_searched} buscados)."
+        f"(de {_count(summary.documents_searched, 'buscado', 'buscados')})."
     )
     text += " Se aplic\u00f3 el alcance de b\u00fasqueda activo." if summary.filtered else " Sin filtro de alcance."
     if summary.truncated:

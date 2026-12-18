@@ -222,6 +222,7 @@ class CreateQuotation:
 class CreateCode:
     name: str
     parent_id: CodeId | None = None  # Stage 5.8: a subcode
+    color: str | None = None  # Issue #11: curated pastel colour chosen by the UI for new codes
 
 
 @dataclass(frozen=True, slots=True)
@@ -1019,7 +1020,7 @@ class SessionWorker(QThread):
                 )
                 return quotation
             case CreateCode():
-                return create_code(self._require(), request.name, parent_id=request.parent_id)
+                return create_code(self._require(), request.name, parent_id=request.parent_id, color=request.color)
             case EditCode():
                 edited: CodeChange = edit_code(
                     self._require(),

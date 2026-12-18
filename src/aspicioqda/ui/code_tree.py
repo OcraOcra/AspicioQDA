@@ -1,9 +1,9 @@
 """The codebook as an expandable tree, and the small dialogs that edit a code (Stage 5.8).
 
 The tree shows ``app.queries.code_hierarchy`` as returned (parents before children; siblings by exact code-point name,
-then id). Every item carries its code id; the window never identifies a code by its displayed text. Each label
-names the colour in words (or "sin color") next to a swatch, so colour is never the only cue, and marks codes that
-cannot be applied. Expansion survives refreshes: codes are expanded unless the user collapsed them.
+then id). Every item carries its code id; the window never identifies a code by its displayed text. Each label shows
+the code name; a present colour is rendered only by its swatch (never as hex text), uncoloured codes say "sin color",
+and non-codable codes say so. Expansion survives refreshes: codes are expanded unless the user collapsed them.
 """
 
 from typing import Final
@@ -33,11 +33,15 @@ ID_ROLE: Final = Qt.ItemDataRole.UserRole
 
 
 def code_label(node: CodeNode) -> str:
-    """``name (color #rrggbb)``, or ``name (sin color)``; non-codable codes say so."""
-    parts = [messages.color_text(node.color)]
+    """``name`` with only human notes: ``(sin color)`` when unset and the category note when not codable.
+
+    Internal hex colours are never shown as text; they are rendered only by the code's swatch.
+    """
+    parts = [messages.code_color_note(node.color)]
     if not node.is_codable:
         parts.append(messages.NOT_CODABLE_SUFFIX)
-    return f"{node.name} ({'; '.join(parts)})"
+    notes = [part for part in parts if part]
+    return f"{node.name} ({'; '.join(notes)})" if notes else node.name
 
 
 def _item_id(item: QTreeWidgetItem | None) -> str | None:
@@ -202,6 +206,9 @@ class CodeEditDialog(QDialog):
         self.description.setTabChangesFocus(True)
         self.description.setAccessibleName(messages.CODE_EDIT_DESCRIPTION_ACCESSIBLE)
         self.color: str | None = color
+        self.color_swatch = QLabel()
+        self.color_swatch.setObjectName("codeEditColorSwatch")
+        self.color_swatch.setFixedSize(16, 16)
         self.color_label = QLabel()
         self.color_label.setAccessibleName(messages.CODE_EDIT_COLOR_ACCESSIBLE)
         choose = QPushButton("Elegir color\u2026")
@@ -211,7 +218,7 @@ class CodeEditDialog(QDialog):
         choose.clicked.connect(self._choose)
         clear.clicked.connect(lambda: self._set_color(None))
         row = QHBoxLayout()
-        for widget in (self.color_label, choose, clear):
+        for widget in (self.color_swatch, self.color_label, choose, clear):
             row.addWidget(widget)
         name_label = QLabel("Nombre:")
         name_label.setBuddy(self.name)
@@ -235,9 +242,26 @@ class CodeEditDialog(QDialog):
 
     def _set_color(self, color: str | None) -> None:
         self.color = color
-        text = messages.color_text(color)
-        self.color_label.setText(text)
-        self.color_label.setAccessibleDescription(text)
+        state = messages.color_text(color)
+        self.color_label.setText(state)
+        self.color_label.setAccessibleDescription(state)
+        self.color_label.setToolTip(state)
+        self._refresh_swatch()
+
+    def _refresh_swatch(self) -> None:
+        state = messages.color_text(self.color)
+        swatch = theme.code_swatch(self.color, self.palette(), self.devicePixelRatioF())
+        self.color_swatch.setPixmap(swatch.pixmap(16, 16))
+        self.color_swatch.setAccessibleName(state)
+
+    def changeEvent(self, event: QEvent) -> None:  # Qt override
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._refresh_swatch()
 
     def _choose(self) -> None:
         initial = QColor(self.color) if self.color else self.palette().color(QPalette.ColorRole.Highlight)

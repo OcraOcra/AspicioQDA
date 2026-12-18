@@ -633,6 +633,7 @@ def predicted_statements(world: Large, found: FilteredRetrieval, include: bool, 
     if kept:
         distinct = {c for r in found.retrieval.quotations for c in world.codes_of[r.view.quotation_id]}
         total += batches(kept) + len(distinct)
+        total += 2  # Issue #11: read-only document and quotation display-numbering queries
     return total
 
 

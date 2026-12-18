@@ -26,7 +26,9 @@ quotes with internal double quotes doubled; records end with CRLF; line breaks i
 (``PROTECTED_COLUMNS``) whose first character is ``= + - @``, TAB or CR gets one apostrophe (``'``) prepended so
 spreadsheet programs do not evaluate it as a formula; the row's ``celdas_protegidas`` column names every column so
 prefixed (separated by ``;``). Removing exactly one leading apostrophe from those cells gives the exact stored text;
-the Markdown and text exports never add it.
+the Markdown and text exports never add it. **Known CSV limitation:** ``cita_referencia`` values such as ``1:2`` are
+written verbatim and are not formula-protected, because an added apostrophe would change the value for plain CSV
+readers; spreadsheet programs may auto-parse them as a time. XLSX keeps them as ``inlineStr`` and is unaffected.
 
 **Plain text** (``.txt``, lines end with LF). Report headings and labelled metadata lines, then each quotation
 between two delimiter lines, ``----- INICIO DEL CONTENIDO{tag} -----`` and ``----- FIN DEL CONTENIDO{tag} -----``,
@@ -278,6 +280,7 @@ CSV_COLUMNS: Final = (
     "codificacion_autoria_id",
     "codificacion_autoria_nombre",
     "celdas_protegidas",
+    "cita_referencia",
 )
 #: Columns holding user-entered text: the only cells that can start with a formula character.
 PROTECTED_COLUMNS: Final = frozenset(
@@ -312,7 +315,7 @@ def protect_cells(
 
 
 def base_csv_cells(document: ExportDocument, q: ExportQuotation, c: ExportCoding) -> dict[str, str]:
-    """The cells of one coding record for the columns of ``CSV_COLUMNS`` before ``celdas_protegidas``, unprotected."""
+    """The cells of one coding record for ``CSV_COLUMNS`` except ``celdas_protegidas`` (added by ``protect_cells``)."""
     return {
         "documento_id": document.document_id,
         "documento_nombre": document.name,
@@ -334,6 +337,7 @@ def base_csv_cells(document: ExportDocument, q: ExportQuotation, c: ExportCoding
         "codificacion_creada_en": c.created_at,
         "codificacion_autoria_id": c.created_by,
         "codificacion_autoria_nombre": c.created_by_name,
+        "cita_referencia": f"{document.document_number}:{q.quotation_number}",
     }
 
 
@@ -486,6 +490,7 @@ def base_xlsx_cells(document: ExportDocument, q: ExportQuotation, c: ExportCodin
         "codificacion_creada_en": c.created_at,
         "codificacion_autoria_id": c.created_by,
         "codificacion_autoria_nombre": c.created_by_name,
+        "cita_referencia": f"{document.document_number}:{q.quotation_number}",
     }
 
 

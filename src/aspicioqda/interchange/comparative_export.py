@@ -15,6 +15,8 @@ Key guarantees:
   ``overlapping_quotations``) are stated explicitly.
 - **Exact slice order and completeness:** user slice order ``1..K``, empty slices, and explicit ``Sin valor`` slices
   are preserved intact in ``Segmentos`` (XLSX) and in the Markdown summary table and ``## Segmento i de K`` sections.
+- **Known CSV limitation:** ``cita_referencia`` is written verbatim (not formula-protected), so spreadsheet programs
+  may auto-parse values such as ``1:2`` as a time; XLSX keeps them as ``inlineStr`` and is unaffected.
 """
 
 from dataclasses import dataclass
@@ -90,12 +92,13 @@ COMPARATIVE_CSV_COLUMNS: Final = (
     "segmento_id",
     "segmento_valor",
     "segmento_sin_valor",
-    *CSV_COLUMNS,
+    *CSV_COLUMNS[:-1],  # the original Stage 5.5 columns, without the trailing cita_referencia
     "coincidencia",
     "profundidad_subcodigo",
     "ruta_codigo",
     "codigo_seleccionado_id",
     "incluye_subcodigos",
+    "cita_referencia",
 )
 
 COMPARATIVE_SLICE_PROTECTED_COLUMNS: Final = frozenset({"segmento_etiqueta"})
@@ -172,7 +175,7 @@ def _path(c: RetrievedExportCoding) -> str:
 
 
 def render_comparative_csv(export: ComparativeExport) -> Rendered:
-    """Render comparative retrieval rows as RFC 4180 UTF-8 CSV (no BOM, CRLF) with 31 columns and formula guard."""
+    """Render comparative retrieval rows as RFC 4180 UTF-8 CSV (no BOM, CRLF) with 32 columns and formula guard."""
     records = [",".join(csv_field(col) for col in COMPARATIVE_CSV_COLUMNS)]
     protected_cells = 0
     axis_type = _slice_type(export.axis)

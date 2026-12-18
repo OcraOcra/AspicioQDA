@@ -36,6 +36,7 @@ from aspicioqda.app.retrieval import (
     CodeRetrieval,
     FilteredRetrieval,
     MatchKind,
+    RetrievedQuotation,
     retrieve_filtered_in,
 )
 from aspicioqda.app.session import ProjectSession, session_store
@@ -204,6 +205,10 @@ def _by_name(refs: list[ExportRef]) -> tuple[ExportRef, ...]:
     return tuple(sorted(refs, key=lambda ref: (ref.name, ref.ref_id)))
 
 
+def _document_numbers(items: tuple[RetrievedQuotation, ...]) -> dict[DocumentId, int]:
+    return {item.view.document_id: item.view.document_number for item in items}
+
+
 def retrieval_export(session: ProjectSession, shown: ShownRetrieval) -> RetrievalExport:
     """The displayed retrieval, read again in one transaction and checked against what was displayed (see the module
     docstring). Read-only; nothing is repaired, normalized or re-anchored."""
@@ -223,6 +228,7 @@ def retrieval_export(session: ProjectSession, shown: ShownRetrieval) -> Retrieva
         stored = {q.id: q for q in repo.list_quotations_by_ids(read, ids)} if ids else {}
         codings = {c.id: c for c in repo.list_codings_for_quotations(read, ids)} if ids else {}
         revisions: dict[RevisionId, SourceRevision] = {}
+        doc_numbers = _document_numbers(retrieval.quotations)
         by_document: dict[DocumentId, list[ExportQuotation]] = {}
         for item in retrieval.quotations:
             quotation = stored.get(item.view.quotation_id)
@@ -271,10 +277,13 @@ def retrieval_export(session: ProjectSession, shown: ShownRetrieval) -> Retrieva
                     quotation.created_by,
                     authors[quotation.created_by],
                     tuple(matched),
+                    item.view.quotation_number,
                 )
             )
         context = _filter_context(criteria, document_names, group_names, attributes)
-    documents = tuple(ExportDocument(d, document_names[d], tuple(qs)) for d, qs in by_document.items())
+    documents = tuple(
+        ExportDocument(d, document_names[d], tuple(qs), doc_numbers.get(d, 0)) for d, qs in by_document.items()
+    )
     return RetrievalExport(
         project.id,
         project.name,

@@ -425,7 +425,7 @@ class SearchPanel(QWidget):
         before_display = sanitize_single_line(before_raw)
         match_display = sanitize_single_line(hit.matched_text)
         after_display = sanitize_single_line(after_raw)
-        pos_display = f"{hit.anchor.start}\u2013{hit.anchor.end}"
+        reference = messages.quotation_reference_text(hit.document_number, hit.hit_number)
         kwic_tip = f"{before_display}{match_display}{after_display}"
 
         doc_item = QTableWidgetItem(doc_display)
@@ -444,9 +444,9 @@ class SearchPanel(QWidget):
         after_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         after_item.setToolTip(kwic_tip)
 
-        pos_item = QTableWidgetItem(pos_display)
+        pos_item = QTableWidgetItem(reference)
         pos_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        pos_item.setToolTip(pos_display)
+        pos_item.setToolTip(messages.quotation_position_tooltip(reference, hit.anchor.start, hit.anchor.end))
 
         for col, item in enumerate((doc_item, before_item, match_item, after_item, pos_item)):
             self.results_table.setItem(row, col, item)

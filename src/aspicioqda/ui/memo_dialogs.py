@@ -40,6 +40,7 @@ from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import MemoId
 from aspicioqda.domain.memos import check_memo_body, check_memo_title, check_quotation_comment
 from aspicioqda.ui import accessibility, messages, theme
+from aspicioqda.ui.code_tree import code_label
 from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 from aspicioqda.ui.worker import MemoLinkOptions
 
@@ -63,7 +64,7 @@ def sort_memos_spanish(memos: tuple[MemoSummary, ...]) -> list[MemoSummary]:
 
 
 def _quotation_snippet(text: str, limit: int = 80) -> str:
-    single = text.replace("\n", " ")
+    single = text.replace("\n", " ").strip()
     return single if len(single) <= limit else single[: limit - 3] + "..."
 
 
@@ -77,8 +78,10 @@ class QuotationCommentDialog(QDialog):
         self.setAccessibleName(messages.QUOTATION_COMMENT_TITLE)
         self.setModal(True)
 
-        range_label = QLabel(f"{messages.QUOTATION_COMMENT_SNIPPET} [{view.start}\u2013{view.end}]")
+        reference = messages.quotation_reference_text(view.document_number, view.quotation_number)
+        range_label = QLabel(f"{messages.QUOTATION_COMMENT_SNIPPET} {reference}")
         range_label.setObjectName("quotationCommentRange")
+        range_label.setToolTip(messages.quotation_position_tooltip(reference, view.start, view.end))
 
         self.snippet_view = QPlainTextEdit()
         self.snippet_view.setObjectName("quotationCommentSnippet")
@@ -233,7 +236,7 @@ class MemoLinkDialog(QDialog):
                 target = MemoTarget.code(node.code_id)
                 indent = "    " * node.depth
                 suffix = f" ({messages.MEMO_LINK_ALREADY})" if target in self._already_linked else ""
-                item = QListWidgetItem(f"{indent}{node.name} ({messages.color_text(node.color)}){suffix}")
+                item = QListWidgetItem(f"{indent}{code_label(node)}{suffix}")
                 item.setIcon(theme.code_swatch(node.color, pal, dpr))
                 item.setData(_DATA_ROLE, target)
                 self.target_list.addItem(item)
@@ -242,7 +245,9 @@ class MemoLinkDialog(QDialog):
                 target = MemoTarget.quotation(view.quotation_id)
                 suffix = f" ({messages.MEMO_LINK_ALREADY})" if target in self._already_linked else ""
                 snippet = _quotation_snippet(view.text_snapshot)
-                item = QListWidgetItem(f"{doc_name} [{view.start}\u2013{view.end}]: {snippet}{suffix}")
+                reference = messages.quotation_reference_text(view.document_number, view.quotation_number)
+                item = QListWidgetItem(f"{doc_name} \u00b7 {reference}: {snippet}{suffix}")
+                item.setToolTip(messages.quotation_position_tooltip(reference, view.start, view.end))
                 item.setData(_DATA_ROLE, target)
                 self.target_list.addItem(item)
 

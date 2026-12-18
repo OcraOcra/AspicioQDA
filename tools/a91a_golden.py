@@ -265,6 +265,10 @@ class World:
                     # ``edit_quotation_comment``; timestamps are never part of the pinned A9.1a golden.
                     parse_timestamp(value.modified_at, field="modified_at")
                     continue
+                if isinstance(value, QuotationView) and item.name in ("document_number", "quotation_number"):
+                    # Issue #11: deterministic display numbers derived from existing order; never stored and not part
+                    # of the pinned A9.1a golden (keeps every pinned hash unchanged).
+                    continue
                 out[item.name] = self.walk(getattr(value, item.name))
             if isinstance(value, DocumentFilter):
                 # Conditions are ordered by attribute id (a domain rule), and ids are random: the golden lists them

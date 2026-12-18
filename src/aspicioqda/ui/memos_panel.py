@@ -55,7 +55,7 @@ LINK_ROLE = Qt.ItemDataRole.UserRole
 
 
 def _snippet(text: str, limit: int = 70) -> str:
-    flat = text.replace("\n", " ")
+    flat = text.replace("\n", " ").strip()
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
@@ -93,6 +93,29 @@ def _compact_row(name: str, widgets: tuple[QWidget, ...], *, stretch_index: int 
     return container
 
 
+def _evidence_palette(palette: QPalette | None) -> QPalette:
+    if palette is not None:
+        return palette
+    app = QApplication.instance()
+    if isinstance(app, QApplication):
+        return app.palette()
+    return QPalette()
+
+
+def _code_evidence_label(link: CodeMemoLink) -> str:
+    notes = [messages.code_color_note(link.code_color)]
+    if not link.is_codable:
+        notes.append(messages.NOT_CODABLE_SUFFIX)
+    visible = [note for note in notes if note]
+    suffix = f" ({'; '.join(visible)})" if visible else ""
+    return f"[C\u00f3digo] {link.code_name}{suffix}"
+
+
+def _code_evidence_item(link: CodeMemoLink, palette: QPalette | None, dpr: float) -> tuple[str, str, QIcon | None]:
+    label = _code_evidence_label(link)
+    return label, label, theme.code_swatch(link.code_color, _evidence_palette(palette), dpr)
+
+
 def format_evidence_item(
     link: MemoLinkView, palette: QPalette | None = None, dpr: float = 1.0
 ) -> tuple[str, str, QIcon | None]:
@@ -101,24 +124,17 @@ def format_evidence_item(
         label = f"[Documento] {link.document_name}"
         return label, label, None
     if isinstance(link, CodeMemoLink):
-        color_desc = messages.color_text(link.code_color)
-        suffix = f"; {messages.NOT_CODABLE_SUFFIX}" if not link.is_codable else ""
-        label = f"[C\u00f3digo] {link.code_name} ({color_desc}{suffix})"
-        if palette is None:
-            app = QApplication.instance()
-            pal = app.palette() if isinstance(app, QApplication) else QPalette()
-        else:
-            pal = palette
-        return label, label, theme.code_swatch(link.code_color, pal, dpr)
+        return _code_evidence_item(link, palette, dpr)
     assert isinstance(link, QuotationMemoLink)
     rev_badge = (
         f"{messages.MEMO_REVISION_CURRENT} (n.\u00ba {link.revision_seq})"
         if link.is_current_revision
         else f"{messages.MEMO_REVISION_HISTORICAL} (n.\u00ba {link.revision_seq})"
     )
-    anchor_str = f"[{link.anchor.start}\u2013{link.anchor.end}]"
-    label = f"[Cita \u00b7 {rev_badge}] {link.document_name} {anchor_str}: {_snippet(link.text_snapshot)}"
-    tip = f"{link.document_name} {anchor_str} \u2014 {rev_badge}\n{link.text_snapshot}"
+    reference = messages.quotation_reference_text(link.document_number, link.quotation_number)
+    label = f"[Cita \u00b7 {rev_badge}] {link.document_name} \u00b7 {reference}: {_snippet(link.text_snapshot)}"
+    position = messages.quotation_position_tooltip(reference, link.anchor.start, link.anchor.end)
+    tip = f"{link.document_name} \u2014 {rev_badge}\n{position}\n{link.text_snapshot}"
     return label, tip, None
 
 

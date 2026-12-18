@@ -43,6 +43,7 @@ from typing import Literal
 
 from aspicioqda.app.context import QuotationContext, quotation_context_in_read
 from aspicioqda.app.hierarchy import validated_children
+from aspicioqda.app.queries import display_numbering
 from aspicioqda.app.session import BackupOutcome, ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, IntegrityError, StorageError, ValidationError
 from aspicioqda.domain.ids import AuthorId, CodeId, DocumentId, MemoId, QuotationId, RevisionId, new_id, parse_id
@@ -138,6 +139,9 @@ class QuotationMemoLink:
     is_current_revision: bool
     created_at: str
     created_by: AuthorId
+    #: Issue #11: deterministic 1-based display numbers derived from existing order (never stored).
+    document_number: int = 0
+    quotation_number: int = 0
 
     @property
     def target_kind(self) -> Literal["quotation"]:
@@ -525,6 +529,7 @@ def _resolve_link_views(read: Reader, memo_id: MemoId, raw_links: list[MemoLink]
         quotations = {q.id: q for q in repo.list_quotations_by_ids(read, quo_ids)}
         rev_seqs = repo.list_revision_seqs(read, [q.anchor.revision_id for q in quotations.values()])
         current_seqs = repo.list_current_revision_seqs(read, [q.document_id for q in quotations.values()])
+        document_numbers, quotation_numbers = display_numbering(read)
         for link in quo_links:
             assert link.quotation_id is not None
             quotation = quotations.get(link.quotation_id)
@@ -553,6 +558,8 @@ def _resolve_link_views(read: Reader, memo_id: MemoId, raw_links: list[MemoLink]
                     rev_seq == current_seq,
                     link.created_at,
                     link.created_by,
+                    document_numbers.get(quotation.document_id, 0),
+                    quotation_numbers.get(quotation.id, 0),
                 )
             )
         resolved_quos.sort(

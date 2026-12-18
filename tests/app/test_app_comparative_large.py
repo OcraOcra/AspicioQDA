@@ -441,6 +441,7 @@ def predicted_comparative_statements(world: Large, found: ComparativeRetrieval, 
         union_qids = {r.view.quotation_id for s in found.slices for r in s.retrieval.quotations}
         distinct_codes = {c for qid in union_qids for c in world.codes_of[qid]}
         total += batches(union_kept) + len(distinct_codes)
+        total += 2  # Issue #11: read-only document and quotation display-numbering queries
     return total
 
 

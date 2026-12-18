@@ -11,7 +11,9 @@ Supported formats: ``ExportFormat.XLSX`` (``.xlsx``), ``ExportFormat.CSV`` (``.c
 All formats preserve exact verbatim Unicode in ``contexto_izquierdo``, ``coincidencia``, and ``contexto_derecho``
 (including literal LF, U+2028, U+2029, NFD combining sequences, astral characters, and ZWJ sequences) and report exact
 ``total_hits``, ``exported_hits``, and ``truncated = (exported_hits < total_hits)`` honestly when hits exceed
-``MAX_SEARCH_EXPORT_HITS = 50_000``.
+``MAX_SEARCH_EXPORT_HITS = 50_000``. **Known CSV limitation:** ``cita_referencia`` (``{doc}:{cita}``, a per-document
+hit ordinal) is written verbatim (not formula-protected), so spreadsheet programs may auto-parse values such as
+``1:2`` as a time; XLSX keeps them as ``inlineStr`` and is unaffected.
 """
 
 from dataclasses import dataclass
@@ -78,6 +80,7 @@ SEARCH_CSV_COLUMNS: Final = (
     "filtro_activo",
     "criterios_filtro",
     "celdas_protegidas",
+    "cita_referencia",
 )
 
 SEARCH_PROTECTED_COLUMNS: Final = frozenset(
@@ -174,6 +177,7 @@ def _hit_csv_cells(export: SearchExport, hit: SearchHit, filtered: str, criteria
         "palabra_completa": _yes_no_ascii(export.query.whole_word),
         "filtro_activo": filtered,
         "criterios_filtro": criteria_json,
+        "cita_referencia": f"{hit.document_number}:{hit.hit_number}",
     }
 
 
@@ -201,6 +205,7 @@ def _hit_xlsx_cells(export: SearchExport, hit: SearchHit, filtered: str, criteri
         "palabra_completa": _yes_no_ascii(export.query.whole_word),
         "filtro_activo": filtered,
         "criterios_filtro": criteria_json,
+        "cita_referencia": f"{hit.document_number}:{hit.hit_number}",
     }
 
 

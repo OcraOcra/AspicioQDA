@@ -198,7 +198,7 @@ def test_coded_quotations_xlsx_parity_vs_csv_and_sqlite_oracle(
     data_sheet = wb["Citas codificadas"]
     assert data_sheet.headers == CSV_COLUMNS
     assert data_sheet.frozen_y_split == "1"
-    assert data_sheet.auto_filter_ref == "A1:U5"
+    assert data_sheet.auto_filter_ref == "A1:V5"
     assert len(data_sheet.rows) == len(csv_rows) == 4
 
     # Independent SQLite oracle check on stored quotations
