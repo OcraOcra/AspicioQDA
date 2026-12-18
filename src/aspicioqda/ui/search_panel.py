@@ -86,6 +86,7 @@ class SearchPanel(QWidget):
 
     search_requested = Signal()
     clear_requested = Signal()
+    query_cleared = Signal()
     scope_filter_requested = Signal()
     scope_clear_requested = Signal()
     hit_activated = Signal(object)  # SearchHit
@@ -118,6 +119,7 @@ class SearchPanel(QWidget):
         self.query_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.query_edit.setMinimumWidth(0)
         self.query_edit.returnPressed.connect(self.search_requested.emit)
+        self.query_edit.textChanged.connect(self._on_query_text_changed)
 
         self.search_button = _tool_button(messages.SEARCH_SUBMIT, object_name="searchSubmitButton")
         self.search_button.clicked.connect(self.search_requested.emit)
@@ -508,6 +510,10 @@ class SearchPanel(QWidget):
 
     def _update_idle_summary(self) -> None:
         self.summary_label.set_content(self._scope_summary if self._scope_active else "", "")
+
+    def _on_query_text_changed(self, text: str) -> None:
+        if not text:
+            self.query_cleared.emit()
 
     def _on_item_activated(self, item: QTableWidgetItem) -> None:
         self.results_table.setCurrentCell(item.row(), 0)

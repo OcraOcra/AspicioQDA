@@ -221,6 +221,7 @@ class QuotationTextView(QPlainTextEdit):
     selection_started = Signal()
     geometry_changed = Signal()
     dismiss_requested = Signal()
+    search_dismiss_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -306,11 +307,14 @@ class QuotationTextView(QPlainTextEdit):
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # Qt override
-        if event.key() == Qt.Key.Key_Escape and self._active_range is not None:
-            self.dismiss_requested.emit()
-            event.accept()
+        if event.key() != Qt.Key.Key_Escape:
+            super().keyPressEvent(event)
             return
-        super().keyPressEvent(event)
+        if self._active_range is not None:
+            self.dismiss_requested.emit()
+        else:
+            self.search_dismiss_requested.emit()
+        event.accept()
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:  # Qt override
         super().scrollContentsBy(dx, dy)
