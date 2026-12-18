@@ -208,3 +208,19 @@ def quotation_position_tooltip(reference: str, start: int, end: int) -> str:
 
 def quotation_popover_code_row(index: int, name: str) -> str:
     return f"{index}. {name}"
+
+
+# --- viewer context menu (Issue #12) -------------------------------------------------------------------------------
+
+VIEWER_CONTEXT_COPY: Final = "Copiar"
+VIEWER_CONTEXT_SELECT_ALL: Final = "Seleccionar todo"
+VIEWER_CONTEXT_APPLY_CODE: Final = "Aplicar c\u00f3digo..."
+VIEWER_CONTEXT_DELETE_QUOTATION: Final = "Eliminar cita"
+VIEWER_CONTEXT_MENU_ACCESSIBLE: Final = "Men\u00fa contextual del documento"
+QUOTATION_CONTEXT_MENU_ACCESSIBLE: Final = "Men\u00fa contextual de la cita"
+QUOTATION_REMOVE_CODE_SUBMENU_ACCESSIBLE: Final = "Quitar un c\u00f3digo de esta cita"
+
+
+def remove_coding_action_text(code_name: str) -> str:
+    """The direct context-menu action text when the quotation has a single assigned code."""
+    return f"Quitar c\u00f3digo: {code_name}"

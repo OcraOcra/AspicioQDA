@@ -10,11 +10,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPalette, QTextCursor
-from PySide6.QtWidgets import QListWidget
+from PySide6.QtGui import QAction, QColor, QIcon, QPalette, QTextCursor
+from PySide6.QtWidgets import QListWidget, QMenu
 
 from aspicioqda.app.queries import QuotationView
-from aspicioqda.domain.ids import QuotationId
+from aspicioqda.domain.ids import CodeId, QuotationId
 from aspicioqda.domain.offsets import U16Range
 from aspicioqda.ui import messages, theme
 from aspicioqda.ui.quotation_highlights import random_pastel_color, tokens_for_palette
@@ -24,6 +24,11 @@ if TYPE_CHECKING:
     from aspicioqda.ui.main_window import MainWindow
 
 QUOTATION_COLOR_ROLE = Qt.ItemDataRole.UserRole + 2
+
+
+def _menu_label(text: str) -> str:
+    """Escape user-authored ampersands so Qt never treats a code name as a mnemonic."""
+    return text.replace("&", "&&")
 
 
 class QuotationController:
@@ -246,6 +251,14 @@ class QuotationController:
         window._render_highlights()
         window._update_actions()
 
+    def _clear_active_overlay(self) -> None:
+        window = self.window
+        self._collapse_text_selection()
+        self._restore_selection_palette()
+        self._hide_quotation_popover()
+        window._render_highlights_for_selection(None)
+        window.text_view.set_active_range(None)
+
     def _activate_quotation_from_text(self, view: QuotationView, shown: U16Range) -> None:
         window = self.window
         self._set_document_quotation_selection(view.quotation_id)
@@ -294,3 +307,135 @@ class QuotationController:
         self._select_quotation_text_range(shown)
         self._apply_active_selection_palette()
         window.code_selected_passage()
+
+    # --- viewer right-click context menu (Issue #12) ---------------------------------------------------------------
+
+    def build_text_context_menu(self, pos: QPoint) -> QMenu:
+        """Build the document viewer menu for a right-click at viewport position ``pos``."""
+        window = self.window
+        menu = QMenu(window.text_view)
+        menu.setObjectName("documentViewerContextMenu")
+        if self._has_free_selection_at(pos):
+            return self._plain_viewer_menu(menu)
+        view = self._quotation_at_position(pos)
+        shown = None if view is None else window._displayed_range(view)
+        if view is None:
+            return self._plain_viewer_menu(menu)
+        if shown is None:
+            return self._plain_viewer_menu(menu)
+        self._activate_quotation_for_menu(view, shown)
+        menu.setAccessibleName(messages.QUOTATION_CONTEXT_MENU_ACCESSIBLE)
+        self._add_viewer_clipboard_actions(menu)
+        menu.addSeparator()
+        self._add_quotation_context_actions(menu, view)
+        return menu
+
+    def _has_free_selection_at(self, pos: QPoint) -> bool:
+        """Whether the right-click is inside a free selection that is not an active saved quotation."""
+        window = self.window
+        cursor = window.text_view.textCursor()
+        if not cursor.hasSelection():
+            return False
+        if self._active_text_selection_shown() is not None:
+            return False
+        position = window.text_view.cursorForPosition(pos).position()
+        return cursor.selectionStart() <= position < cursor.selectionEnd()
+
+    def _plain_viewer_menu(self, menu: QMenu) -> QMenu:
+        menu.setAccessibleName(messages.VIEWER_CONTEXT_MENU_ACCESSIBLE)
+        self._add_viewer_clipboard_actions(menu)
+        return menu
+
+    def _add_viewer_clipboard_actions(self, menu: QMenu) -> None:
+        view = self.window.text_view
+        copy_action = menu.addAction(messages.VIEWER_CONTEXT_COPY)
+        copy_action.setEnabled(view.textCursor().hasSelection())
+        copy_action.triggered.connect(lambda _checked=False: view.copy())
+        select_all_action = menu.addAction(messages.VIEWER_CONTEXT_SELECT_ALL)
+        select_all_action.setEnabled(not view.document().isEmpty())
+        select_all_action.triggered.connect(lambda _checked=False: view.selectAll())
+
+    def _mutations_enabled(self) -> bool:
+        window = self.window
+        if window._closing:
+            return False
+        if window.change_pending:
+            return False
+        if window._restore_flow_active:
+            return False
+        return window._project_open
+
+    def _add_quotation_context_actions(self, menu: QMenu, view: QuotationView) -> None:
+        quotation_id = view.quotation_id
+        enabled = self._mutations_enabled()
+        apply_action = menu.addAction(messages.VIEWER_CONTEXT_APPLY_CODE)
+        apply_action.setEnabled(enabled)
+        apply_action.triggered.connect(lambda _checked=False: self._apply_code_to_quotation(quotation_id))
+        self._add_remove_coding_actions(menu, view, enabled)
+        delete_action = menu.addAction(messages.VIEWER_CONTEXT_DELETE_QUOTATION)
+        delete_action.setEnabled(enabled)
+        delete_action.triggered.connect(lambda _checked=False: self._delete_quotation_from_menu(quotation_id))
+
+    def _add_remove_coding_actions(self, menu: QMenu, view: QuotationView, enabled: bool) -> None:
+        codings = view.codings
+        if not codings:
+            return
+        if len(codings) == 1:
+            coding = codings[0]
+            action = menu.addAction(_menu_label(messages.remove_coding_action_text(coding.code_name)))
+            action.setEnabled(enabled)
+            self._connect_remove_action(action, view.quotation_id, coding.code_id)
+            return
+        submenu = menu.addMenu(messages.REMOVE_CODING)
+        submenu.setObjectName("quotationContextRemoveCodingMenu")
+        submenu.setAccessibleName(messages.QUOTATION_REMOVE_CODE_SUBMENU_ACCESSIBLE)
+        submenu.menuAction().setEnabled(enabled)
+        submenu.setEnabled(enabled)
+        for coding in codings:
+            action = submenu.addAction(_menu_label(coding.code_name))
+            action.setEnabled(enabled)
+            self._connect_remove_action(action, view.quotation_id, coding.code_id)
+
+    def _connect_remove_action(self, action: QAction, quotation_id: QuotationId, code_id: CodeId) -> None:
+        action.triggered.connect(lambda _checked=False: self._remove_coding_from_menu(quotation_id, code_id))
+
+    def _remove_coding_from_menu(self, quotation_id: QuotationId, code_id: CodeId) -> None:
+        self.window.coding.remove_coding_from(quotation_id, code_id)
+
+    def _apply_code_to_quotation(self, quotation_id: QuotationId) -> None:
+        if not self._select_document_quotation(quotation_id):
+            return
+        self.window.code_selected_passage()
+
+    def _delete_quotation_from_menu(self, quotation_id: QuotationId) -> None:
+        if not self._select_document_quotation(quotation_id):
+            return
+        self.window.delete_quotation()
+
+    def _select_document_quotation(self, quotation_id: QuotationId) -> bool:
+        window = self.window
+        view = window._quotations.get(quotation_id)
+        if view is None:
+            return False
+        shown = window._displayed_range(view)
+        if shown is None:
+            return False
+        self._activate_quotation_for_menu(view, shown)
+        return True
+
+    def _activate_quotation_for_menu(self, view: QuotationView, shown: U16Range) -> None:
+        window = self.window
+        self.dismiss_search_highlight()
+        self._set_document_quotation_selection(view.quotation_id)
+        self._select_quotation_text_range(shown)
+        self._apply_active_selection_palette()
+        window._render_highlights()
+        window._update_actions()
+        self._sync_popover_for_selection()
+
+    def _show_text_context_menu(self, pos: QPoint) -> None:
+        menu = self.build_text_context_menu(pos)
+        try:
+            menu.exec(self.window.text_view.viewport().mapToGlobal(pos))
+        finally:
+            menu.deleteLater()

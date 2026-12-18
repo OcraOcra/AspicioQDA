@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from aspicioqda.app.commands import CodingRemoval, QuotationReport
 from aspicioqda.app.queries import CodingView, QuotationView
-from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId
+from aspicioqda.domain.ids import CodeId, CodingId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError
 from aspicioqda.ui import messages
 from aspicioqda.ui.code_picker import CodePick, ExistingCodePick, NewCodePick, code_picker_name_is_blank
@@ -65,6 +65,20 @@ class _CodingTarget:
     document_id: DocumentId
     anchor: CpRange | None
     quotation_id: QuotationId | None
+
+
+@dataclass(frozen=True, slots=True)
+class _CodingRemovalRequest:
+    """One explicit coding unlink plus the session state captured before any modal prompt."""
+
+    view: QuotationView
+    coding: CodingView
+    generation: int
+    invoker: QWidget | None
+
+
+def _coding_present(view: QuotationView, coding_id: CodingId) -> bool:
+    return any(coding.coding_id == coding_id for coding in view.codings)
 
 
 class CodingController:
@@ -249,16 +263,27 @@ class CodingController:
         self.window._recent_code_ids.insert(0, code_id)
         del self.window._recent_code_ids[12:]
 
-    def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
+    def _refresh_codings(
+        self, document_id: DocumentId, quotation_id: QuotationId | None, *, clear_active: bool = False
+    ) -> None:
         """After a coding change: the codes shown on the document's quotations and the coded-quotation results."""
         window = self.window
-        binding = window._binding
-        if binding is not None and binding.document_id == document_id:
-            window._reload_quotations(document_id, select=quotation_id)
+        self._reload_shown_document_quotations(document_id, quotation_id, clear_active)
         code = window.codes.current_code_id()
         if code is not None:
             window._reload_coded(CodeId(code))
         window._comparison_codings_changed()
+
+    def _reload_shown_document_quotations(
+        self, document_id: DocumentId, quotation_id: QuotationId | None, clear_active: bool
+    ) -> None:
+        window = self.window
+        binding = window._binding
+        if binding is None:
+            return
+        if binding.document_id != document_id:
+            return
+        window._reload_quotations(document_id, select=quotation_id, clear_active=clear_active)
 
     def _chained_code_failed(self, error: ErrorInfo) -> None:
         window = self.window
@@ -269,21 +294,88 @@ class CodingController:
     def remove_coding(self) -> None:
         """Unlink one code from the selected quotation after an explicit confirmation (nothing else is deleted)."""
         window = self.window
-        if not window._may_start_change() or not window._project_open:
+        if not window._may_start_change():
+            return
+        if not window._project_open:
             return
         view = self._selected_removal_view()
         if view is None:
             return
         invoker = QApplication.focusWidget() or window.focusWidget()
+        generation = window._generation
         choice = self._select_coding_to_remove(view, invoker)
         if choice is None:
             return
-        text = messages.remove_confirmation_text(choice.code_name, quotation_preview(view))
-        if not window._run_modal_prompt(lambda: window.prompts.confirm_removal(window, text), invoker=invoker):
-            window._show("info", messages.REMOVAL_CANCELLED)
+        self._unlink_coding(_CodingRemovalRequest(view, choice, generation, invoker))
+
+    def remove_coding_from(self, quotation_id: QuotationId, code_id: CodeId) -> None:
+        """Unlink one explicit coding chosen from the viewer context menu (the code is already picked)."""
+        window = self.window
+        if not window._may_start_change():
             return
+        if not window._project_open:
+            return
+        request = self._removal_request_for(quotation_id, code_id)
+        if request is None:
+            return
+        self._unlink_coding(request)
+
+    def _removal_request_for(self, quotation_id: QuotationId, code_id: CodeId) -> _CodingRemovalRequest | None:
+        window = self.window
+        view = window._quotations.get(quotation_id)
+        if view is None:
+            window._show("refusal", messages.SELECTION["no_quotation"])
+            return None
+        coding = next((item for item in view.codings if item.code_id == code_id), None)
+        if coding is None:
+            window._show("refusal", messages.REMOVAL_STALE)
+            return None
+        invoker = QApplication.focusWidget() or window.text_view
+        return _CodingRemovalRequest(view, coding, window._generation, invoker)
+
+    def _unlink_coding(self, request: _CodingRemovalRequest) -> None:
+        window = self.window
+        if not self._removal_session_current(request):
+            return
+        text = messages.remove_confirmation_text(request.coding.code_name, quotation_preview(request.view))
+        confirmed = window._run_modal_prompt(
+            lambda: window.prompts.confirm_removal(window, text), invoker=request.invoker
+        )
+        if not confirmed:
+            self._show_removal_cancelled()
+            return
+        if not self._removal_session_current(request):
+            return
+        self._submit_removal(request)
+
+    def _show_removal_cancelled(self) -> None:
+        window = self.window
+        if window._closing:
+            return
+        if not window._project_open:
+            return
+        window._show("info", messages.REMOVAL_CANCELLED)
+
+    def _removal_session_current(self, request: _CodingRemovalRequest) -> bool:
+        window = self.window
+        if window._closing:
+            return False
+        if not window._project_open:
+            return False
+        if request.generation != window._generation:
+            return False
+        if not window._may_start_change():
+            return False
+        view = window._quotations.get(request.view.quotation_id)
+        if view is None:
+            return False
+        return _coding_present(view, request.coding.coding_id)
+
+    def _submit_removal(self, request: _CodingRemovalRequest) -> None:
+        window = self.window
+        view = request.view
         window._submit(
-            RemoveCoding(choice.coding_id, view.quotation_id, choice.code_id),
+            RemoveCoding(request.coding.coding_id, view.quotation_id, request.coding.code_id),
             lambda value: self._coding_removed(value, view.document_id),
             lambda error: self._removal_failed(error, view.document_id, view.quotation_id),
         )
@@ -316,8 +408,9 @@ class CodingController:
     def _coding_removed(self, value: object, document_id: DocumentId) -> None:
         window = self.window
         assert isinstance(value, CodingRemoval)
+        window.quotation._clear_active_overlay()
         window._show("info", messages.CODING_REMOVED if value.remaining_codings else messages.CODING_REMOVED_LAST)
-        self._refresh_codings(document_id, value.quotation_id)
+        self._refresh_codings(document_id, value.quotation_id, clear_active=True)
 
     def _removal_failed(self, error: ErrorInfo, document_id: DocumentId, quotation_id: QuotationId) -> None:
         window = self.window
