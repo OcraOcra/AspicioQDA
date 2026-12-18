@@ -112,14 +112,7 @@ class SearchPanel(QWidget):
         self._hits: list[SearchHit] = []
 
         # --- Query row ----------------------------------------------------------------------------------------------
-        self.query_edit = QLineEdit()
-        self.query_edit.setObjectName("searchQuery")
-        self.query_edit.setAccessibleName(messages.SEARCH_QUERY_ACCESSIBLE)
-        self.query_edit.setPlaceholderText(messages.SEARCH_QUERY_PLACEHOLDER)
-        self.query_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.query_edit.setMinimumWidth(0)
-        self.query_edit.returnPressed.connect(self.search_requested.emit)
-        self.query_edit.textChanged.connect(self._on_query_text_changed)
+        self.query_edit = self._create_query_edit()
 
         self.search_button = _tool_button(messages.SEARCH_SUBMIT, object_name="searchSubmitButton")
         self.search_button.clicked.connect(self.search_requested.emit)
@@ -240,6 +233,17 @@ class SearchPanel(QWidget):
         outer.addWidget(footer_row)
 
         self._sync_controls()
+
+    def _create_query_edit(self) -> QLineEdit:
+        edit = QLineEdit()
+        edit.setObjectName("searchQuery")
+        edit.setAccessibleName(messages.SEARCH_QUERY_ACCESSIBLE)
+        edit.setPlaceholderText(messages.SEARCH_QUERY_PLACEHOLDER)
+        edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        edit.setMinimumWidth(0)
+        edit.returnPressed.connect(self.search_requested.emit)
+        edit.textChanged.connect(self._on_query_text_changed)
+        return edit
 
     def minimumSizeHint(self) -> QSize:  # Qt override
         """Keep the central tab host's minimum geometry unchanged (<= 479 x 545 main window)."""
