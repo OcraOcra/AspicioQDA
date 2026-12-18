@@ -1131,6 +1131,36 @@ class _ContextShown:
     context: QuotationContext
 
 
+@dataclass(frozen=True, slots=True)
+class _QuotationReload:
+    """One reload of the document's quotations, optionally clearing the active overlay afterwards."""
+
+    document_id: DocumentId
+    select: QuotationId | None
+    clear_active: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _QuotationDeletionRequest:
+    """The quotation and session state captured before loading the deletion impact."""
+
+    quotation_id: QuotationId
+    document_id: DocumentId
+    retrieval_active: bool
+    generation: int
+    invoker: QWidget | None
+
+
+@dataclass(frozen=True, slots=True)
+class _QuotationDeletionOutcome:
+    """Confirmed deletion target, fallbacks and the tab context it was confirmed in."""
+
+    document_id: DocumentId
+    doc_fallback: str | None
+    coded_fallback: str | None
+    retrieval_active: bool
+
+
 def _titled(title: str, hint: str) -> str:
     """A column title, followed by its empty-state hint when there is one."""
     return f"{title} {chr(0x2014)} {hint}" if hint else title
@@ -1363,6 +1393,8 @@ class MainWindow(QMainWindow):
         self.text_view.dismiss_requested.connect(self.quotation._dismiss_active_quotation)
         self.text_view.search_dismiss_requested.connect(self.quotation.dismiss_search_highlight)
         self.text_view.geometry_changed.connect(self.quotation._position_quotation_popover)
+        self.text_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.text_view.customContextMenuRequested.connect(self.quotation._show_text_context_menu)
         self.document_quotations = QListWidget()
         self.document_quotations.setObjectName("documentQuotations")
         self.document_quotations.setAccessibleName(messages.DOCUMENT_QUOTATIONS_ACCESSIBLE)
@@ -2752,14 +2784,23 @@ class MainWindow(QMainWindow):
         self.quotation._sync_popover_for_selection()
         self._update_actions()
 
-    def _reload_quotations(self, document_id: DocumentId, select: QuotationId | None = None) -> None:
-        self._submit(LoadQuotations(document_id), lambda value: self._quotations_reloaded(document_id, value, select))
+    def _reload_quotations(
+        self, document_id: DocumentId, select: QuotationId | None = None, *, clear_active: bool = False
+    ) -> None:
+        target = _QuotationReload(document_id, select, clear_active)
+        self._submit(LoadQuotations(document_id), lambda value: self._quotations_reloaded(value, target))
 
-    def _quotations_reloaded(self, document_id: DocumentId, value: object, select: QuotationId | None) -> bool:
+    def _quotations_reloaded(self, value: object, target: _QuotationReload) -> bool:
         binding = self._binding
-        if binding is None or binding.document_id != document_id or not binding.is_current(self.text_view):
+        if binding is None:
+            return False
+        if binding.document_id != target.document_id:
             return False  # another document is on screen now
-        self._fill_document_quotations(value, select)
+        if not binding.is_current(self.text_view):
+            return False
+        self._fill_document_quotations(value, target.select)
+        if target.clear_active:
+            self.quotation._clear_active_overlay()
         return True
 
     # --- document filter of the navigator (Stage A7.6) ---------------------------------------------------------------
@@ -3084,7 +3125,9 @@ class MainWindow(QMainWindow):
         self.text_view.set_active_range(shown.start, shown.end)
 
     def _render_highlights(self) -> None:
-        selected = self._selected_id(self.document_quotations)
+        self._render_highlights_for_selection(self._selected_id(self.document_quotations))
+
+    def _render_highlights_for_selection(self, selected: str | None) -> None:
         ordered = sorted(self._quotations.values(), key=lambda v: v.quotation_id == selected)  # selected last
         pal = self.text_view.palette()
         hc = theme.is_high_contrast(self.text_view)
@@ -3129,7 +3172,7 @@ class MainWindow(QMainWindow):
     def create_quotation_and_code(self) -> None:
         self.coding.create_quotation_and_code()
 
-    def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId) -> None:
+    def _refresh_codings(self, document_id: DocumentId, quotation_id: QuotationId | None) -> None:
         self.coding._refresh_codings(document_id, quotation_id)
 
     # --- codebook (Stage 5.8) ----------------------------------------------------------------------------------------
@@ -5011,48 +5054,79 @@ class MainWindow(QMainWindow):
             self.text_view if fallback is not None else self.documents,
         )
 
+    def _show_quotation_deletion_refusal(self) -> None:
+        if self.is_retrieval_tab_active():
+            self._show("refusal", messages.NO_CODED_QUOTATION)
+            return
+        self._show("refusal", messages.SELECTION["no_quotation"])
+
     def delete_quotation(self) -> None:
-        """Request the exact impact of deleting the active quotation, confirm it and delete it safely."""
-        if not self._may_start_change() or not self._project_open:
+        """Request the exact impact of deleting the active quotation, confirm it when coded and delete it safely."""
+        if not self._may_start_change():
+            return
+        if not self._project_open:
             return
         view = self._active_quotation_view()
         if view is None:
-            self._show(
-                "refusal",
-                messages.NO_CODED_QUOTATION if self.is_retrieval_tab_active() else messages.SELECTION["no_quotation"],
-            )
+            self._show_quotation_deletion_refusal()
             return
-        generation = self._generation
         retrieval_active = self.is_retrieval_tab_active()
         default_invoker = self.coded_quotations if retrieval_active else self.document_quotations
-        invoker = QApplication.focusWidget() or default_invoker
-        quotation_id = view.quotation_id
-        document_id = view.document_id
+        request = _QuotationDeletionRequest(
+            view.quotation_id,
+            view.document_id,
+            retrieval_active,
+            self._generation,
+            QApplication.focusWidget() or default_invoker,
+        )
         self._submit(
-            LoadQuotationDeletionImpact(quotation_id),
-            lambda value: self._quotation_delete_impact_loaded(
-                value, quotation_id, retrieval_active, generation, invoker
-            ),
+            LoadQuotationDeletionImpact(request.quotation_id),
+            lambda value: self._quotation_delete_impact_loaded(value, request),
             lambda error: self._deletion_impact_failed(
-                error, refresh=lambda: self._refresh_codings(document_id, quotation_id)
+                error, refresh=lambda: self._refresh_codings(request.document_id, request.quotation_id)
             ),
         )
 
-    def _quotation_delete_impact_loaded(
-        self,
-        value: object,
-        target_id: QuotationId,
-        retrieval_active: bool,
-        generation: int,
-        invoker: QWidget | None,
-    ) -> bool:
-        if generation != self._generation or self._closing or not self._project_open:
+    def _quotation_deletion_session_current(self, request: _QuotationDeletionRequest) -> bool:
+        if self._closing:
+            return False
+        if not self._project_open:
+            return False
+        return request.generation == self._generation
+
+    def _quotation_deletion_target(self, request: _QuotationDeletionRequest) -> QuotationView | None:
+        if not self._quotation_deletion_session_current(request):
+            return None
+        active = self._active_quotation_view()
+        if active is None:
+            return None
+        if active.quotation_id != request.quotation_id:
+            return None
+        return active
+
+    def _quotation_delete_impact_loaded(self, value: object, request: _QuotationDeletionRequest) -> bool:
+        active = self._quotation_deletion_target(request)
+        if active is None:
             return False
         assert isinstance(value, QuotationDeletionImpact)
-        active = self._active_quotation_view()
-        if value.quotation_id != target_id or active is None or active.quotation_id != target_id:
+        if value.quotation_id != request.quotation_id:
             return False
         if not self._may_start_change():
+            return True
+        if not self._confirm_quotation_deletion(value, active, request):
+            return True
+        active_after = self._quotation_deletion_target(request)
+        if active_after is None:
+            return True
+        if not self._may_start_change():
+            return True
+        self._submit_quotation_deletion(value, request, active_after)
+        return True
+
+    def _confirm_quotation_deletion(
+        self, value: QuotationDeletionImpact, active: QuotationView, request: _QuotationDeletionRequest
+    ) -> bool:
+        if value.codings == 0:
             return True
         confirmed = self._run_modal_prompt(
             lambda: self.prompts.confirm_deletion_action(
@@ -5063,48 +5137,71 @@ class MainWindow(QMainWindow):
                 ),
                 messages.DELETE_QUOTATION_ACCEPT,
             ),
-            invoker=invoker,
+            invoker=request.invoker,
         )
-        if not confirmed:
-            if self._project_open and not self._closing:
-                self._show("info", messages.DELETION_CANCELLED)
+        if confirmed:
             return True
-        if self._closing or not self._project_open or generation != self._generation or not self._may_start_change():
-            return True
+        if self._closing:
+            return False
+        if self._project_open:
+            self._show("info", messages.DELETION_CANCELLED)
+        return False
+
+    def _submit_quotation_deletion(
+        self, value: QuotationDeletionImpact, request: _QuotationDeletionRequest, active: QuotationView
+    ) -> None:
         doc_fallback = self._neighbor_id(self.document_quotations, str(value.quotation_id))
         coded_fallback = self._neighbor_id(self.coded_quotations, str(value.quotation_id))
+        outcome = _QuotationDeletionOutcome(active.document_id, doc_fallback, coded_fallback, request.retrieval_active)
         self._submit(
             DeleteQuotation(value),
-            lambda deleted: self._quotation_deleted(deleted, doc_fallback, coded_fallback, retrieval_active),
+            lambda deleted: self._quotation_deleted(deleted, outcome),
             lambda error: self._deletion_failed(
-                error, refresh=lambda: self._refresh_codings(active.document_id, target_id)
+                error, refresh=lambda: self._refresh_codings(active.document_id, request.quotation_id)
             ),
         )
-        return True
 
-    def _quotation_deleted(
-        self,
-        value: object,
-        doc_fallback: str | None,
-        coded_fallback: str | None,
-        retrieval_active: bool,
-    ) -> None:
+    def _reload_quotations_after_deletion(self, value: QuotationDeletion, outcome: _QuotationDeletionOutcome) -> None:
+        binding = self._binding
+        if binding is None:
+            return
+        if binding.document_id != value.document_id:
+            return
+        select = None if outcome.doc_fallback is None else QuotationId(outcome.doc_fallback)
+        self._reload_quotations(outcome.document_id, select, clear_active=True)
+
+    def _reload_coded_after_quotation_deletion(self) -> None:
+        code = self.codes.current_code_id()
+        if code is None:
+            return
+        self._reload_coded(CodeId(code))
+
+    def _retrieval_focus_after_quotation_deletion(self, coded_fallback: str | None) -> None:
+        preferred = self.coded_quotations if coded_fallback is not None else self.retrieval_filter_button
+        self._focus_deletion_fallback(preferred, self.coded_quotations)
+
+    def _document_focus_after_quotation_deletion(self, doc_fallback: str | None) -> None:
+        preferred = self.document_quotations if doc_fallback is not None else self.text_view
+        self._focus_deletion_fallback(preferred, self.text_view)
+
+    def _focus_after_quotation_deletion(self, outcome: _QuotationDeletionOutcome) -> None:
+        if not outcome.retrieval_active:
+            self._document_focus_after_quotation_deletion(outcome.doc_fallback)
+            return
+        if not self.is_retrieval_tab_active():
+            self._document_focus_after_quotation_deletion(outcome.doc_fallback)
+            return
+        self._retrieval_focus_after_quotation_deletion(outcome.coded_fallback)
+
+    def _quotation_deleted(self, value: object, outcome: _QuotationDeletionOutcome) -> None:
         assert isinstance(value, QuotationDeletion)
         self._show("info", messages.quotation_deleted_text(value.removed_codings, value.removed_memo_links))
-        binding = self._binding
-        if binding is not None and binding.document_id == value.document_id:
-            self._reload_quotations(value.document_id, None if doc_fallback is None else QuotationId(doc_fallback))
-        code = self.codes.current_code_id()
-        if code is not None:
-            self._reload_coded(CodeId(code))
+        self.quotation._clear_active_overlay()
+        self._reload_quotations_after_deletion(value, outcome)
+        self._reload_coded_after_quotation_deletion()
         self._comparison_codings_changed()
         self._refresh_memos_after_deletion()
-        if retrieval_active and self.is_retrieval_tab_active():
-            retrieval_preferred = self.coded_quotations if coded_fallback is not None else self.retrieval_filter_button
-            self._focus_deletion_fallback(retrieval_preferred, self.coded_quotations)
-        else:
-            document_preferred = self.document_quotations if doc_fallback is not None else self.text_view
-            self._focus_deletion_fallback(document_preferred, self.text_view)
+        self._focus_after_quotation_deletion(outcome)
 
     def delete_document(self) -> None:
         """Request the exact impact of deleting the selected document, confirm it and delete it safely."""
