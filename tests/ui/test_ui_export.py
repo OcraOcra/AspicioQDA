@@ -106,7 +106,7 @@ def test_exporting_all_four_formats_from_the_window(
         export_via_window(window, prompts, wait, target, fmt)
         assert window.banner_kind == "info" and window.banner.text().startswith("Exportaci\u00f3n completada")
         assert messages.EXPORT_PRIVACY in window.banner.text() and str(out) not in window.banner.text()
-        assert "1 codificaciones de 1 citas en 1 documentos" in window.banner.text()
+        assert "1 codificaci\u00f3n de 1 cita en 1 documento" in window.banner.text()
         if fmt is ExportFormat.XLSX:
             with zipfile.ZipFile(target, "r") as zf:
                 sheet2 = zf.read("xl/worksheets/sheet2.xml").decode("utf-8")

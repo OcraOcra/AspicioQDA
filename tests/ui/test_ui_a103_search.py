@@ -341,7 +341,9 @@ def test_j3_spanish_search_toggles_kwic_table_and_inline_validation(
         assert left_item.textAlignment() & Qt.AlignmentFlag.AlignRight
         assert match_item.font().bold()
         assert match_item.background().color() == MATCH_TINT
-        assert pos_item.text() == f"{hit.anchor.start}\u2013{hit.anchor.end}"
+        reference = messages.quotation_reference_text(hit.document_number, hit.hit_number)
+        assert pos_item.text() == reference
+        assert pos_item.toolTip() == messages.quotation_position_tooltip(reference, hit.anchor.start, hit.anchor.end)
         for cell in (doc_item, left_item, match_item, right_item):
             for sep in ("\n", "\r", "\u2028", "\u2029"):
                 assert sep not in cell.text()

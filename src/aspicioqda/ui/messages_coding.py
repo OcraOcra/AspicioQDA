@@ -97,8 +97,13 @@ CODE_CYCLE: Final = "Un c\u00f3digo no se puede mover dentro de s\u00ed mismo ni
 
 
 def color_text(color: str | None) -> str:
-    """The colour as text, so colour is never the only way to tell codes apart."""
-    return f"color {color}" if color else NO_COLOR
+    """Human-readable colour state without the internal hex value (hex is rendered only by swatches)."""
+    return "con color" if color else NO_COLOR
+
+
+def code_color_note(color: str | None) -> str:
+    """The no-colour note for code labels; a present colour is conveyed only by its swatch, never by hex text."""
+    return "" if color else NO_COLOR
 
 
 def _is_stale_code_reference(error: ErrorInfoLike, reason: str | None) -> bool:
@@ -187,8 +192,18 @@ QUOTATION_POPOVER_ADD_CODE: Final = "A\u00f1adir c\u00f3digo..."
 QUOTATION_POPOVER_EMPTY_CODES: Final = "Sin c\u00f3digos asignados"
 
 
-def quotation_popover_label(start: int, end: int) -> str:
-    return f"Cita [{start}\u2013{end}]"
+def quotation_reference_text(document_number: int, quotation_number: int) -> str:
+    """Stable cross-document reference ``{doc}:{cita}`` derived from existing order (never stored)."""
+    return f"{document_number}:{quotation_number}"
+
+
+def quotation_popover_label(number: int) -> str:
+    return f"Cita {number}"
+
+
+def quotation_position_tooltip(reference: str, start: int, end: int) -> str:
+    """Hover tooltip keeping technical traceability (code-point range) next to the human reference."""
+    return f"Cita {reference} \u00b7 Posici\u00f3n: {start}\u2013{end}"
 
 
 def quotation_popover_code_row(index: int, name: str) -> str:

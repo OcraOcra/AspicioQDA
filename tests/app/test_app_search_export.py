@@ -137,10 +137,10 @@ def test_search_export_oracle_parity_unicode_and_formula_protection(
     assert list(wb) == ["Resumen", "Coincidencias KWIC"]
     sheet = wb["Coincidencias KWIC"]
     assert sheet.headers == SEARCH_CSV_COLUMNS
-    assert len(SEARCH_CSV_COLUMNS) == 22
+    assert len(SEARCH_CSV_COLUMNS) == 23
     assert len(sheet.rows) == 4
 
-    # Verify CSV: exact 22 columns, RFC 4180 CRLF, UTF-8 no BOM
+    # Verify CSV: exact 23 columns, RFC 4180 CRLF, UTF-8 no BOM
     csv_bytes = csv_path.read_bytes()
     assert not csv_bytes.startswith(b"\xef\xbb\xbf") and csv_bytes.endswith(b"\r\n")
     raw_csv_rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"), newline="")))

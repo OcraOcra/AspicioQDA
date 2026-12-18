@@ -78,7 +78,7 @@ def test_the_tree_shows_the_hierarchy_with_colour_in_words_and_keeps_expansion_a
     window: MainWindow, prompts: Any, wait: Wait, tmp_path: Path
 ) -> None:
     p, _q = codebook(window, prompts, wait, tmp_path)
-    assert structure(window) == [(0, "Categoria (sin color)"), (1, "Sub (sin color)"), (0, "Tema (sin color)")]
+    assert structure(window) == [(0, "Categoria"), (1, "Sub"), (0, "Tema")]
     categoria = window.codes.item_for(p.codes["Categoria"])
     assert categoria is not None and categoria.isExpanded()  # expanded by default
     categoria.setExpanded(False)  # the user collapses it
@@ -86,7 +86,7 @@ def test_the_tree_shows_the_hierarchy_with_colour_in_words_and_keeps_expansion_a
     prompts.code_edits.append(("Tema", "", "#1f77b4"))
     window.action_edit_code.trigger()
     p.settle()
-    assert label(window, p.codes["Tema"]) == "Tema (color #1f77b4)"  # never colour alone
+    assert label(window, p.codes["Tema"]) == "Tema"  # internal hex is never shown as text
     collapsed = window.codes.item_for(p.codes["Categoria"])
     assert collapsed is not None and not collapsed.isExpanded()  # survives the refresh
     assert window.codes.current_code_id() == p.codes["Tema"]  # and so does the selection
@@ -135,7 +135,9 @@ def test_renaming_is_global_in_tree_lists_and_exports(
     prompts.code_edits.append(("Tema central", "Una definici\u00f3n", None))
     window.action_edit_code.trigger()
     p.settle()
-    assert prompts.edit_shown[-1] == ("Tema", "", None)  # the dialog started from the stored values
+    shown_name, shown_description, shown_color = prompts.edit_shown[-1]
+    assert (shown_name, shown_description) == ("Tema", "")
+    assert shown_color is not None and shown_color.startswith("#") and len(shown_color) == 7
     assert window.banner.text() == messages.CODE_EDITED
     assert label(window, p.codes["Tema"]) == "Tema central (sin color)"
     assert window.codes.item_for(p.codes["Tema"]).toolTip(0) == "Una definici\u00f3n"  # type: ignore[union-attr]
@@ -178,12 +180,12 @@ def test_moving_offers_only_valid_parents_and_keeps_codings(
     p.settle()
     assert prompts.parents_offered[-1][0][1].endswith("Categoria")
     assert window.banner.text() == messages.CODE_MOVED
-    assert structure(window) == [(0, "Categoria (sin color)"), (1, "Sub (sin color)"), (1, "Tema (sin color)")]
+    assert structure(window) == [(0, "Categoria"), (1, "Sub"), (1, "Tema")]
     assert window.codes.current_code_id() == p.codes["Tema"] and window.coded_quotations.count() == 2
     prompts.parent_choices.append(0)  # back to the root
     window.action_move_code.trigger()
     p.settle()
-    assert structure(window) == [(0, "Categoria (sin color)"), (1, "Sub (sin color)"), (0, "Tema (sin color)")]
+    assert structure(window) == [(0, "Categoria"), (1, "Sub"), (0, "Tema")]
     assert p.label(q["b"]).endswith("C\u00f3digos: Tema")
 
 
@@ -207,7 +209,7 @@ def test_a_refused_edit_reports_and_changes_nothing(
     p.settle()
     assert window.banner.text().startswith("No se pudo crear ni reutilizar una copia de seguridad verificada")
     assert states(window, "EditCode")[-1] == ["queued", "running", "failed"]
-    assert code_rows(p.path) == before and label(window, p.codes["Tema"]) == "Tema (sin color)"
+    assert code_rows(p.path) == before and label(window, p.codes["Tema"]) == "Tema"
 
 
 def test_navigation_and_local_removal_still_work_after_code_edits(
@@ -248,9 +250,9 @@ def test_end_to_end_codebook_journey(qapp: QApplication, prompts: Any, wait: Wai
         window.action_move_code.trigger()
         p.settle()
         assert structure(window) == [
-            (0, "Categoria (sin color)"),
-            (1, "Subtema (color #2ca02c)"),
-            (1, "Tema (sin color)"),
+            (0, "Categoria"),
+            (1, "Subtema"),
+            (1, "Tema"),
         ]
         p.navigate(q["a"])
         p.settle()

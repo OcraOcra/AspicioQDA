@@ -561,7 +561,8 @@ def test_the_files_are_deterministic_and_equal_after_reopening(
 
 def test_the_stage_55_export_is_unchanged(world: World, tmp_path: Path) -> None:
     """The renderers of Stage 5.5 keep their column names and order, and the all-codings export is not the retrieval."""
-    assert RETRIEVAL_CSV_COLUMNS[: len(cq.CSV_COLUMNS)] == cq.CSV_COLUMNS
+    assert RETRIEVAL_CSV_COLUMNS[:21] == cq.CSV_COLUMNS[:21]
+    assert RETRIEVAL_CSV_COLUMNS[-1] == "cita_referencia" and cq.CSV_COLUMNS[-1] == "cita_referencia"
     target = tmp_path / "todo.csv"
     outcome = export_coded_quotations(world.session, target, ExportFormat.CSV)
     assert isinstance(outcome, cq.ExportSummary) and outcome.codings == len(world.codings)
@@ -762,7 +763,11 @@ def criteria_cells(path: Path) -> set[str]:
 
 
 def test_the_filter_criteria_column_is_empty_without_a_filter_and_json_with_one(world: World, tmp_path: Path) -> None:
-    assert RETRIEVAL_CSV_COLUMNS[-1] == "criterios_filtro" and RETRIEVAL_CSV_COLUMNS[-2] == "filtro_activo"
+    assert (
+        RETRIEVAL_CSV_COLUMNS[-1] == "cita_referencia"
+        and RETRIEVAL_CSV_COLUMNS[-2] == "criterios_filtro"
+        and RETRIEVAL_CSV_COLUMNS[-3] == "filtro_activo"
+    )
     plain = export(world, tmp_path, shown_for(world, "R", True), ExportFormat.CSV, name="sin")
     assert criteria_cells(plain) == {""}
     norte = RetrievalFilter.of(documents=DocumentFilter(frozenset({world.groups["Norte"]})))

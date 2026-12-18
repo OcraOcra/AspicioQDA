@@ -74,7 +74,7 @@ from enum import StrEnum
 
 from aspicioqda.app.document_filters import DocumentFilterOptions, matching_document_ids, read_document_filter_options
 from aspicioqda.app.hierarchy import preorder, validated_children
-from aspicioqda.app.queries import QuotationView, _coding_views, _view
+from aspicioqda.app.queries import QuotationView, _coding_views, _view, display_numbering
 from aspicioqda.app.session import ProjectSession, session_store
 from aspicioqda.domain.errors import ErrorCode, ValidationError
 from aspicioqda.domain.ids import CodeId, CodingId, DocumentId, QuotationId
@@ -257,6 +257,7 @@ def _build_retrieved_quotations(
     quotation_ids = [q.id for q in quotations]
     kept = set(quotation_ids)
     codings = _coding_views(read, repo.list_codings_for_quotations(read, quotation_ids))
+    document_numbers, quotation_numbers = display_numbering(read)
     matched_by_quotation: dict[QuotationId, list[MatchedCoding]] = {}
     for row in matched_rows:
         if row.quotation_id not in kept:
@@ -268,7 +269,12 @@ def _build_retrieved_quotations(
         )
     return tuple(
         RetrievedQuotation(
-            _view(quotation, codings.get(quotation.id, ())),
+            _view(
+                quotation,
+                codings.get(quotation.id, ()),
+                document_number=document_numbers.get(quotation.document_id, 0),
+                quotation_number=quotation_numbers.get(quotation.id, 0),
+            ),
             tuple(
                 sorted(matched_by_quotation[quotation.id], key=lambda m: (m.depth, m.code_name, m.code_id, m.coding_id))
             ),

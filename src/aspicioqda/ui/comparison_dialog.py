@@ -48,7 +48,7 @@ from aspicioqda.domain.comparative import (
 )
 from aspicioqda.domain.errors import ValidationError
 from aspicioqda.domain.ids import AttributeId, CodeId, DocumentGroupId
-from aspicioqda.ui import accessibility, messages
+from aspicioqda.ui import accessibility, messages, theme
 from aspicioqda.ui.code_tree import code_label
 from aspicioqda.ui.filter_dialog import sorted_by_name
 from aspicioqda.ui.layout_utils import fit_dialog_to_screen
@@ -235,9 +235,11 @@ class ComparisonDialog(QDialog):
         if target_code_id is None and self._current is not None:
             target_code_id = self._current.code_id
         selected_index = -1
+        palette = self.palette()
+        dpr = self.devicePixelRatioF()
         for index, node in enumerate(self._codes):
             label = f"{'    ' * node.depth}{code_label(node)}"
-            self.code_combo.addItem(label, node.code_id)
+            self.code_combo.addItem(theme.code_swatch(node.color, palette, dpr), label, node.code_id)
             if node.code_id == target_code_id:
                 selected_index = index
         if selected_index >= 0:

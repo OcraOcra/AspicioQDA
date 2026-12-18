@@ -91,7 +91,7 @@ class QuotationController:
         if view is None:
             self._hide_quotation_popover()
             return
-        label = messages.quotation_popover_label(view.start, view.end)
+        label = messages.quotation_popover_label(view.quotation_number)
         color = window._quotation_colors.get(str(view.quotation_id))
         window.quotation_popover.set_content(label, color, self._popover_code_items(view))
         self._position_quotation_popover()

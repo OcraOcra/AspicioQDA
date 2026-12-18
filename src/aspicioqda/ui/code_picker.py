@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from aspicioqda.app.queries import CodeNode
 from aspicioqda.domain.ids import CodeId
-from aspicioqda.ui import messages
+from aspicioqda.ui import messages, theme
 from aspicioqda.ui.code_tree import code_label
 from aspicioqda.ui.layout_utils import fit_dialog_to_screen
 
@@ -129,6 +129,8 @@ class CodePickerDialog(QDialog):
         query = "" if blank else text.casefold()
         matches: list[tuple[QListWidgetItem, CodePick]] = []
         exact_row: int | None = None
+        palette = self.palette()
+        dpr = self.devicePixelRatioF()
         for node in self._ordered:
             path = self._paths.get(node.code_id, node.name)
             if query and query not in node.name.casefold() and query not in path.casefold():
@@ -136,6 +138,7 @@ class CodePickerDialog(QDialog):
             recent = messages.CODE_PICKER_RECENT_SUFFIX if node.code_id in self._recent_ids else ""
             label = f"{'  ' * node.depth}{code_label(node)}{recent}"
             item = QListWidgetItem(label)
+            item.setIcon(theme.code_swatch(node.color, palette, dpr))
             pick: CodePick = ExistingCodePick(node.code_id)
             item.setData(PICK_ROLE, pick)
             item.setToolTip(path)

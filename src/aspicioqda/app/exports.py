@@ -66,6 +66,8 @@ class ExportQuotation:
     created_by: AuthorId
     created_by_name: str
     codings: tuple[ExportCoding, ...]
+    #: Issue #11: deterministic 1-based display number within its document (never stored).
+    quotation_number: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,8 @@ class ExportDocument:
     document_id: DocumentId
     name: str
     quotations: tuple[ExportQuotation, ...]
+    #: Issue #11: deterministic 1-based document display number in listing order (never stored).
+    document_number: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +111,7 @@ def coding_export(session: ProjectSession) -> CodingExport:
         document_count = quotation_count = 0
         for document in repo.list_documents(read):
             document_count += 1
+            document_number = document_count
             codings_by_quotation: dict[QuotationId, list[ExportCoding]] = {}
             for coding in repo.list_codings_for_document(read, document.id):
                 code = codes[coding.code_id]
@@ -116,7 +121,7 @@ def coding_export(session: ProjectSession) -> CodingExport:
                     )
                 )
             quotations: list[ExportQuotation] = []
-            for quotation in repo.list_quotations(read, document.id):
+            for quotation_number, quotation in enumerate(repo.list_quotations(read, document.id), start=1):
                 quotation_count += 1
                 codings = codings_by_quotation.get(quotation.id)
                 if not codings:
@@ -147,10 +152,11 @@ def coding_export(session: ProjectSession) -> CodingExport:
                         quotation.created_by,
                         authors[quotation.created_by],
                         tuple(codings),
+                        quotation_number,
                     )
                 )
             if quotations:
-                documents.append(ExportDocument(document.id, document.name, tuple(quotations)))
+                documents.append(ExportDocument(document.id, document.name, tuple(quotations), document_number))
     return CodingExport(
         project.id, project.name, project.description, document_count, quotation_count, tuple(documents)
     )

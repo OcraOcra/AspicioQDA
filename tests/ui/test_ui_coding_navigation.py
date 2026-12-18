@@ -194,7 +194,7 @@ def test_navigating_from_coded_results_opens_the_other_document_at_the_exact_ran
     p, q = build(window, prompts, wait, tmp_path)
     p.select_code("Tema")
     assert [window.coded_quotations.item(r).data(ID_ROLE) for r in range(3)] == [q["a1"], q["a2"], q["b1"]]
-    assert labels(window.coded_quotations)[0].startswith("a \u00b7 [")  # its document is named
+    assert labels(window.coded_quotations)[0].startswith("a \u00b7 1:1 ")  # document name and stable {doc}:{cita}
     assert window.text_view.toPlainText() == TEXT_B  # B is on screen
 
     window.coded_quotations.setCurrentRow(row_of(window.coded_quotations, q["a2"]))

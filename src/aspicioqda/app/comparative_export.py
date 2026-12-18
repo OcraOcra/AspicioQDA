@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from aspicioqda.app.comparative import ComparativeRetrieval, retrieve_comparative_in
 from aspicioqda.app.exports import ExportDocument, ExportQuotation
+from aspicioqda.app.retrieval import RetrievedQuotation
 from aspicioqda.app.retrieval_export import RetrievedExportCoding
 from aspicioqda.app.session import ProjectSession, session_store
 from aspicioqda.domain.attribute_values import AttributeType
@@ -92,6 +93,10 @@ class ComparativeExport:
         return sum(len(q.codings) for s in self.slices for d in s.documents for q in d.quotations)
 
 
+def _document_numbers(items: tuple[RetrievedQuotation, ...]) -> dict[DocumentId, int]:
+    return {item.view.document_id: item.view.document_number for item in items}
+
+
 def _check_shown(shown: object) -> ShownComparison:
     if type(shown) is not ShownComparison:
         raise ValidationError(
@@ -161,6 +166,7 @@ def comparative_export_snapshot(session: ProjectSession, shown: ShownComparison)
 
         exported_slices: list[ExportComparativeSlice] = []
         for slice_idx, sl in enumerate(fresh.slices, start=1):
+            doc_numbers = _document_numbers(sl.retrieval.quotations)
             by_document: dict[DocumentId, list[ExportQuotation]] = {}
             for item in sl.retrieval.quotations:
                 quotation = stored_quotations[item.view.quotation_id]
@@ -198,10 +204,12 @@ def comparative_export_snapshot(session: ProjectSession, shown: ShownComparison)
                         quotation.created_by,
                         authors[quotation.created_by],
                         tuple(matched),
+                        item.view.quotation_number,
                     )
                 )
             documents = tuple(
-                ExportDocument(doc_id, doc_names[doc_id], tuple(qs)) for doc_id, qs in by_document.items()
+                ExportDocument(doc_id, doc_names[doc_id], tuple(qs), doc_numbers.get(doc_id, 0))
+                for doc_id, qs in by_document.items()
             )
             label = "Sin valor" if sl.is_missing else sl.label
             exported_slices.append(

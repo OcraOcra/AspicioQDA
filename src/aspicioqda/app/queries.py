@@ -71,6 +71,9 @@ class QuotationView:
     codings: tuple[CodingView, ...] = ()
     #: Stage A8.2: last-modified timestamp (the caller's view, checked by ``edit_quotation_comment``).
     modified_at: str = ""
+    #: Issue #11: deterministic 1-based display numbers derived from existing order (never stored).
+    document_number: int = 0
+    quotation_number: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +117,13 @@ def _coding_views(read: Reader, codings: list[Coding]) -> dict[QuotationId, tupl
     }
 
 
-def _view(quotation: Quotation, codings: tuple[CodingView, ...] = ()) -> QuotationView:
+def _view(
+    quotation: Quotation,
+    codings: tuple[CodingView, ...] = (),
+    *,
+    document_number: int = 0,
+    quotation_number: int = 0,
+) -> QuotationView:
     anchor = quotation.anchor
     return QuotationView(
         quotation.id,
@@ -128,7 +137,25 @@ def _view(quotation: Quotation, codings: tuple[CodingView, ...] = ()) -> Quotati
         quotation.created_by,
         codings,
         quotation.modified_at,
+        document_number,
+        quotation_number,
     )
+
+
+def display_numbering(read: Reader) -> tuple[dict[DocumentId, int], dict[QuotationId, int]]:
+    """Deterministic 1-based display numbers: documents in listing order, quotations by position in their document.
+
+    Derived on every read from existing ids and order; no schema column or stored counter is added.
+    """
+    documents = repo.list_documents(read)
+    document_numbers = {document.id: position for position, document in enumerate(documents, start=1)}
+    quotation_numbers: dict[QuotationId, int] = {}
+    counts: dict[DocumentId, int] = {}
+    for document_id, quotation_id in repo.list_quotation_order(read):
+        number = counts.get(document_id, 0) + 1
+        counts[document_id] = number
+        quotation_numbers[quotation_id] = number
+    return document_numbers, quotation_numbers
 
 
 def list_documents(session: ProjectSession) -> tuple[DocumentSummary, ...]:
@@ -174,9 +201,16 @@ def quotations_by_document(session: ProjectSession, document_id: DocumentId) -> 
     codings (Stage 5.7; one read transaction)."""
     store, _author = session_store(session)
     with store.read() as read:
+        documents = repo.list_documents(read)
+        document_number = next(
+            (position for position, document in enumerate(documents, start=1) if document.id == document_id), 0
+        )
         quotations = repo.list_quotations(read, document_id)
         codings = _coding_views(read, repo.list_codings_for_document(read, document_id))
-    return tuple(_view(q, codings.get(q.id, ())) for q in quotations)
+    return tuple(
+        _view(q, codings.get(q.id, ()), document_number=document_number, quotation_number=index)
+        for index, q in enumerate(quotations, start=1)
+    )
 
 
 def code_hierarchy(session: ProjectSession) -> tuple[CodeNode, ...]:
@@ -200,7 +234,16 @@ def coded_quotations(session: ProjectSession, code_id: CodeId) -> tuple[Quotatio
     with store.read() as read:
         quotations = repo.list_quotations_for_code(read, code_id)
         codings = _coding_views(read, [c for q in quotations for c in repo.list_codings(read, q.id)])
-    return tuple(_view(q, codings.get(q.id, ())) for q in quotations)
+        document_numbers, quotation_numbers = display_numbering(read)
+    return tuple(
+        _view(
+            q,
+            codings.get(q.id, ()),
+            document_number=document_numbers.get(q.document_id, 0),
+            quotation_number=quotation_numbers.get(q.id, 0),
+        )
+        for q in quotations
+    )
 
 
 def codes_for_quotation(session: ProjectSession, quotation_id: QuotationId) -> tuple[CodeNode, ...]:

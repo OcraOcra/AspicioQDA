@@ -19,16 +19,20 @@ of code names from the selected code. A quotation's other codings are not export
 retrieval is.
 
 **CSV** (``.csv``, RFC 4180, CRLF): one row per **matching coding** (so a quotation with two matching codings has two
-rows, told apart by ``codificacion_id``). The first 21 columns are exactly those of the Stage 5.5 CSV (same names, same
-order, same meaning; ``celdas_protegidas`` included), so a reader written for that file reads these rows by name or by
-position; ``RETRIEVAL_CSV_COLUMNS`` adds, after them, ``coincidencia`` (``directa`` or ``subcodigo``),
+rows, told apart by ``codificacion_id``). The first 21 columns are exactly the original Stage 5.5 CSV columns (same
+names, same order, same meaning; ``celdas_protegidas`` included), so a reader written for that file reads these rows by
+name or by position; ``RETRIEVAL_CSV_COLUMNS`` adds, after them, ``coincidencia`` (``directa`` or ``subcodigo``),
 ``profundidad_subcodigo`` (0 for the selected code itself), ``ruta_codigo`` (the code names from the selected code to
 the code applied, joined with `` > ``: a reading aid, since the names are user text; ``codigo_id`` is the stable
 reference), ``codigo_seleccionado_id``, ``incluye_subcodigos`` (``si`` or ``no``), ``filtro_activo`` (``si`` or
-``no``) and ``criterios_filtro``: the active filter as deterministic JSON (``filter_criteria_json``; empty text when no
-filter is active), so two exports made with different filters differ even when they return the same rows. The result
-counts are not repeated on every row: a CSV has no place for them, so the Markdown and text exports carry them.
-``ruta_codigo`` and ``criterios_filtro`` are protected columns like the other user-text columns.
+``no``), ``criterios_filtro``: the active filter as deterministic JSON (``filter_criteria_json``; empty text when no
+filter is active), and, last, ``cita_referencia`` (``{doc}:{cita}``). The CSV has 29 columns in total.
+``criterios_filtro`` records the active filter, so two exports made with different filters differ even when they return
+the same rows. The result counts are not repeated on every row: a CSV has no place for them, so the Markdown and text
+exports carry them.
+``ruta_codigo`` and ``criterios_filtro`` are protected columns like the other user-text columns. **Known CSV
+limitation:** ``cita_referencia`` is written verbatim (not formula-protected), so spreadsheet programs may auto-parse
+values such as ``1:2`` as a time; XLSX keeps them as ``inlineStr`` and is unaffected.
 
 **Markdown** and **plain text**: a header with the project, the selected code, whether the subcodes were included, the
 filter by name and the counts of the result, then one section per document and, inside it, **one section per distinct
@@ -81,7 +85,7 @@ FILTER_SHEET_COLUMNS: Final = ("Tipo", "ID", "Nombre", "Tipo de atributo", "Valo
 FILTER_SHEET_PROTECTED_COLUMNS: Final = frozenset({"Nombre", "Valores aceptados"})
 
 RETRIEVAL_CSV_COLUMNS: Final = (
-    *CSV_COLUMNS,
+    *CSV_COLUMNS[:-1],  # the original Stage 5.5 columns, without the trailing cita_referencia
     "coincidencia",
     "profundidad_subcodigo",
     "ruta_codigo",
@@ -89,6 +93,7 @@ RETRIEVAL_CSV_COLUMNS: Final = (
     "incluye_subcodigos",
     "filtro_activo",
     "criterios_filtro",
+    "cita_referencia",
 )
 #: The columns of the Stage 5.5 CSV that can hold user text, and the path of code names.
 RETRIEVAL_PROTECTED_COLUMNS: Final = PROTECTED_COLUMNS | {"ruta_codigo", "criterios_filtro"}

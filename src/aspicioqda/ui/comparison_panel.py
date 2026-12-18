@@ -39,6 +39,7 @@ from aspicioqda.app.retrieval import MatchKind
 from aspicioqda.domain.comparative import ComparisonAxis
 from aspicioqda.domain.ids import DocumentId
 from aspicioqda.ui import accessibility, messages
+from aspicioqda.ui.coding_controller import quotation_preview, quotation_reference, quotation_tooltip
 from aspicioqda.ui.filter_dialog import ElidedLabel
 from aspicioqda.ui.layout_utils import scaled_px
 
@@ -84,9 +85,7 @@ def _compact_row(name: str, widgets: tuple[QWidget, ...], *, stretch_index: int 
 
 
 def _preview(view: QuotationView) -> str:
-    snippet = view.text_snapshot.replace("\n", " ")
-    snippet = snippet if len(snippet) <= 60 else snippet[:57] + "..."
-    return f"[{view.start}\u2013{view.end}] {snippet}"
+    return quotation_preview(view)
 
 
 def _codes_text(view: QuotationView) -> str:
@@ -96,7 +95,7 @@ def _codes_text(view: QuotationView) -> str:
 
 
 def _quotation_label(view: QuotationView) -> str:
-    base = f"{_preview(view)} \u2014 {_codes_text(view)}"
+    base = f"{quotation_preview(view, reference=quotation_reference(view))} \u2014 {_codes_text(view)}"
     return f"{base} \u00b7 {messages.QUOTATION_HAS_COMMENT}" if view.comment else base
 
 
@@ -187,7 +186,7 @@ class _SliceCard(QFrame):
                 text += f"\n{messages.retrieval_match_text(matches)}"
             item = QListWidgetItem(text)
             item.setData(QUOTATION_ROLE, view)
-            item.setToolTip(text)
+            item.setToolTip(quotation_tooltip(view, extra=text))
             self.quotations_list.addItem(item)
 
         self.action_go_to = QAction(messages.GO_TO_QUOTATION, self)

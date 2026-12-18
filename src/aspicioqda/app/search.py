@@ -29,12 +29,19 @@ from aspicioqda.app.session import ProjectSession, SearchViewCache, session_sear
 from aspicioqda.domain.errors import ErrorCode, IntegrityError, ValidationError
 from aspicioqda.domain.ids import DocumentId
 from aspicioqda.domain.offsets import CpRange
+from aspicioqda.domain.records import Document
 from aspicioqda.domain.retrieval_filter import EMPTY_RETRIEVAL_FILTER, RetrievalFilter
 from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, SearchQuery, check_search_page
 from aspicioqda.storage import repo
 from aspicioqda.storage.repo import Reader
 from aspicioqda.text.context import ContextSide, SplitStatus
-from aspicioqda.text.search import FoldedRevisionView, build_search_view, fold_query_text, search_revision
+from aspicioqda.text.search import (
+    FoldedRevisionView,
+    TextSearchHit,
+    build_search_view,
+    fold_query_text,
+    search_revision,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +57,9 @@ class SearchHit:
     after: ContextSide
     start_split: SplitStatus
     end_split: SplitStatus
+    #: Issue #11: deterministic 1-based display numbers (document listing order, hit order within document).
+    document_number: int = 0
+    hit_number: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +87,28 @@ class SearchResults:
     documents_total: int
     documents_with_hits: int
     document_counts: tuple[DocumentHitCount, ...]
+
+
+def _document_numbers(documents: list[Document]) -> dict[DocumentId, int]:
+    return {document.id: position for position, document in enumerate(documents, start=1)}
+
+
+def _search_hit(
+    document: Document, revision_seq: int, hit: TextSearchHit, document_number: int, hit_number: int
+) -> SearchHit:
+    return SearchHit(
+        document_id=document.id,
+        document_name=document.name,
+        revision_seq=revision_seq,
+        anchor=hit.anchor,
+        before=hit.before,
+        matched_text=hit.matched_text,
+        after=hit.after,
+        start_split=hit.start_split,
+        end_split=hit.end_split,
+        document_number=document_number,
+        hit_number=hit_number,
+    )
 
 
 def _check_page_bounds(limit: int, offset: int, max_limit: int) -> None:
@@ -192,6 +224,7 @@ def search_documents_in(
 
     remaining_skip = offset
     remaining_take = limit
+    document_numbers = _document_numbers(all_docs)
     hits: list[SearchHit] = []
     document_counts: list[DocumentHitCount] = []
     total_hits = 0
@@ -205,20 +238,10 @@ def search_documents_in(
         if doc_total > 0:
             document_counts.append(DocumentHitCount(doc.id, doc.name, doc_total))
         if page.hits:
-            for hit in page.hits:
-                hits.append(
-                    SearchHit(
-                        document_id=doc.id,
-                        document_name=doc.name,
-                        revision_seq=meta.seq,
-                        anchor=hit.anchor,
-                        before=hit.before,
-                        matched_text=hit.matched_text,
-                        after=hit.after,
-                        start_split=hit.start_split,
-                        end_split=hit.end_split,
-                    )
-                )
+            first_number = min(remaining_skip, doc_total) + 1
+            for hit_offset, hit in enumerate(page.hits):
+                number = document_numbers.get(doc.id, 0)
+                hits.append(_search_hit(doc, meta.seq, hit, number, first_number + hit_offset))
             remaining_take -= len(page.hits)
         if remaining_skip > 0:
             remaining_skip = max(0, remaining_skip - doc_total)

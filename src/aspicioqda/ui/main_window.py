@@ -253,7 +253,7 @@ from aspicioqda.ui.attribute_dialogs import AttributeFormDialog, DocumentAttribu
 from aspicioqda.ui.backup_dialog import BackupSelectionDialog
 from aspicioqda.ui.code_picker import CodePick, CodePickerDialog
 from aspicioqda.ui.code_tree import CodeEditDialog, CodeTree
-from aspicioqda.ui.coding_controller import CodingController, quotation_preview
+from aspicioqda.ui.coding_controller import CodingController, quotation_preview, quotation_reference, quotation_tooltip
 from aspicioqda.ui.comparison_dialog import ComparisonDialog
 from aspicioqda.ui.comparison_panel import ComparisonPanel
 from aspicioqda.ui.context_dialog import ContextDialog
@@ -1153,8 +1153,8 @@ def _codes_text(view: QuotationView) -> str:
     return f"{messages.CODES_LABEL}: " + "; ".join(c.code_name for c in view.codings)
 
 
-def _quotation_label(view: QuotationView) -> str:
-    base = f"{_preview(view)} \u2014 {_codes_text(view)}"
+def _quotation_label(view: QuotationView, *, reference: str | None = None) -> str:
+    base = f"{quotation_preview(view, reference=reference)} \u2014 {_codes_text(view)}"
     return f"{base} \u00b7 {messages.QUOTATION_HAS_COMMENT}" if view.comment else base
 
 
@@ -2740,8 +2740,8 @@ class MainWindow(QMainWindow):
             entry = _item(_quotation_label(view), view.quotation_id)
             entry.setData(QUOTATION_COLOR_ROLE, color)
             entry.setIcon(self.quotation._quotation_swatch(color))
-            if view.comment:
-                entry.setToolTip(f"{messages.QUOTATION_COMMENT_TITLE}: {view.comment}")
+            comment = f"{messages.QUOTATION_COMMENT_TITLE}: {view.comment}" if view.comment else None
+            entry.setToolTip(quotation_tooltip(view, extra=comment))
             self.document_quotations.addItem(entry)
         self.document_quotations.blockSignals(False)
         for row in range(self.document_quotations.count()):
@@ -3140,11 +3140,7 @@ class MainWindow(QMainWindow):
 
     def _create_code(self, parent_id: CodeId | None) -> None:
         """A new code at the root, or under ``parent_id`` ("Nuevo subc\u00f3digo")."""
-        if not self._may_start_change() or not self._project_open:
-            return
-        name = self._run_modal_prompt(lambda: self.prompts.code_name(self))
-        if name is not None:
-            self._submit(CreateCode(name, parent_id), lambda code_id: self._reload_codes(select=CodeId(str(code_id))))
+        self.coding.create_code(parent_id)
 
     def new_subcode(self) -> None:
         parent = self.codes.current_node()
@@ -3348,7 +3344,7 @@ class MainWindow(QMainWindow):
             self._coded[view.quotation_id] = view
             self._coded_matches[view.quotation_id] = item.matched
             name = self._document_names.get(view.document_id, "")
-            text = f"{name} \u00b7 {_quotation_label(view)}"
+            text = f"{name} \u00b7 {_quotation_label(view, reference=quotation_reference(view))}"
             if include:
                 matches = [(m.match is MatchKind.DIRECT, m.path) for m in item.matched]
                 text += f"\n{messages.retrieval_match_text(matches)}"
@@ -3356,7 +3352,7 @@ class MainWindow(QMainWindow):
             color = self.quotation._quotation_color_for(view)
             row.setData(QUOTATION_COLOR_ROLE, color)
             row.setIcon(self.quotation._quotation_swatch(color, self.coded_quotations.palette()))
-            row.setToolTip(text)
+            row.setToolTip(quotation_tooltip(view, extra=text))
             self.coded_quotations.addItem(row)
             if view.quotation_id == keep:
                 self.coded_quotations.setCurrentRow(self.coded_quotations.count() - 1)
@@ -6110,7 +6106,8 @@ class MainWindow(QMainWindow):
         if isinstance(link, CodeMemoLink):
             return link.code_name
         assert isinstance(link, QuotationMemoLink)
-        return f"{link.document_name} [{link.anchor.start}\u2013{link.anchor.end}]"
+        reference = messages.quotation_reference_text(link.document_number, link.quotation_number)
+        return f"{link.document_name} \u00b7 {reference}"
 
     def _memo_unlinked(self, value: object) -> None:
         assert isinstance(value, MemoUnlinkResult)

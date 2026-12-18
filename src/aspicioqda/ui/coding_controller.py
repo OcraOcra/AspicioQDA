@@ -26,6 +26,7 @@ from aspicioqda.domain.ids import CodeId, DocumentId, QuotationId
 from aspicioqda.domain.offsets import CpRange, InvalidRangeError
 from aspicioqda.ui import messages
 from aspicioqda.ui.code_picker import CodePick, ExistingCodePick, NewCodePick, code_picker_name_is_blank
+from aspicioqda.ui.quotation_highlights import random_pastel_color
 from aspicioqda.ui.text_bridge import SelectionRefused
 from aspicioqda.ui.worker import ApplyCode, CreateCode, CreateQuotation, ErrorInfo, RemoveCoding
 
@@ -33,11 +34,28 @@ if TYPE_CHECKING:
     from aspicioqda.ui.main_window import MainWindow
 
 
-def quotation_preview(view: QuotationView) -> str:
+def display_snippet(text: str, limit: int = 60) -> str:
+    """Single-line display preview only (strips outer whitespace; stored text and ranges are never changed)."""
+    snippet = text.replace("\n", " ").strip()
+    return snippet if len(snippet) <= limit else snippet[: limit - 3] + "..."
+
+
+def quotation_reference(view: QuotationView) -> str:
+    """The stable ``{doc}:{cita}`` display reference of a quotation view."""
+    return messages.quotation_reference_text(view.document_number, view.quotation_number)
+
+
+def quotation_preview(view: QuotationView, *, reference: str | None = None) -> str:
     """Short content-bearing label of a quotation (used by the list, memos and removal confirmation)."""
-    snippet = view.text_snapshot.replace("\n", " ")
-    snippet = snippet if len(snippet) <= 60 else snippet[:57] + "..."
-    return f"[{view.start}\u2013{view.end}] {snippet}"
+    snippet = display_snippet(view.text_snapshot)
+    prefix = reference if reference is not None else (str(view.quotation_number) if view.quotation_number else "")
+    return f"{prefix} {snippet}".strip()
+
+
+def quotation_tooltip(view: QuotationView, *, extra: str | None = None) -> str:
+    """Hover tooltip with human reference and exact code-point position for technical traceability."""
+    tip = messages.quotation_position_tooltip(quotation_reference(view), view.start, view.end)
+    return f"{tip}\n{extra}" if extra else tip
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +72,30 @@ class CodingController:
 
     def __init__(self, window: MainWindow) -> None:
         self.window = window
+        self._last_code_color: str | None = None
+        self._code_color_generation = -1
+
+    def next_code_color(self) -> str:
+        """Curated pastel colour for a new code, never repeating the previous new-code colour of this session."""
+        window = self.window
+        previous = self._last_code_color if self._code_color_generation == window._generation else None
+        color = random_pastel_color(None if previous is None else previous.upper()).lower()  # stored form: #rrggbb
+        self._last_code_color = color
+        self._code_color_generation = window._generation
+        return color
+
+    def create_code(self, parent_id: CodeId | None) -> None:
+        """Create a new code at the root, or under ``parent_id`` ("Nuevo subc\u00f3digo")."""
+        window = self.window
+        if not window._may_start_change() or not window._project_open:
+            return
+        name = window._run_modal_prompt(lambda: window.prompts.code_name(window))
+        if name is None:
+            return
+        window._submit(
+            CreateCode(name, parent_id, self.next_code_color()),
+            lambda code_id: window._reload_codes(select=CodeId(str(code_id))),
+        )
 
     # --- quotation creation and code application ------------------------------------------------------------------
 
@@ -391,7 +433,7 @@ class CodingController:
             quotation_id = target.quotation_id
             document_id = target.document_id
             window._submit(
-                CreateCode(pick.name),
+                CreateCode(pick.name, color=self.next_code_color()),
                 lambda code_id: self._apply_picked_new_code_to_quotation(code_id, document_id, quotation_id),
             )
             return
@@ -407,7 +449,7 @@ class CodingController:
         window._show("warning" if value.splits_cluster else "info", self._saved_text(value))
         window._reload_quotations(value.document_id, select=value.quotation_id)
         window._submit(
-            CreateCode(name),
+            CreateCode(name, color=self.next_code_color()),
             lambda code_id: self._apply_picked_new_code(value, CodeId(str(code_id))),
             self._picked_new_code_failed,
         )
