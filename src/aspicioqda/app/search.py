@@ -35,7 +35,13 @@ from aspicioqda.domain.search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, Sea
 from aspicioqda.storage import repo
 from aspicioqda.storage.repo import Reader
 from aspicioqda.text.context import ContextSide, SplitStatus
-from aspicioqda.text.search import FoldedRevisionView, build_search_view, fold_query_text, search_revision
+from aspicioqda.text.search import (
+    FoldedRevisionView,
+    TextSearchHit,
+    build_search_view,
+    fold_query_text,
+    search_revision,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +91,24 @@ class SearchResults:
 
 def _document_numbers(documents: list[Document]) -> dict[DocumentId, int]:
     return {document.id: position for position, document in enumerate(documents, start=1)}
+
+
+def _search_hit(
+    document: Document, revision_seq: int, hit: TextSearchHit, document_number: int, hit_number: int
+) -> SearchHit:
+    return SearchHit(
+        document_id=document.id,
+        document_name=document.name,
+        revision_seq=revision_seq,
+        anchor=hit.anchor,
+        before=hit.before,
+        matched_text=hit.matched_text,
+        after=hit.after,
+        start_split=hit.start_split,
+        end_split=hit.end_split,
+        document_number=document_number,
+        hit_number=hit_number,
+    )
 
 
 def _check_page_bounds(limit: int, offset: int, max_limit: int) -> None:
@@ -216,21 +240,8 @@ def search_documents_in(
         if page.hits:
             first_number = min(remaining_skip, doc_total) + 1
             for hit_offset, hit in enumerate(page.hits):
-                hits.append(
-                    SearchHit(
-                        document_id=doc.id,
-                        document_name=doc.name,
-                        revision_seq=meta.seq,
-                        anchor=hit.anchor,
-                        before=hit.before,
-                        matched_text=hit.matched_text,
-                        after=hit.after,
-                        start_split=hit.start_split,
-                        end_split=hit.end_split,
-                        document_number=document_numbers.get(doc.id, 0),
-                        hit_number=first_number + hit_offset,
-                    )
-                )
+                number = document_numbers.get(doc.id, 0)
+                hits.append(_search_hit(doc, meta.seq, hit, number, first_number + hit_offset))
             remaining_take -= len(page.hits)
         if remaining_skip > 0:
             remaining_skip = max(0, remaining_skip - doc_total)

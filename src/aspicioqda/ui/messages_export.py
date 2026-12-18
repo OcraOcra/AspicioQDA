@@ -48,6 +48,54 @@ def _export_xlsx_formula_protection_note(protected_cells: int) -> str:
     )
 
 
+INVALID_FORMAT_SUFFIX_ERROR: Final = (
+    "Ese destino no se puede usar: el nombre debe terminar en .xlsx, .csv o .md seg\u00fan el formato. "
+    "No se export\u00f3 nada. (INVALID_FILE_NAME)"
+)
+
+
+def _export_count_text(codings: int, quotations: int, documents: int, *, singular: str, plural: str) -> str:
+    return (
+        f"{_count(codings, singular, plural)} de "
+        f"{_count(quotations, 'cita', 'citas')} en "
+        f"{_count(documents, 'documento', 'documentos')}"
+    )
+
+
+def _finish_export_text(
+    text: str,
+    export_format: str,
+    protected_cells: int,
+    truncated_cells: int,
+    *,
+    include_exact_alt: bool = True,
+) -> str:
+    text += _export_formula_protection_note(export_format, protected_cells, include_exact_alt=include_exact_alt)
+    text += _export_xlsx_truncation_note(truncated_cells)
+    return f"{text} {EXPORT_PRIVACY}"
+
+
+def _export_refusal_text(
+    error: ContextErrorLike,
+    reason: str | None,
+    *,
+    changed_token: str,
+    changed_text: str,
+    specialist_integrity: bool,
+) -> str | None:
+    if _is_non_internal_constraint_change(error, reason, changed_token):
+        return changed_text
+    if specialist_integrity:
+        integrity = _export_integrity_error_text(error, reason)
+        if integrity is not None:
+            return integrity
+    elif error.integrity:
+        return f"{CONTEXT_INTEGRITY} ({error.code})"
+    if _is_non_internal_export_suffix_error(error, reason):
+        return INVALID_FORMAT_SUFFIX_ERROR
+    return None
+
+
 def _csv_formula_protection_cells(protected_cells: int) -> str:
     """Singular/plural wording of the CSV apostrophe guard for formula-like user-text cells."""
     if protected_cells == 1:
@@ -139,22 +187,15 @@ def _export_xlsx_truncation_note(truncated_cells: int) -> str:
 
 def export_completed_text(summary: ExportSummary) -> str:
     """The completed export: what was written (counts only; no names, paths or content)."""
-    codings = _count(summary.codings, "codificaci\u00f3n", "codificaciones")
-    quotations = _count(summary.quotations, "cita", "citas")
-    documents = _count(summary.documents, "documento", "documentos")
-    text = (
-        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): "
-        f"{codings} de {quotations} en {documents}."
+    counts = _export_count_text(
+        summary.codings, summary.quotations, summary.documents, singular="codificaci\u00f3n", plural="codificaciones"
     )
+    text = f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): {counts}."
     if summary.uncoded_quotations == 1:
         text += " 1 cita sin codificar no se export\u00f3."
     elif summary.uncoded_quotations > 1:
         text += f" {summary.uncoded_quotations} citas sin codificar no se exportaron."
-    text += _export_formula_protection_note(
-        summary.export_format.value, summary.protected_cells, include_exact_alt=True
-    )
-    text += _export_xlsx_truncation_note(summary.truncated_cells)
-    return f"{text} {EXPORT_PRIVACY}"
+    return _finish_export_text(text, summary.export_format.value, summary.protected_cells, summary.truncated_cells)
 
 
 def export_error_text(error: ErrorInfoLike) -> str:
@@ -196,21 +237,20 @@ RETRIEVAL_EXPORT_SUPERSEDED: Final = (
 
 def retrieval_export_completed_text(summary: RetrievalExportSummary) -> str:
     """The completed export of the shown retrieval: what was written (counts only; no names, paths or content)."""
-    codings = _count(summary.codings, "codificaci\u00f3n coincidente", "codificaciones coincidentes")
-    quotations = _count(summary.quotations, "cita", "citas")
-    documents = _count(summary.documents, "documento", "documentos")
+    counts = _export_count_text(
+        summary.codings,
+        summary.quotations,
+        summary.documents,
+        singular="codificaci\u00f3n coincidente",
+        plural="codificaciones coincidentes",
+    )
     text = (
-        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): "
-        f"{codings} de {quotations} en {documents} "
+        f"Exportaci\u00f3n completada ({FORMAT_NAMES[summary.export_format.value]}): {counts} "
         f"({summary.direct_quotations} con el c\u00f3digo seleccionado, {summary.subcode_only_quotations} solo por "
         "subc\u00f3digos)."
     )
     text += " Se aplic\u00f3 el filtro de citas activo." if summary.filtered else " No hab\u00eda filtro de citas."
-    text += _export_formula_protection_note(
-        summary.export_format.value, summary.protected_cells, include_exact_alt=True
-    )
-    text += _export_xlsx_truncation_note(summary.truncated_cells)
-    return f"{text} {EXPORT_PRIVACY}"
+    return _finish_export_text(text, summary.export_format.value, summary.protected_cells, summary.truncated_cells)
 
 
 def retrieval_export_error_text(error: ErrorInfoLike, reason: str | None) -> str:
@@ -397,25 +437,19 @@ def search_export_completed_text(summary: SearchExportSummary) -> str:
             f" Atenci\u00f3n: se alcanz\u00f3 el l\u00edmite de exportaci\u00f3n; se exportaron "
             f"{summary.exported_hits} de {summary.total_hits} coincidencias totales."
         )
-    text += _export_formula_protection_note(
-        summary.export_format.value, summary.protected_cells, include_exact_alt=True
-    )
-    text += _export_xlsx_truncation_note(summary.truncated_cells)
-    return f"{text} {EXPORT_PRIVACY}"
+    return _finish_export_text(text, summary.export_format.value, summary.protected_cells, summary.truncated_cells)
 
 
 def search_export_error_text(error: ContextErrorLike, reason: str | None) -> str:
     """Content-free Spanish explanation for a refused or failed KWIC search export."""
-    if _is_non_internal_constraint_change(error, reason, "search_changed"):
-        return SEARCH_EXPORT_CHANGED
-    if error.integrity:
-        return f"{CONTEXT_INTEGRITY} ({error.code})"
-    if _is_non_internal_export_suffix_error(error, reason):
-        return (
-            "Ese destino no se puede usar: el nombre debe terminar en .xlsx, .csv o .md seg\u00fan el formato. "
-            "No se export\u00f3 nada. (INVALID_FILE_NAME)"
-        )
-    return export_error_text(error)
+    refusal = _export_refusal_text(
+        error,
+        reason,
+        changed_token="search_changed",
+        changed_text=SEARCH_EXPORT_CHANGED,
+        specialist_integrity=False,
+    )
+    return refusal if refusal is not None else export_error_text(error)
 
 
 def comparative_export_completed_text(summary: ComparativeExportSummary) -> str:
@@ -433,26 +467,19 @@ def comparative_export_completed_text(summary: ComparativeExportSummary) -> str:
             f"y {_count(summary.overlapping_quotations, 'cita compartida', 'citas compartidas')} "
             f"(suma en segmentos: {summary.sum_slice_quotations}, sin deduplicar)."
         )
-    text += _export_formula_protection_note(
-        summary.export_format.value, summary.protected_cells, include_exact_alt=True
-    )
-    text += _export_xlsx_truncation_note(summary.truncated_cells)
-    return f"{text} {EXPORT_PRIVACY}"
+    return _finish_export_text(text, summary.export_format.value, summary.protected_cells, summary.truncated_cells)
 
 
 def comparative_export_error_text(error: ContextErrorLike, reason: str | None) -> str:
     """Content-free Spanish explanation for a refused or failed comparative retrieval export."""
-    if _is_non_internal_constraint_change(error, reason, "comparison_changed"):
-        return COMPARISON_EXPORT_CHANGED
-    text = _export_integrity_error_text(error, reason)
-    if text is not None:
-        return text
-    if _is_non_internal_export_suffix_error(error, reason):
-        return (
-            "Ese destino no se puede usar: el nombre debe terminar en .xlsx, .csv o .md seg\u00fan el formato. "
-            "No se export\u00f3 nada. (INVALID_FILE_NAME)"
-        )
-    return export_error_text(error)
+    refusal = _export_refusal_text(
+        error,
+        reason,
+        changed_token="comparison_changed",
+        changed_text=COMPARISON_EXPORT_CHANGED,
+        specialist_integrity=True,
+    )
+    return refusal if refusal is not None else export_error_text(error)
 
 
 def refi_export_completed_text(summary: RefiExportSummary) -> str:
