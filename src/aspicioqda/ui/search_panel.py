@@ -86,6 +86,7 @@ class SearchPanel(QWidget):
 
     search_requested = Signal()
     clear_requested = Signal()
+    query_cleared = Signal()
     scope_filter_requested = Signal()
     scope_clear_requested = Signal()
     hit_activated = Signal(object)  # SearchHit
@@ -111,13 +112,7 @@ class SearchPanel(QWidget):
         self._hits: list[SearchHit] = []
 
         # --- Query row ----------------------------------------------------------------------------------------------
-        self.query_edit = QLineEdit()
-        self.query_edit.setObjectName("searchQuery")
-        self.query_edit.setAccessibleName(messages.SEARCH_QUERY_ACCESSIBLE)
-        self.query_edit.setPlaceholderText(messages.SEARCH_QUERY_PLACEHOLDER)
-        self.query_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.query_edit.setMinimumWidth(0)
-        self.query_edit.returnPressed.connect(self.search_requested.emit)
+        self.query_edit = self._create_query_edit()
 
         self.search_button = _tool_button(messages.SEARCH_SUBMIT, object_name="searchSubmitButton")
         self.search_button.clicked.connect(self.search_requested.emit)
@@ -238,6 +233,17 @@ class SearchPanel(QWidget):
         outer.addWidget(footer_row)
 
         self._sync_controls()
+
+    def _create_query_edit(self) -> QLineEdit:
+        edit = QLineEdit()
+        edit.setObjectName("searchQuery")
+        edit.setAccessibleName(messages.SEARCH_QUERY_ACCESSIBLE)
+        edit.setPlaceholderText(messages.SEARCH_QUERY_PLACEHOLDER)
+        edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        edit.setMinimumWidth(0)
+        edit.returnPressed.connect(self.search_requested.emit)
+        edit.textChanged.connect(self._on_query_text_changed)
+        return edit
 
     def minimumSizeHint(self) -> QSize:  # Qt override
         """Keep the central tab host's minimum geometry unchanged (<= 479 x 545 main window)."""
@@ -508,6 +514,10 @@ class SearchPanel(QWidget):
 
     def _update_idle_summary(self) -> None:
         self.summary_label.set_content(self._scope_summary if self._scope_active else "", "")
+
+    def _on_query_text_changed(self, text: str) -> None:
+        if not text:
+            self.query_cleared.emit()
 
     def _on_item_activated(self, item: QTableWidgetItem) -> None:
         self.results_table.setCurrentCell(item.row(), 0)

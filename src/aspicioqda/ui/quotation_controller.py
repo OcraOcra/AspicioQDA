@@ -255,8 +255,17 @@ class QuotationController:
         window._update_actions()
         self._show_quotation_popover(view)
 
+    def dismiss_search_highlight(self) -> None:
+        """Clear only the temporary search-hit highlight, leaving any active quotation untouched."""
+        window = self.window
+        if window._search_highlight is None:
+            return
+        window._search_highlight = None
+        window._render_highlights()
+
     def _handle_text_click(self, pos: QPoint) -> None:
         window = self.window
+        self.dismiss_search_highlight()
         view = self._quotation_at_position(pos)
         if view is None:
             self._clear_active_quotation()
@@ -268,6 +277,7 @@ class QuotationController:
         self._activate_quotation_from_text(view, shown)
 
     def _handle_selection_started(self) -> None:
+        self.dismiss_search_highlight()
         self._clear_active_quotation()
 
     def _dismiss_active_quotation(self) -> None:

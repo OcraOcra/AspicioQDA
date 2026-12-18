@@ -1361,6 +1361,7 @@ class MainWindow(QMainWindow):
         self.text_view.clicked.connect(self.quotation._handle_text_click)
         self.text_view.selection_started.connect(self.quotation._handle_selection_started)
         self.text_view.dismiss_requested.connect(self.quotation._dismiss_active_quotation)
+        self.text_view.search_dismiss_requested.connect(self.quotation.dismiss_search_highlight)
         self.text_view.geometry_changed.connect(self.quotation._position_quotation_popover)
         self.document_quotations = QListWidget()
         self.document_quotations.setObjectName("documentQuotations")
@@ -1437,6 +1438,7 @@ class MainWindow(QMainWindow):
         self.search_panel = SearchPanel()
         self.search_panel.search_requested.connect(self.run_search)
         self.search_panel.clear_requested.connect(self.clear_search)
+        self.search_panel.query_cleared.connect(self.quotation.dismiss_search_highlight)
         self.search_panel.scope_filter_requested.connect(self.open_search_scope_dialog)
         self.search_panel.scope_clear_requested.connect(self.clear_search_scope)
         self.search_panel.hit_activated.connect(self._navigate_to_search_hit)
@@ -6492,6 +6494,7 @@ class MainWindow(QMainWindow):
         self._search_shown = None
         self._search_loaded_hits = []
         self._search_active_query = None
+        self.quotation.dismiss_search_highlight()
         self.search_panel.clear_results()
         self.search_panel.focus_query()
         self._update_actions()
